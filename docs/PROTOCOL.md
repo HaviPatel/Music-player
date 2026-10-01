@@ -36,7 +36,11 @@ If this document and an implementation disagree, this document wins.
 7. Send `HELLO`, then a **full sync** (§6).
 
 ESP32 side: when a central connects, it resets its packet reassembler, sequence counters and
-"now playing" model, and waits for `HELLO`. On disconnect it restarts advertising.
+"now playing" model. It does not gate other frames on `HELLO` (a `HELLO` with an unknown version is
+only logged). On disconnect it restarts advertising.
+
+The local name in the scan response is at most **29 bytes**; longer configured names are cut on a
+UTF-8 boundary.
 
 ---
 
@@ -52,7 +56,10 @@ byte 0       : header
 bytes 1..n-1 : fragment of a frame (may be empty only if the frame is empty — never happens in v1)
 ```
 
-* Max packet size = **ATT_MTU − 3** bytes, so the max fragment is **ATT_MTU − 4** bytes.
+* Max packet size = **min(ATT_MTU − 3, 512)** bytes, so the max fragment is
+  **min(ATT_MTU − 4, 511)** bytes. 512 is the maximum ATT attribute value length (Core spec
+  Vol 3 Part F §3.2.9): NimBLE silently drops longer write-without-response values and Android 13+
+  refuses to send them, even when the negotiated MTU is 517.
 * A frame that fits in one packet has both START and END set (`0xC0 | seq`).
 * A frame never shares a packet with another frame. Fragments of one frame are sent
   back-to-back (no interleaving of frames).
@@ -63,8 +70,10 @@ bytes 1..n-1 : fragment of a frame (may be empty only if the frame is empty — 
 * `START` set → discard any partial frame, start a new one.
 * `START` clear and no frame in progress → drop the packet.
 * `SEQ` not equal to the expected value (`last + 1 mod 64`) → drop the partial frame
-  (if any); if this packet has START, accept it and adopt its SEQ as the new baseline.
+  (if any); if this packet has START, accept it as the start of a new frame.
   The ESP32 SHOULD send `SYNC_REQUEST` after a sequence gap on RX.
+* After **any** packet, accepted or dropped, the expected SEQ becomes `(this packet's SEQ + 1) mod 64`
+  (so one lost packet causes exactly one gap report).
 * A frame larger than **2048 bytes** (including the type byte) → drop it.
 * `END` set → the frame is complete; dispatch it.
 
@@ -170,7 +179,7 @@ phone                                  ESP32
 * For JPEG: use `jpegQuality` if non-zero, else start at 85 and step down (min 40) until
   `size ≤ maxArtBytes`. If it still doesn't fit, or RGB565 doesn't fit, send `ART_CLEAR`.
 * Chunk data size = as much as fits in **one packet**:
-  `(ATT_MTU − 4) − 9` bytes (9 = type + artId + offset). At MTU 517 → 504 bytes/chunk.
+  `min(ATT_MTU − 4, 511) − 9` bytes (9 = type + artId + offset). At MTU ≥ 515 → 502 bytes/chunk.
 * A new `ART_BEGIN` implicitly aborts any unfinished transfer.
 * Control frames (`TRACK`, `PLAYBACK`, `SESSION_CLEAR`) MAY be sent between art chunks and
   take priority over them.
@@ -180,9 +189,15 @@ phone                                  ESP32
 
 **ESP32 rules**
 * `size > maxArtBytes` → reply `TOO_LARGE`, ignore chunks for that id.
-* Chunks with an unknown `artId` or an `offset` ≠ bytes received so far → abort the transfer
-  (reply `ABORTED`).
-* On `ART_END`: verify `received == size` and CRC-32, reply `OK` or `CRC_MISMATCH`.
+* `format` ≠ `INFO.artFormat`, `size == 0`, or (RGB565 and `size ≠ width × height × 2`)
+  → reply `UNSUPPORTED_FORMAT`, ignore chunks for that id.
+* A chunk with an `offset` ≠ bytes received so far → abort the transfer (reply `ABORTED`).
+* A chunk or `ART_END` with an unknown `artId` aborts any active transfer (`ABORTED` for the active id)
+  and is answered once with `ART_STATUS(thatId, ABORTED)`; later frames for an aborted or rejected id
+  are ignored.
+* `ART_CLEAR` and `SESSION_CLEAR` abort an unfinished transfer (`ABORTED`).
+* On `ART_END`: verify `received == size` and CRC-32, reply `OK` or `CRC_MISMATCH`
+  (data beyond `size` fails the size check → `CRC_MISMATCH`).
 * Never block the BLE stack callback for long: copy bytes into a buffer and do decoding/drawing
   in the main loop. Double-buffer so a new transfer can arrive while the previous image is drawn.
 
@@ -223,5 +238,7 @@ final XOR `0xFFFFFFFF`. Check value: `CRC32("123456789") = 0xCBF43926`
 | Max frame size (incl. type byte) | 2048 bytes |
 | Max string | 255 bytes UTF-8 |
 | Min / requested ATT MTU | 23 / 517 |
+| Max packet (ATT value) | 512 bytes |
+| Max device name (scan response) | 29 bytes |
 | PLAYBACK heartbeat while playing | 5 s |
 | MTU-request timeout | 2 s |

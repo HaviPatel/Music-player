@@ -1,0 +1,179 @@
+// MusicLink — show what Apple Music is playing on your phone on an ESP32, and control it.
+//
+// BLE peripheral side of the MusicLink protocol (docs/PROTOCOL.md). The Android
+// "Music Link" app connects, streams title / artist / album / artwork / play state, and
+// receives play / pause / next / previous / seek commands.
+//
+//   #include <MusicLink.h>
+//   MusicLink musicLink;               // not "link": POSIX link() exists
+//   void setup() {
+//     MusicLinkConfig cfg;               // defaults: JPEG 240x240, 32 KB, name MusicLink-XXXX
+//     musicLink.onTrackChanged([](const MusicLinkTrack& t) { Serial.println(t.title); });
+//     musicLink.begin(cfg);
+//   }
+//   void loop() { musicLink.loop(); }   // all callbacks run from here
+//
+// Threading: NimBLE delivers GATT writes on its own FreeRTOS task. The library does the
+// cheap work there (reassembly, parsing, copying artwork bytes into a buffer, replying
+// ART_STATUS) and hands results to loop() through a mutex-protected event queue, so your
+// callbacks always run on the Arduino loop task and may take as long as they like
+// (drawing a JPEG, etc.) without stalling Bluetooth.
+#pragma once
+
+#include <Arduino.h>
+
+#include <functional>
+
+#include "MusicLinkProtocol.h"
+
+#define MUSICLINK_VERSION "1.0.0"
+#define MUSICLINK_VERSION_MAJOR 1
+#define MUSICLINK_VERSION_MINOR 0
+#define MUSICLINK_VERSION_PATCH 0
+
+enum class MusicLinkArtFormat : uint8_t {
+  None = 0,    // no artwork wanted (the phone never sends any)
+  JPEG = 1,    // baseline JPEG, decode with e.g. LovyanGFX drawJpg / TJpg_Decoder
+  RGB565 = 2,  // raw little-endian RGB565, width*height*2 bytes (needs lots of RAM)
+};
+
+using MusicLinkPlayState = musiclink::PlayState;  // Stopped, Playing, Paused, Buffering
+using MusicLinkCommand = musiclink::Command;
+
+// Track metadata. Strings are NUL-terminated UTF-8, at most 255 bytes.
+//   id, durationMs (0 = unknown), title, artist, album, source ("Apple Music").
+using MusicLinkTrack = musiclink::TrackInfo;
+
+// Play state as last reported by the phone.
+//   state, positionMs (at receivedAtMs), rate (x1000), actions (musiclink::kAction* bits)
+struct MusicLinkPlayback : musiclink::PlaybackInfo {
+  uint32_t receivedAtMs = 0;  // millis() when this PLAYBACK arrived
+};
+
+// A complete, CRC-verified image.
+struct MusicLinkArtwork {
+  const uint8_t* data = nullptr;
+  size_t length = 0;
+  uint16_t width = 0;
+  uint16_t height = 0;
+  MusicLinkArtFormat format = MusicLinkArtFormat::None;
+  uint32_t trackId = 0;  // compare with MusicLinkTrack::id
+  uint32_t artId = 0;
+  uint32_t crc32 = 0;
+  bool valid() const { return data != nullptr && length > 0; }
+};
+
+struct MusicLinkConfig {
+  // Advertised name (max 29 bytes). nullptr/"" -> "MusicLink-XXXX" (last 2 MAC bytes).
+  const char* deviceName = nullptr;
+  // Artwork the phone should send. The phone center-crops and scales to exactly
+  // artWidth x artHeight, so ask for the size you will draw.
+  MusicLinkArtFormat artFormat = MusicLinkArtFormat::JPEG;
+  uint16_t artWidth = 240;
+  uint16_t artHeight = 240;
+  // Per-buffer capacity. Two buffers are allocated (PSRAM if present). For RGB565 it is
+  // raised to at least artWidth*artHeight*2.
+  uint32_t maxArtBytes = 32 * 1024;
+  uint8_t jpegQuality = 0;   // 1..100, 0 = phone decides (fits maxArtBytes)
+  bool hasDisplay = true;    // INFO feature bits (informational for the phone)
+  bool hasControls = true;
+  bool debug = false;        // log protocol events to Serial (from loop())
+  const char* firmwareName = nullptr;  // INFO string; nullptr -> "MusicLink ESP32 <version>"
+  bool usePsram = true;      // prefer PSRAM for artwork buffers when available
+};
+
+struct MusicLinkStats {
+  uint32_t packetsReceived = 0;
+  uint32_t framesReceived = 0;
+  uint32_t sequenceGaps = 0;
+  uint32_t droppedPackets = 0;  // orphan / oversize / empty
+  uint32_t unknownFrames = 0;
+  uint32_t malformedFrames = 0;
+  uint32_t artworkReceived = 0;
+  uint32_t artworkFailed = 0;
+  uint32_t syncRequestsSent = 0;
+  uint32_t commandsSent = 0;
+  uint32_t notifyFailures = 0;
+  uint32_t eventOverflows = 0;
+};
+
+class MusicLink {
+ public:
+  using ConnectionCallback = std::function<void(bool connected)>;
+  using TrackCallback = std::function<void(const MusicLinkTrack& track)>;
+  using PlaybackCallback = std::function<void(const MusicLinkPlayback& playback)>;
+  using ArtworkCallback = std::function<void(const MusicLinkArtwork& art)>;
+  using ArtworkClearedCallback = std::function<void(uint32_t trackId)>;
+  using SessionClearedCallback = std::function<void()>;
+
+  MusicLink();
+  ~MusicLink();
+  MusicLink(const MusicLink&) = delete;
+  MusicLink& operator=(const MusicLink&) = delete;
+
+  // Starts BLE and advertising. Call once from setup(). Only one MusicLink instance
+  // may be started. Returns false if BLE could not be initialised.
+  bool begin(const MusicLinkConfig& config = MusicLinkConfig());
+  // Dispatches queued events to your callbacks and sends pending SYNC_REQUESTs. Call
+  // it often from loop() (every few ms is ideal; it never blocks).
+  void loop();
+
+  // ---- callbacks (all invoked from loop()) ----
+  void onConnectionChanged(ConnectionCallback cb) { connectionCb_ = std::move(cb); }
+  void onTrackChanged(TrackCallback cb) { trackCb_ = std::move(cb); }
+  void onPlaybackChanged(PlaybackCallback cb) { playbackCb_ = std::move(cb); }
+  // `art.data` stays valid until the next onArtwork / onArtworkCleared /
+  // onSessionCleared / disconnect callback (also via artwork()). In the rare
+  // single-buffer fallback (allocation of the second buffer failed) it is only valid
+  // during the callback.
+  void onArtwork(ArtworkCallback cb) { artworkCb_ = std::move(cb); }
+  // The phone has no artwork for this track: show a placeholder.
+  void onArtworkCleared(ArtworkClearedCallback cb) { artworkClearedCb_ = std::move(cb); }
+  // No player session on the phone (music app closed): show an idle screen.
+  void onSessionCleared(SessionClearedCallback cb) { sessionClearedCb_ = std::move(cb); }
+
+  // ---- commands (return false when not connected / phone not subscribed) ----
+  bool play();
+  bool pause();
+  bool togglePlayPause();
+  bool next();
+  bool previous();
+  bool seekTo(uint32_t positionMs);
+  bool sendCommand(MusicLinkCommand command, int32_t arg = 0);
+  bool requestSync();  // ask the phone to resend everything
+  void disconnect();
+
+  // ---- state (as of the last callback dispatched by loop()) ----
+  bool isConnected() const;
+  bool hasTrack() const;  // false when idle (no session) or disconnected
+  const MusicLinkTrack& track() const;
+  const MusicLinkPlayback& playback() const;
+  const MusicLinkArtwork& artwork() const;  // !valid() when none
+  uint32_t positionMs() const;  // live, extrapolated (spec §3.1)
+  uint32_t durationMs() const;  // 0 = unknown
+  float progress() const;       // 0..1 (0 when duration unknown)
+  bool isPlaying() const;
+  MusicLinkPlayState playState() const;
+
+  // ---- diagnostics ----
+  const char* deviceName() const;
+  uint16_t mtu() const;
+  MusicLinkStats stats() const;
+  uint32_t artBufferSize() const;   // bytes per buffer actually allocated (0 = none)
+  uint8_t artBufferCount() const;   // 2 normally, 1 in low-memory fallback
+  bool artInPsram() const;
+
+  struct Impl;  // implementation detail (NimBLE glue), defined in MusicLink.cpp
+
+ private:
+  friend struct Impl;
+  void dispatchEvents();
+
+  Impl* impl_ = nullptr;
+  ConnectionCallback connectionCb_;
+  TrackCallback trackCb_;
+  PlaybackCallback playbackCb_;
+  ArtworkCallback artworkCb_;
+  ArtworkClearedCallback artworkClearedCb_;
+  SessionClearedCallback sessionClearedCb_;
+};

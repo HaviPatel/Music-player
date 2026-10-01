@@ -1,0 +1,226 @@
+package com.havi.musiclink.ui.preview
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.SystemClock
+import com.havi.musiclink.core.MusicLinkFacade
+import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.ArtFormat
+import com.havi.musiclink.core.model.BleDevice
+import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.LinkStats
+import com.havi.musiclink.core.model.LogEntry
+import com.havi.musiclink.core.model.MediaActions
+import com.havi.musiclink.core.model.MediaCommand
+import com.havi.musiclink.core.model.NowPlaying
+import com.havi.musiclink.core.model.PermissionStatus
+import com.havi.musiclink.core.model.PlaybackStatus
+import com.havi.musiclink.core.model.ScanState
+import com.havi.musiclink.core.model.ScannedDevice
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/**
+ * In-memory [MusicLinkFacade] with believable sample data, for `@Preview`s and UI tests.
+ * Commands mutate the fake state so interactive previews behave plausibly.
+ */
+class FakeMusicLink(
+    nowPlaying: NowPlaying? = sampleNowPlaying(),
+    connection: ConnectionState = sampleConnected(),
+    scan: ScanState = sampleScan(),
+    settings: AppSettings = AppSettings(onboardingComplete = true, savedDevice = SampleDevice),
+    stats: LinkStats = sampleStats(),
+    logs: List<LogEntry> = sampleLogs(),
+    permissions: PermissionStatus = AllGranted,
+) : MusicLinkFacade {
+
+    private val nowPlayingState = MutableStateFlow(nowPlaying)
+    private val connectionState = MutableStateFlow(connection)
+    private val scanState = MutableStateFlow(scan)
+    private val settingsState = MutableStateFlow(settings)
+    private val statsState = MutableStateFlow(stats)
+    private val logsState = MutableStateFlow(logs)
+    private val permissionsState = MutableStateFlow(permissions)
+
+    override val nowPlaying: StateFlow<NowPlaying?> = nowPlayingState.asStateFlow()
+    override val connection: StateFlow<ConnectionState> = connectionState.asStateFlow()
+    override val scan: StateFlow<ScanState> = scanState.asStateFlow()
+    override val settings: StateFlow<AppSettings> = settingsState.asStateFlow()
+    override val stats: StateFlow<LinkStats> = statsState.asStateFlow()
+    override val logs: StateFlow<List<LogEntry>> = logsState.asStateFlow()
+    override val permissions: StateFlow<PermissionStatus> = permissionsState.asStateFlow()
+
+    override fun refreshPermissions() = Unit
+
+    override fun startScan() {
+        scanState.update { it.copy(isScanning = true) }
+    }
+
+    override fun stopScan() {
+        scanState.update { it.copy(isScanning = false) }
+    }
+
+    override fun connect(device: BleDevice) {
+        settingsState.update { it.copy(savedDevice = device) }
+        connectionState.value = ConnectionState.Connecting(device)
+    }
+
+    override fun disconnect() {
+        val device = settingsState.value.savedDevice ?: return
+        connectionState.value = ConnectionState.Disconnected(device)
+    }
+
+    override fun forgetDevice() {
+        settingsState.update { it.copy(savedDevice = null) }
+        connectionState.value = ConnectionState.Idle
+    }
+
+    override fun sendMediaCommand(command: MediaCommand) {
+        nowPlayingState.update { current ->
+            current ?: return@update null
+            val now = SystemClock.elapsedRealtime()
+            val playing = when (command) {
+                MediaCommand.PLAY -> true
+                MediaCommand.PAUSE -> false
+                MediaCommand.TOGGLE -> !current.isPlaying
+                MediaCommand.NEXT, MediaCommand.PREVIOUS -> current.isPlaying
+            }
+            current.copy(
+                status = if (playing) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
+                positionMs = if (command == MediaCommand.NEXT || command == MediaCommand.PREVIOUS) 0 else current.livePositionMs(now),
+                positionUpdatedAt = now,
+            )
+        }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        nowPlayingState.update { it?.copy(positionMs = positionMs, positionUpdatedAt = SystemClock.elapsedRealtime()) }
+    }
+
+    override fun resync() = Unit
+
+    override fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        settingsState.update(transform)
+    }
+
+    override fun clearLogs() {
+        logsState.value = emptyList()
+    }
+
+    companion object {
+        val SampleDevice = BleDevice(address = "24:6F:28:1A:2B:3C", name = "MusicLink-2B3C")
+
+        val SampleInfo = DeviceInfo(
+            protocolVersion = 1,
+            artFormat = ArtFormat.JPEG,
+            artWidth = 240,
+            artHeight = 240,
+            maxArtBytes = 32_768,
+            hasDisplay = true,
+            hasControls = true,
+            jpegQuality = 0,
+            firmwareName = "MusicLink ESP32 1.0",
+        )
+
+        val AllGranted = PermissionStatus(
+            notificationAccess = true,
+            bluetoothPermissions = true,
+            postNotifications = true,
+            bluetoothSupported = true,
+            bluetoothEnabled = true,
+            batteryOptimizationIgnored = false,
+            appleMusicInstalled = true,
+        )
+
+        fun sampleConnected(): ConnectionState = ConnectionState.Connected(SampleDevice, SampleInfo, mtu = 517)
+
+        fun sampleNowPlaying(
+            status: PlaybackStatus = PlaybackStatus.PLAYING,
+            artwork: Bitmap? = sampleArtwork(),
+        ): NowPlaying = NowPlaying(
+            packageName = "com.apple.android.music",
+            appLabel = "Apple Music",
+            title = "Midnight City Lights (Extended Mix)",
+            artist = "The Neon Harbor",
+            album = "Afterglow",
+            durationMs = 243_000,
+            artwork = artwork,
+            status = status,
+            positionMs = 71_000,
+            positionUpdatedAt = SystemClock.elapsedRealtime(),
+            playbackSpeed = 1f,
+            actions = MediaActions.ALL,
+        )
+
+        fun sampleScan(): ScanState {
+            val now = SystemClock.elapsedRealtime()
+            return ScanState(
+                isScanning = true,
+                devices = listOf(
+                    ScannedDevice("24:6F:28:44:91:0A", "MusicLink-910A", rssi = -58, isMusicLink = true, lastSeenAt = now),
+                    ScannedDevice("7C:9E:BD:10:22:31", "Desk Display", rssi = -71, isMusicLink = true, lastSeenAt = now),
+                    ScannedDevice("C4:4F:33:0B:7E:19", null, rssi = -86, isMusicLink = false, lastSeenAt = now),
+                ),
+            )
+        }
+
+        fun sampleStats(): LinkStats = LinkStats(
+            mtu = 517,
+            phy = "2M",
+            rssi = -61,
+            connectedSince = SystemClock.elapsedRealtime() - 754_000,
+            bytesSent = 1_482_331,
+            packetsSent = 3_118,
+            commandsReceived = 42,
+            lastArtBytes = 18_734,
+            lastArtMillis = 312,
+            lastArtStatus = "OK",
+            lastArtPreview = sampleArtwork(size = 240),
+            artTransferProgress = null,
+        )
+
+        fun sampleLogs(): List<LogEntry> {
+            val now = System.currentTimeMillis()
+            return listOf(
+                LogEntry(now - 1_000, LogEntry.Level.INFO, "Link", "ART_STATUS OK (artId 7, 18734 bytes, 312 ms)"),
+                LogEntry(now - 4_000, LogEntry.Level.DEBUG, "Gatt", "MTU 517, PHY 2M"),
+                LogEntry(now - 9_000, LogEntry.Level.WARN, "Media", "Artwork arrived late; re-sending"),
+                LogEntry(now - 15_000, LogEntry.Level.ERROR, "Gatt", "Connection lost (status 8); retrying in 2 s"),
+                LogEntry(now - 20_000, LogEntry.Level.INFO, "Core", "Connecting to MusicLink-2B3C"),
+            )
+        }
+
+        /** A synthetic album cover: warm gradient with soft light blooms. */
+        fun sampleArtwork(size: Int = 600): Bitmap {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val side = size.toFloat()
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.shader = LinearGradient(
+                0f, 0f, side, side,
+                intArrayOf(0xFF1B1446.toInt(), 0xFFB0307E.toInt(), 0xFFFF9E5E.toInt()),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, side, side, paint)
+            paint.shader = RadialGradient(
+                side * 0.7f, side * 0.32f, side * 0.32f,
+                0xCCFFE3B0.toInt(), 0x00FFE3B0, Shader.TileMode.CLAMP,
+            )
+            canvas.drawCircle(side * 0.7f, side * 0.32f, side * 0.32f, paint)
+            paint.shader = RadialGradient(
+                side * 0.22f, side * 0.78f, side * 0.4f,
+                0x995E2BFF.toInt(), 0x005E2BFF, Shader.TileMode.CLAMP,
+            )
+            canvas.drawCircle(side * 0.22f, side * 0.78f, side * 0.4f, paint)
+            return bitmap
+        }
+    }
+}

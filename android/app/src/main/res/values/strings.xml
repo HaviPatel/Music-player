@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UI strings. Core-owned strings live in strings_core.xml. -->
+<resources>
+    <string name="app_name">Music Link</string>
+
+    <!-- Tabs -->
+    <string name="tab_now_playing">Now Playing</string>
+    <string name="tab_devices">Devices</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Common -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_done">Done</string>
+    <string name="common_yes">Yes</string>
+    <string name="common_no">No</string>
+    <string name="common_none" translatable="false">—</string>
+    <string name="common_dbm_value">%1$d dBm</string>
+    <string name="common_milliseconds_value">%1$d ms</string>
+    <string name="common_protocol_version">v%1$d</string>
+
+    <!-- Now Playing -->
+    <string name="nowplaying_playing_from">Playing from</string>
+    <string name="nowplaying_device_connected">%1$s · Connected</string>
+    <string name="nowplaying_device_connecting">Connecting…</string>
+    <string name="nowplaying_device_not_connected">Not Connected</string>
+    <string name="nowplaying_device_bluetooth_off">Bluetooth Off</string>
+    <string name="nowplaying_device_pill_action">Show devices</string>
+    <string name="nowplaying_sending_artwork">Sending artwork to ESP32…</string>
+    <string name="nowplaying_not_playing_title">Not Playing</string>
+    <string name="nowplaying_not_playing_apple_music">Play something in Apple Music and it’ll appear here — and on your ESP32.</string>
+    <string name="nowplaying_not_playing_any_app">Play something in any music app and it’ll appear here — and on your ESP32.</string>
+    <string name="nowplaying_open_apple_music">Open Apple Music</string>
+    <string name="nowplaying_apple_music_missing">Apple Music isn’t installed on this phone.</string>
+    <string name="nowplaying_access_title">Allow Notification Access</string>
+    <string name="nowplaying_access_message">Music Link sees what Apple Music is playing through Android’s notification access. It’s used for nothing else.</string>
+    <string name="nowplaying_access_button">Open Settings</string>
+    <string name="nowplaying_artwork_description">Artwork for %1$s</string>
+    <string name="nowplaying_unknown_title">Unknown Title</string>
+    <string name="nowplaying_play">Play</string>
+    <string name="nowplaying_pause">Pause</string>
+    <string name="nowplaying_next">Next Track</string>
+    <string name="nowplaying_previous">Previous Track</string>
+    <string name="nowplaying_scrubber">Playback position</string>
+    <string name="nowplaying_scrubber_state">%1$s of %2$s</string>
+
+    <!-- Devices -->
+    <string name="devices_title">Devices</string>
+    <string name="devices_my_device">My Device</string>
+    <string name="devices_nearby">Nearby Devices</string>
+    <string name="devices_footer">Make sure your ESP32 is powered on and running the MusicLink firmware.</string>
+    <string name="devices_status_connected">Connected</string>
+    <string name="devices_status_not_connected">Not Connected</string>
+    <string name="devices_status_connecting">Connecting…</string>
+    <string name="devices_unknown_device">Unknown Device</string>
+    <string name="devices_badge_musiclink" translatable="false">MusicLink</string>
+    <string name="devices_info_button">More info about %1$s</string>
+    <string name="devices_signal">Signal strength: %1$d of 4 bars</string>
+    <string name="devices_connect_action">Connect</string>
+    <string name="devices_scanning_a11y">Searching for devices</string>
+    <string name="devices_none_found">No Devices Found</string>
+    <string name="devices_permission_title">Allow Bluetooth Access</string>
+    <string name="devices_permission_message">Music Link needs permission to find and connect to your ESP32.</string>
+    <string name="devices_bluetooth_off_title">Bluetooth Is Off</string>
+    <string name="devices_bluetooth_off_message">Turn on Bluetooth to find your ESP32.</string>
+    <string name="devices_location_title">Turn On Location</string>
+    <string name="devices_location_message">On Android 11 and earlier, Bluetooth devices can only be found while Location is on.</string>
+    <string name="devices_unsupported_title">Bluetooth Unavailable</string>
+    <string name="devices_unsupported_message">This phone doesn’t support Bluetooth Low Energy.</string>
+
+    <!-- Device detail -->
+    <string name="device_detail_connect">Connect</string>
+    <string name="device_detail_disconnect">Disconnect</string>
+    <string name="device_detail_device_header">Device</string>
+    <string name="device_detail_info_footer">Firmware details appear once the device is connected.</string>
+    <string name="device_detail_name">Name</string>
+    <string name="device_detail_firmware">Firmware</string>
+    <string name="device_detail_protocol">Protocol</string>
+    <string name="device_detail_artwork">Artwork</string>
+    <string name="device_detail_artwork_value">%1$s · %2$d × %3$d</string>
+    <string name="device_detail_artwork_none">None</string>
+    <string name="device_detail_artwork_limit">Artwork Buffer</string>
+    <string name="device_detail_display">Display</string>
+    <string name="device_detail_controls">Buttons</string>
+    <string name="device_detail_connection_header">Connection</string>
+    <string name="device_detail_status">Status</string>
+    <string name="device_detail_connected_since">Connected Since</string>
+    <string name="device_detail_address">Address</string>
+    <string name="device_detail_forget">Forget This Device</string>
+    <string name="device_detail_forget_title">Forget “%1$s”?</string>
+    <string name="device_detail_forget_message">Music Link will stop connecting to this ESP32. You can add it again from Nearby Devices.</string>
+    <string name="device_detail_forget_confirm">Forget Device</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_source_header">Source</string>
+    <string name="settings_source_apple_music">Apple Music Only</string>
+    <string name="settings_source_any">Any Music App</string>
+    <string name="settings_source_footer">Choose which app’s playback is sent to your ESP32.</string>
+    <string name="settings_artwork_header">Artwork</string>
+    <string name="settings_send_artwork">Send Artwork</string>
+    <string name="settings_artwork_footer_requested">Your ESP32 requested %1$d × %2$d %3$s.</string>
+    <string name="settings_artwork_footer_no_display">Your ESP32 doesn’t ask for artwork, so none is sent.</string>
+    <string name="settings_artwork_footer_disconnected">Artwork is resized to whatever your ESP32 asks for when it connects.</string>
+    <string name="settings_quality_header">Artwork Quality</string>
+    <string name="settings_quality_auto">Auto</string>
+    <string name="settings_quality_auto_detail">Best quality that fits your ESP32’s buffer</string>
+    <string name="settings_quality_high">High</string>
+    <string name="settings_quality_balanced">Balanced</string>
+    <string name="settings_quality_small">Small</string>
+    <string name="settings_quality_value">JPEG quality %1$d</string>
+    <string name="settings_quality_footer">Lower quality sends faster and uses less of your ESP32’s memory.</string>
+    <string name="settings_quality_footer_device">Your ESP32 sets its own JPEG quality (%1$d), so this setting has no effect while it’s connected.</string>
+    <string name="settings_quality_footer_rgb565">Your ESP32 receives raw RGB565 pixels, so quality doesn’t apply.</string>
+    <string name="settings_connection_header">Connection</string>
+    <string name="settings_auto_reconnect">Reconnect Automatically</string>
+    <string name="settings_start_on_boot">Start on Boot</string>
+    <string name="settings_resync">Resync Now</string>
+    <string name="settings_connection_footer">Resync sends the current track, playback state and artwork to your ESP32 again.</string>
+    <string name="settings_permissions_header">Permissions</string>
+    <string name="settings_permissions_footer">Tap a permission to change it in Android Settings.</string>
+    <string name="settings_permission_off">Off</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_haptics">Haptics</string>
+    <string name="settings_about_header">About</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_protocol">Protocol</string>
+    <string name="settings_acknowledgements">Acknowledgements</string>
+    <string name="settings_about_footer">Apple Music is a trademark of Apple Inc. Music Link is not affiliated with Apple.</string>
+
+    <!-- Permissions (onboarding and Settings) -->
+    <string name="permission_notification_access">Notification Access</string>
+    <string name="permission_notification_access_detail">See what Apple Music is playing</string>
+    <string name="permission_bluetooth">Bluetooth Access</string>
+    <string name="permission_bluetooth_detail">Find and connect to your ESP32</string>
+    <string name="permission_bluetooth_detail_location">Android needs Location access to find Bluetooth devices</string>
+    <string name="permission_bluetooth_on">Bluetooth</string>
+    <string name="permission_bluetooth_on_detail">Bluetooth must be on to reach your ESP32</string>
+    <string name="permission_bluetooth_on_needs_access">Allow Bluetooth access first</string>
+    <string name="permission_notifications">Notifications</string>
+    <string name="permission_notifications_detail">Shows a small indicator while your ESP32 stays connected in the background</string>
+    <string name="permission_battery">Unrestricted Battery</string>
+    <string name="permission_battery_detail">Keeps the connection alive while the screen is off</string>
+    <string name="permission_action_allow">Allow</string>
+    <string name="permission_action_turn_on">Turn On</string>
+    <string name="permission_action_open">Settings</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permissions_title">Allow Access</string>
+    <string name="permissions_subtitle">Music Link needs a few permissions to see what’s playing and to talk to your ESP32.</string>
+    <string name="permissions_required">Required</string>
+    <string name="permissions_recommended">Recommended</string>
+    <string name="permissions_restricted_hint">If Android won’t let you turn on Notification Access, open App Info, tap ⋮ and choose “Allow restricted settings”, then try again.</string>
+    <string name="permissions_done">Done</string>
+    <string name="permissions_later">Set Up Later</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_welcome_prefix">Welcome to</string>
+    <string name="onboarding_feature_display_title">Now Playing on Your ESP32</string>
+    <string name="onboarding_feature_display_body">Title, artist and album art appear on your device the moment a song changes.</string>
+    <string name="onboarding_feature_control_title">Control from the Device</string>
+    <string name="onboarding_feature_control_body">Play, pause and skip with your ESP32’s buttons.</string>
+    <string name="onboarding_feature_background_title">Runs Quietly in the Background</string>
+    <string name="onboarding_feature_background_body">Music Link reconnects on its own and stays out of your way.</string>
+    <string name="onboarding_privacy">Music Link only reads what’s playing, and only sends it to your own device.</string>
+    <string name="onboarding_continue">Continue</string>
+
+    <!-- Diagnostics -->
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_link_header">Link</string>
+    <string name="diagnostics_mtu" translatable="false">MTU</string>
+    <string name="diagnostics_phy" translatable="false">PHY</string>
+    <string name="diagnostics_signal">Signal</string>
+    <string name="diagnostics_connected_for">Connected For</string>
+    <string name="diagnostics_status_connecting">Connecting (attempt %1$d)…</string>
+    <string name="diagnostics_status_idle">No Device</string>
+    <string name="diagnostics_traffic_header">Traffic</string>
+    <string name="diagnostics_bytes_sent">Bytes Sent</string>
+    <string name="diagnostics_packets_sent">Packets Sent</string>
+    <string name="diagnostics_commands_received">Commands Received</string>
+    <string name="diagnostics_artwork_header">Last Artwork</string>
+    <string name="diagnostics_last_art_size">Size</string>
+    <string name="diagnostics_last_art_time">Transfer Time</string>
+    <string name="diagnostics_last_art_status">Status</string>
+    <string name="diagnostics_artwork_footer">The preview is decoded from the exact bytes sent, so it shows what your ESP32 received.</string>
+    <string name="diagnostics_preview_description">Artwork as received by the ESP32</string>
+    <string name="diagnostics_preview_size">%1$d × %2$d</string>
+    <string name="diagnostics_preview_caption">As received by your ESP32</string>
+    <string name="diagnostics_preview_empty">No artwork sent yet</string>
+    <string name="diagnostics_debug_header">Debug</string>
+    <string name="diagnostics_show_all_devices">Show All Bluetooth Devices</string>
+    <string name="diagnostics_show_all_footer">Lists every Bluetooth LE device in Devices, not only ones running MusicLink.</string>
+    <string name="diagnostics_log_header">Log</string>
+    <string name="diagnostics_clear_logs">Clear Logs</string>
+
+    <!-- Acknowledgements -->
+    <string name="acknowledgements_title">Acknowledgements</string>
+    <string name="acknowledgements_fonts_header">Fonts</string>
+    <string name="acknowledgements_inter" translatable="false">Inter</string>
+    <string name="acknowledgements_inter_detail">Typeface by Rasmus Andersson and the Inter Project Authors, used under the SIL Open Font License 1.1.</string>
+    <string name="acknowledgements_license_header">SIL Open Font License 1.1</string>
+</resources>

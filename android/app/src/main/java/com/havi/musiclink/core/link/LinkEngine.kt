@@ -1,0 +1,468 @@
+package com.havi.musiclink.core.link
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import com.havi.musiclink.core.CoreLog
+import com.havi.musiclink.core.art.ArtworkEncoder
+import com.havi.musiclink.core.art.EncodedArt
+import com.havi.musiclink.core.ble.LinkSetup
+import com.havi.musiclink.core.ble.LinkTransport
+import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.ArtFormat
+import com.havi.musiclink.core.model.ArtQuality
+import com.havi.musiclink.core.model.LinkStats
+import com.havi.musiclink.core.model.NowPlaying
+import com.havi.musiclink.core.model.PlaybackStatus
+import com.havi.musiclink.core.protocol.ActionBits
+import com.havi.musiclink.core.protocol.ArtMath
+import com.havi.musiclink.core.protocol.ArtStatusCode
+import com.havi.musiclink.core.protocol.ArtTransfer
+import com.havi.musiclink.core.protocol.DeviceCommand
+import com.havi.musiclink.core.protocol.DeviceMessage
+import com.havi.musiclink.core.protocol.LinkScheduler
+import com.havi.musiclink.core.protocol.PacketReader
+import com.havi.musiclink.core.protocol.PacketWriter
+import com.havi.musiclink.core.protocol.PhoneFrames
+import com.havi.musiclink.core.protocol.PlayState
+import com.havi.musiclink.core.protocol.PlaybackSync
+import com.havi.musiclink.core.protocol.PlaybackWire
+import com.havi.musiclink.core.protocol.Protocol
+import com.havi.musiclink.core.protocol.TrackIds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Speaks the MusicLink protocol over a connected link (PROTOCOL.md §5–6): HELLO + full sync,
+ * incremental TRACK / PLAYBACK / artwork updates, the 5 s PLAYBACK heartbeat, device commands,
+ * ART_STATUS handling and SYNC_REQUEST.
+ *
+ * [runSession] must be called from a single-threaded context: all session state lives there.
+ */
+internal class LinkEngine(
+    private val log: CoreLog,
+    private val nowPlaying: StateFlow<NowPlaying?>,
+    private val settings: StateFlow<AppSettings>,
+    private val artEncoder: ArtworkEncoder,
+    /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
+    private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
+) {
+    private val _stats = MutableStateFlow(LinkStats())
+    val stats: StateFlow<LinkStats> = _stats.asStateFlow()
+
+    private val resyncRequests = Channel<Unit>(Channel.CONFLATED)
+
+    /** Re-send everything (track, playback, artwork) on the current link, if any. */
+    fun requestResync() {
+        resyncRequests.trySend(Unit)
+    }
+
+    /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
+    suspend fun runSession(transport: LinkTransport, setup: LinkSetup): String {
+        // A resync asked for while disconnected is covered by the full sync below: drain it.
+        while (resyncRequests.tryReceive().isSuccess) {
+            // drain
+        }
+        _stats.value = LinkStats(
+            mtu = setup.mtu,
+            phy = transport.phy.value,
+            connectedSince = SystemClock.elapsedRealtime(),
+        )
+        try {
+            return coroutineScope {
+                Session(transport, setup, this).start()
+                val reason = transport.awaitDisconnect()
+                coroutineContext.cancelChildren()
+                reason
+            }
+        } finally {
+            _stats.update { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
+        }
+    }
+
+    private data class ArtInput(val trackId: Long, val source: Bitmap?, val send: Boolean, val quality: ArtQuality)
+
+    private class InFlight(val transfer: ArtTransfer, val art: EncodedArt, val retried: Boolean) {
+        /** When ART_BEGIN / ART_END were written (elapsedRealtime), 0 until then. */
+        var beganAt = 0L
+        var endedAt = 0L
+
+        fun awaitingStatusTooLong(now: Long): Boolean = endedAt != 0L && now - endedAt > STATUS_TIMEOUT_MS
+    }
+
+    private inner class Session(
+        private val transport: LinkTransport,
+        setup: LinkSetup,
+        private val scope: CoroutineScope,
+    ) {
+        private val info = setup.info
+        private val maxPacketSize = Protocol.maxPacketSize(setup.mtu)
+        private val chunkSize = ArtMath.chunkDataSize(setup.mtu)
+        private val writer = PacketWriter()
+        private val reader = PacketReader()
+        private val scheduler = LinkScheduler(::nextPlaybackFrame)
+        private val wakeups = Channel<Unit>(Channel.CONFLATED)
+
+        /** The phone state the device's picture is built from (last value applied). */
+        private var current: NowPlaying? = null
+        private var sessionCleared = false
+        private var lastTrackFrame: ByteArray? = null
+        private var lastTrackId: Long? = null
+        private var lastPlayback: PlaybackWire? = null
+        private var lastPlaybackAt = 0L
+
+        private var nextArtId = 1L
+        private var artInput: ArtInput? = null
+        private var encodeJob: Job? = null
+        private var inFlight: InFlight? = null
+
+        /** trackId + CRC of the last image the device acknowledged OK on this connection. */
+        private var lastOk: Pair<Long, Long>? = null
+        private var clearedTrackId: Long? = null
+
+        private var unflushedBytes = 0L
+        private var unflushedPackets = 0L
+        private var lastStatsFlush = 0L
+
+        fun start() {
+            log.i(TAG, "Session started (MTU ${maxPacketSize + Protocol.ATT_HEADER_BYTES}, ${chunkSize} B art chunks)")
+            scheduler.queueHello(PhoneFrames.hello())
+            fullSync(forgetDeliveredArt = true)
+
+            scope.launch { pump() }
+            scope.launch { receive() }
+            scope.launch { heartbeat() }
+            scope.launch { pollRssi() }
+            scope.launch { transport.phy.collect { phy -> _stats.update { it.copy(phy = phy) } } }
+            scope.launch { nowPlaying.collect { apply(it) } }
+            scope.launch {
+                settings.map { it.sendArtwork to it.artQuality }.distinctUntilChanged().collect { updateArt() }
+            }
+            scope.launch {
+                while (true) {
+                    resyncRequests.receive()
+                    log.i(TAG, "Resync requested")
+                    fullSync(forgetDeliveredArt = true)
+                }
+            }
+        }
+
+        // ---- what to send --------------------------------------------------------------------
+
+        /** §6 full sync: TRACK → PLAYBACK → artwork, or SESSION_CLEAR. */
+        private fun fullSync(forgetDeliveredArt: Boolean) {
+            sessionCleared = false
+            lastTrackFrame = null
+            lastTrackId = null
+            lastPlayback = null
+            clearedTrackId = null
+            if (forgetDeliveredArt) lastOk = null
+            dropArt()
+            apply(nowPlaying.value)
+        }
+
+        private fun apply(np: NowPlaying?) {
+            current = np
+            if (np == null) {
+                if (!sessionCleared) {
+                    sessionCleared = true
+                    lastTrackFrame = null
+                    lastTrackId = null
+                    lastPlayback = null
+                    dropArt()
+                    scheduler.queueSessionClear(PhoneFrames.sessionClear())
+                    wake()
+                }
+                return
+            }
+            sessionCleared = false
+            val trackId = TrackIds.of(np.title, np.artist, np.album)
+            if (trackId != lastTrackId) {
+                // The previous track's artwork must not finish arriving under the new title.
+                dropArt()
+                lastTrackId = trackId
+            }
+            val trackFrame = PhoneFrames.track(trackId, np.durationMs, np.title, np.artist, np.album, np.appLabel)
+            val previous = lastTrackFrame
+            val now = SystemClock.elapsedRealtime()
+            if (previous == null || !previous.contentEquals(trackFrame)) {
+                lastTrackFrame = trackFrame
+                scheduler.queueTrack(trackFrame)
+                scheduler.queuePlayback()
+            } else if (PlaybackSync.needsUpdate(lastPlayback, lastPlaybackAt, wire(np, now), now)) {
+                scheduler.queuePlayback()
+            }
+            updateArt()
+            wake()
+        }
+
+        /** Decides what artwork the device should have for the current track. */
+        private fun updateArt() {
+            val np = current ?: return
+            val trackId = lastTrackId ?: return
+            // A device without a display (or that asked for no artwork) never gets ART_* frames.
+            if (!info.wantsArtwork) return
+            val s = settings.value
+            val source = np.artwork
+            val input = ArtInput(trackId, source, s.sendArtwork, s.artQuality)
+            if (input == artInput) return
+            artInput = input
+            encodeJob?.cancel()
+            encodeJob = null
+
+            if (!s.sendArtwork || source == null) {
+                sendArtClear(trackId)
+                return
+            }
+            encodeJob = scope.launch {
+                val encoded = artEncoder.encode(source, info, s.artQuality)
+                if (artInput !== input) return@launch // superseded while encoding
+                when {
+                    encoded == null -> {
+                        log.w(TAG, "Artwork doesn't fit the device (${info.maxArtBytes} B max); sending placeholder")
+                        sendArtClear(trackId)
+                    }
+                    lastOk == (trackId to encoded.crc32) -> log.d(TAG, "Device already shows this artwork")
+                    isAlreadyOnItsWay(trackId, encoded) -> Unit
+                    else -> startTransfer(trackId, encoded, retry = false)
+                }
+            }
+        }
+
+        private fun isAlreadyOnItsWay(trackId: Long, encoded: EncodedArt): Boolean {
+            val flight = inFlight ?: return false
+            return flight.transfer.trackId == trackId &&
+                flight.transfer.crc32 == encoded.crc32 &&
+                !flight.awaitingStatusTooLong(SystemClock.elapsedRealtime())
+        }
+
+        private fun startTransfer(trackId: Long, art: EncodedArt, retry: Boolean) {
+            val artId = nextArtId
+            nextArtId = if (nextArtId >= 0xFFFF_FFFFL) 1 else nextArtId + 1
+            val transfer = ArtTransfer(
+                artId = artId,
+                trackId = trackId,
+                format = art.format.wire,
+                width = art.width,
+                height = art.height,
+                data = art.bytes,
+                crc32 = art.crc32,
+                chunkSize = chunkSize,
+            )
+            inFlight = InFlight(transfer, art, retried = retry)
+            clearedTrackId = null
+            scheduler.queueArtTransfer(transfer)
+            val quality = if (art.format == ArtFormat.JPEG) " q${art.quality}" else ""
+            log.i(
+                TAG,
+                "Artwork #$artId: ${art.format} ${art.width}×${art.height}$quality, ${art.bytes.size} B, " +
+                    "${transfer.chunkCount} chunks" + if (retry) " (retry)" else "",
+            )
+            _stats.update {
+                it.copy(lastArtBytes = art.bytes.size, lastArtPreview = art.preview, artTransferProgress = 0f)
+            }
+            wake()
+        }
+
+        private fun sendArtClear(trackId: Long) {
+            inFlight = null
+            if (clearedTrackId == trackId && scheduler.activeTransfer == null) return
+            clearedTrackId = trackId
+            lastOk = null // the device now shows its placeholder
+            scheduler.queueArtClear(PhoneFrames.artClear(trackId))
+            _stats.update { it.copy(lastArtPreview = null, artTransferProgress = null) }
+            wake()
+        }
+
+        /** Drops queued/encoding artwork work (not a frame already partly written). */
+        private fun dropArt() {
+            encodeJob?.cancel()
+            encodeJob = null
+            artInput = null
+            scheduler.cancelArt()
+            inFlight = null
+            _stats.update { it.copy(artTransferProgress = null) }
+        }
+
+        private fun nextPlaybackFrame(): ByteArray? {
+            val np = current ?: return null
+            val now = SystemClock.elapsedRealtime()
+            val playback = wire(np, now)
+            lastPlayback = playback
+            lastPlaybackAt = now
+            return playback.toFrame()
+        }
+
+        private fun wire(np: NowPlaying, now: Long): PlaybackWire = PlaybackWire(
+            state = when (np.status) {
+                PlaybackStatus.STOPPED -> PlayState.STOPPED
+                PlaybackStatus.PLAYING -> PlayState.PLAYING
+                PlaybackStatus.PAUSED -> PlayState.PAUSED
+                PlaybackStatus.BUFFERING -> PlayState.BUFFERING
+            },
+            positionMs = np.livePositionMs(now),
+            rate = PlaybackWire.rateFor(np.isPlaying, np.playbackSpeed),
+            actions = ActionBits.of(
+                play = np.actions.play,
+                pause = np.actions.pause,
+                next = np.actions.next,
+                previous = np.actions.previous,
+                seek = np.actions.seek,
+            ),
+        )
+
+        private fun wake() {
+            wakeups.trySend(Unit)
+        }
+
+        // ---- the wire ------------------------------------------------------------------------
+
+        /** The only writer: frames go out whole (all their packets back-to-back), in scheduler order. */
+        private suspend fun pump() {
+            while (true) {
+                val out = scheduler.next()
+                if (out == null) {
+                    if (scheduler.activeTransfer == null) transport.setHighThroughput(false)
+                    flushStats(force = true)
+                    wakeups.receive()
+                    continue
+                }
+                if (out.kind == LinkScheduler.Kind.ART_BEGIN) {
+                    transport.setHighThroughput(true)
+                    inFlight?.takeIf { it.transfer === out.transfer }?.beganAt = SystemClock.elapsedRealtime()
+                }
+                for (packet in writer.packetize(out.frame, maxPacketSize)) {
+                    transport.writePacket(packet)
+                    unflushedBytes += packet.size
+                    unflushedPackets++
+                }
+                if (out.kind == LinkScheduler.Kind.ART_END) {
+                    inFlight?.takeIf { it.transfer === out.transfer }?.endedAt = SystemClock.elapsedRealtime()
+                }
+                flushStats(force = false)
+            }
+        }
+
+        private fun flushStats(force: Boolean) {
+            val now = SystemClock.elapsedRealtime()
+            if (!force && now - lastStatsFlush < STATS_INTERVAL_MS) return
+            lastStatsFlush = now
+            val bytes = unflushedBytes
+            val packets = unflushedPackets
+            unflushedBytes = 0
+            unflushedPackets = 0
+            val progress = inFlight?.transfer?.progress
+            _stats.update {
+                it.copy(
+                    bytesSent = it.bytesSent + bytes,
+                    packetsSent = it.packetsSent + packets,
+                    artTransferProgress = progress,
+                )
+            }
+        }
+
+        private suspend fun receive() {
+            for (packet in transport.incoming) {
+                val frame = reader.feed(packet) ?: continue
+                when (val message = DeviceMessage.decode(frame)) {
+                    null -> log.d(TAG, "Ignored unknown or short frame (${frame.size} B)")
+                    is DeviceMessage.Command -> handleCommand(message)
+                    is DeviceMessage.ArtStatus -> handleArtStatus(message)
+                    DeviceMessage.SyncRequest -> {
+                        log.i(TAG, "Device requested a full sync")
+                        fullSync(forgetDeliveredArt = true)
+                    }
+                }
+            }
+        }
+
+        private fun handleCommand(message: DeviceMessage.Command) {
+            _stats.update { it.copy(commandsReceived = it.commandsReceived + 1) }
+            val command = message.command
+            if (command == null) {
+                log.w(TAG, "Unknown command ${message.code} from device")
+                return
+            }
+            val what = if (command == DeviceCommand.SEEK_TO) "seek to ${message.arg} ms" else command.name
+            log.i(TAG, "Device: $what")
+            onCommand(command, message.arg)
+        }
+
+        private fun handleArtStatus(message: DeviceMessage.ArtStatus) {
+            val label = ArtStatusCode.label(message.code)
+            val flight = inFlight
+            if (flight == null || flight.transfer.artId != message.artId) {
+                log.d(TAG, "ART_STATUS $label for superseded artwork #${message.artId}")
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            val millis = if (flight.beganAt > 0) now - flight.beganAt else 0L
+            when (message.status) {
+                ArtStatusCode.OK -> {
+                    inFlight = null
+                    lastOk = flight.transfer.trackId to flight.transfer.crc32
+                    log.i(TAG, "Artwork #${message.artId} shown (${flight.transfer.size} B in $millis ms)")
+                    _stats.update { it.copy(lastArtStatus = label, lastArtMillis = millis, artTransferProgress = null) }
+                }
+                ArtStatusCode.CRC_MISMATCH -> {
+                    _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
+                    if (!flight.retried && flight.transfer.trackId == lastTrackId) {
+                        log.w(TAG, "Artwork #${message.artId} arrived corrupted; retrying once")
+                        startTransfer(flight.transfer.trackId, flight.art, retry = true)
+                    } else {
+                        inFlight = null
+                        log.w(TAG, "Artwork #${message.artId} corrupted again; giving up")
+                    }
+                }
+                else -> {
+                    inFlight = null
+                    log.w(TAG, "Device refused artwork #${message.artId}: $label")
+                    _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
+                }
+            }
+        }
+
+        private suspend fun heartbeat() {
+            while (true) {
+                delay(HEARTBEAT_CHECK_MS)
+                val now = SystemClock.elapsedRealtime()
+                val np = current
+                if (np != null && PlaybackSync.heartbeatDue(lastPlaybackAt, now, np.isPlaying)) {
+                    scheduler.queuePlayback()
+                    wake()
+                }
+                val flight = inFlight
+                if (flight != null && flight.awaitingStatusTooLong(now)) {
+                    inFlight = null
+                    log.w(TAG, "No ART_STATUS for artwork #${flight.transfer.artId}")
+                    _stats.update { it.copy(lastArtStatus = "NO_REPLY", artTransferProgress = null) }
+                }
+            }
+        }
+
+        private suspend fun pollRssi() {
+            while (true) {
+                transport.readRssi()?.let { rssi -> _stats.update { it.copy(rssi = rssi) } }
+                delay(RSSI_INTERVAL_MS)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "Sync"
+        const val HEARTBEAT_CHECK_MS = 500L
+        const val RSSI_INTERVAL_MS = 5_000L
+        const val STATS_INTERVAL_MS = 200L
+        const val STATUS_TIMEOUT_MS = 10_000L
+    }
+}

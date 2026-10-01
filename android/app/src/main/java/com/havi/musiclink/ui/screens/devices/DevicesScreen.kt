@@ -1,0 +1,242 @@
+package com.havi.musiclink.ui.screens.devices
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.havi.musiclink.R
+import com.havi.musiclink.core.model.BleDevice
+import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.PermissionStatus
+import com.havi.musiclink.core.model.ScannedDevice
+import com.havi.musiclink.ui.LocalMusicLink
+import com.havi.musiclink.ui.components.AppleText
+import com.havi.musiclink.ui.components.GroupedRow
+import com.havi.musiclink.ui.components.GroupedSection
+import com.havi.musiclink.ui.components.IOSActivityIndicator
+import com.havi.musiclink.ui.components.LargeTitleScaffold
+import com.havi.musiclink.ui.components.SignalBars
+import com.havi.musiclink.ui.components.SymbolButton
+import com.havi.musiclink.ui.components.signalBarsFor
+import com.havi.musiclink.ui.components.tileIcon
+import com.havi.musiclink.ui.icons.Symbols
+import com.havi.musiclink.ui.system.EnableBluetoothNeedsConnectPermission
+import com.havi.musiclink.ui.system.SystemActions
+import com.havi.musiclink.ui.system.rememberLocationServicesEnabled
+import com.havi.musiclink.ui.system.rememberSystemActions
+import com.havi.musiclink.ui.theme.AppleShapes
+import com.havi.musiclink.ui.theme.AppleTheme
+
+/**
+ * iOS Settings ▸ Bluetooth: the remembered ESP32 under "My Device" (with an ⓘ detail button)
+ * and a live "Nearby Devices" scan. Scanning runs only while this page is visible.
+ */
+@Composable
+fun DevicesScreen(onShowDeviceDetail: () -> Unit, modifier: Modifier = Modifier) {
+    val musicLink = LocalMusicLink.current
+    val connection by musicLink.connection.collectAsStateWithLifecycle()
+    val scan by musicLink.scan.collectAsStateWithLifecycle()
+    val settings by musicLink.settings.collectAsStateWithLifecycle()
+    val permissions by musicLink.permissions.collectAsStateWithLifecycle()
+    val systemActions = rememberSystemActions()
+    val locationOn = rememberLocationServicesEnabled()
+
+    val canScan = permissions.bluetoothSupported && permissions.bluetoothPermissions &&
+        permissions.bluetoothEnabled && locationOn
+    val connecting = connection is ConnectionState.Connecting
+    // Scan while visible and resumed; pause while a connection attempt is in flight.
+    LifecycleResumeEffect(canScan, connecting) {
+        if (canScan && !connecting) musicLink.startScan()
+        onPauseOrDispose { musicLink.stopScan() }
+    }
+
+    val savedDevice = settings.savedDevice
+    val nearby = scan.devices.filter { device ->
+        device.address != savedDevice?.address && (settings.showAllDevices || device.isMusicLink)
+    }
+
+    LargeTitleScaffold(title = stringResource(R.string.devices_title), modifier = modifier) {
+        item(key = "prompts") {
+            SetupPrompts(permissions = permissions, locationOn = locationOn, actions = systemActions)
+        }
+        if (savedDevice != null) {
+            item(key = "myDevice") {
+                GroupedSection(header = stringResource(R.string.devices_my_device)) {
+                    SavedDeviceRow(
+                        device = savedDevice,
+                        connection = connection,
+                        enabled = canScan || connection is ConnectionState.Connected,
+                        onConnect = { musicLink.connect(savedDevice) },
+                        onShowDetail = onShowDeviceDetail,
+                    )
+                }
+            }
+        }
+        if (canScan) {
+            item(key = "nearby") {
+                GroupedSection(
+                    header = stringResource(R.string.devices_nearby),
+                    headerAccessory = {
+                        if (scan.isScanning) {
+                            IOSActivityIndicator(
+                                size = 13.dp,
+                                contentDescription = stringResource(R.string.devices_scanning_a11y),
+                            )
+                        }
+                    },
+                    footer = scan.error ?: stringResource(R.string.devices_footer),
+                ) {
+                    nearby.forEach { device ->
+                        NearbyDeviceRow(
+                            device = device,
+                            connecting = (connection as? ConnectionState.Connecting)?.device?.address == device.address,
+                            onClick = { musicLink.connect(device.device) },
+                        )
+                    }
+                    if (nearby.isEmpty() && !scan.isScanning) {
+                        GroupedRow(
+                            title = stringResource(R.string.devices_none_found),
+                            titleColor = AppleTheme.colors.secondaryLabel,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupPrompts(permissions: PermissionStatus, locationOn: Boolean, actions: SystemActions) {
+    val colors = AppleTheme.colors
+    when {
+        !permissions.bluetoothSupported -> GroupedSection {
+            GroupedRow(
+                title = stringResource(R.string.devices_unsupported_title),
+                subtitle = stringResource(R.string.devices_unsupported_message),
+                icon = tileIcon(Symbols.ExclamationTriangleFill, colors.systemGray),
+            )
+        }
+        !permissions.bluetoothPermissions -> GroupedSection {
+            GroupedRow(
+                title = stringResource(R.string.devices_permission_title),
+                subtitle = stringResource(R.string.devices_permission_message),
+                icon = tileIcon(Symbols.Bluetooth, colors.systemBlue),
+                value = stringResource(R.string.permission_action_allow),
+                valueColor = colors.systemBlue,
+                onClick = actions::requestBluetoothPermissions,
+            )
+        }
+        !permissions.bluetoothEnabled -> GroupedSection {
+            GroupedRow(
+                title = stringResource(R.string.devices_bluetooth_off_title),
+                subtitle = stringResource(R.string.devices_bluetooth_off_message),
+                icon = tileIcon(Symbols.Bluetooth, colors.systemBlue),
+                value = stringResource(R.string.permission_action_turn_on),
+                valueColor = colors.systemBlue,
+                enabled = !EnableBluetoothNeedsConnectPermission || permissions.bluetoothPermissions,
+                onClick = actions::requestEnableBluetooth,
+            )
+        }
+        !locationOn -> GroupedSection {
+            GroupedRow(
+                title = stringResource(R.string.devices_location_title),
+                subtitle = stringResource(R.string.devices_location_message),
+                icon = tileIcon(Symbols.ExclamationTriangleFill, colors.systemOrange),
+                value = stringResource(R.string.permission_action_open),
+                valueColor = colors.systemBlue,
+                onClick = actions::openLocationSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedDeviceRow(
+    device: BleDevice,
+    connection: ConnectionState,
+    enabled: Boolean,
+    onConnect: () -> Unit,
+    onShowDetail: () -> Unit,
+) {
+    val colors = AppleTheme.colors
+    val isThisDevice = { other: BleDevice -> other.address == device.address }
+    val connected = connection is ConnectionState.Connected && isThisDevice(connection.device)
+    val connecting = connection is ConnectionState.Connecting && isThisDevice(connection.device)
+    val status = when {
+        connected -> stringResource(R.string.devices_status_connected)
+        connecting -> stringResource(R.string.devices_status_connecting)
+        else -> stringResource(R.string.devices_status_not_connected)
+    }
+    GroupedRow(
+        title = device.displayName,
+        value = status,
+        onClickLabel = if (connected) null else stringResource(R.string.devices_connect_action),
+        onClick = when {
+            connected -> onShowDetail
+            connecting || !enabled -> null
+            else -> onConnect
+        },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (connecting) IOSActivityIndicator(size = 16.dp)
+                SymbolButton(
+                    symbol = Symbols.InfoCircle,
+                    contentDescription = stringResource(R.string.devices_info_button, device.displayName),
+                    onClick = onShowDetail,
+                    tint = colors.systemBlue,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun NearbyDeviceRow(device: ScannedDevice, connecting: Boolean, onClick: () -> Unit) {
+    val colors = AppleTheme.colors
+    val bars = signalBarsFor(device.rssi)
+    GroupedRow(
+        title = device.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.devices_unknown_device),
+        onClick = if (connecting) null else onClick,
+        onClickLabel = stringResource(R.string.devices_connect_action),
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (device.isMusicLink) MusicLinkBadge()
+                if (connecting) {
+                    IOSActivityIndicator(size = 16.dp)
+                } else {
+                    SignalBars(
+                        bars = bars,
+                        activeColor = colors.secondaryLabel,
+                        contentDescription = stringResource(R.string.devices_signal, bars),
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun MusicLinkBadge() {
+    val colors = AppleTheme.colors
+    AppleText(
+        text = stringResource(R.string.devices_badge_musiclink),
+        style = AppleTheme.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
+        color = colors.accent,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(AppleShapes.capsule)
+            .background(colors.accent.copy(alpha = 0.12f))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    )
+}

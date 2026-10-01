@@ -1,0 +1,372 @@
+// MusicLinkProtocol.h — portable implementation of the MusicLink BLE protocol v1.
+//
+// This file and MusicLinkProtocol.cpp contain NO Arduino / ESP-IDF / NimBLE code and
+// compile on any C++17 host. They implement everything in docs/PROTOCOL.md that does
+// not need a radio:
+//
+//   * CRC-32 (IEEE / zlib)                                      §7
+//   * packetizer + reassembler (START/END/SEQ transport)        §2
+//   * frame parsers (phone -> device) and encoders (device -> phone, INFO)  §3, §4
+//   * the artwork transfer state machine (ART_BEGIN/CHUNK/END)  §5
+//   * position extrapolation                                    §3.1
+//
+// The BLE glue (MusicLink.h/.cpp) feeds GATT writes into musiclink::Receiver and sends
+// whatever it is told to send. Host unit tests (firmware/test) exercise this layer
+// against docs/protocol-vectors.json.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace musiclink {
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+constexpr uint8_t kProtocolVersion = 1;
+
+constexpr const char* kServiceUuid = "4acc0001-f1c8-4eda-951e-d8cd2b603beb";
+constexpr const char* kRxCharUuid = "4acc0002-f1c8-4eda-951e-d8cd2b603beb";
+constexpr const char* kTxCharUuid = "4acc0003-f1c8-4eda-951e-d8cd2b603beb";
+constexpr const char* kInfoCharUuid = "4acc0004-f1c8-4eda-951e-d8cd2b603beb";
+
+constexpr size_t kMaxFrameSize = 2048;   // incl. the type byte (§2)
+constexpr size_t kMaxStringBytes = 255;  // `str` payload limit (§3)
+constexpr size_t kStringCapacity = kMaxStringBytes + 1;  // + NUL terminator
+constexpr uint16_t kMinAttMtu = 23;
+constexpr uint16_t kPreferredAttMtu = 517;
+// Max ATT attribute value length (BLE Core Vol 3 Part F §3.2.9). NimBLE rejects longer
+// writes and Android (API 33+) refuses to send them, so a packet never exceeds this
+// even when ATT_MTU - 3 would allow 514 bytes.
+constexpr size_t kMaxAttributeLength = 512;
+
+constexpr uint8_t kPacketStart = 0x80;
+constexpr uint8_t kPacketEnd = 0x40;
+constexpr uint8_t kSeqMask = 0x3F;
+
+enum class FrameType : uint8_t {
+  Hello = 0x01,
+  Track = 0x10,
+  Playback = 0x11,
+  ArtBegin = 0x20,
+  ArtChunk = 0x21,
+  ArtEnd = 0x22,
+  ArtClear = 0x23,
+  SessionClear = 0x30,
+  Command = 0x80,
+  ArtStatus = 0x81,
+  SyncRequest = 0x82,
+};
+
+enum class PlayState : uint8_t { Stopped = 0, Playing = 1, Paused = 2, Buffering = 3 };
+
+// PLAYBACK.actions bitmask (what the phone's player supports right now).
+enum ActionBits : uint8_t {
+  kActionPlay = 1u << 0,
+  kActionPause = 1u << 1,
+  kActionNext = 1u << 2,
+  kActionPrevious = 1u << 3,
+  kActionSeek = 1u << 4,
+};
+
+enum class Command : uint8_t { Play = 1, Pause = 2, Toggle = 3, Next = 4, Previous = 5, SeekTo = 6 };
+
+enum class ArtStatus : uint8_t {
+  Ok = 0,
+  CrcMismatch = 1,
+  TooLarge = 2,
+  NoMemory = 3,
+  UnsupportedFormat = 4,
+  Aborted = 5,
+};
+
+enum class ArtFormat : uint8_t { None = 0, Jpeg = 1, Rgb565 = 2 };
+
+// INFO.features bits.
+enum FeatureBits : uint8_t { kFeatureDisplay = 1u << 0, kFeatureControls = 1u << 1 };
+
+const char* toString(PlayState s);
+const char* toString(ArtStatus s);
+const char* toString(ArtFormat f);
+const char* toString(Command c);
+
+// ---------------------------------------------------------------------------
+// CRC-32 (§7): reflected poly 0xEDB88320, init/xorout 0xFFFFFFFF.
+// ---------------------------------------------------------------------------
+uint32_t crc32(const void* data, size_t len);
+
+class Crc32 {
+ public:
+  void reset() { state_ = 0xFFFFFFFFu; }
+  void update(const void* data, size_t len);
+  uint32_t value() const { return state_ ^ 0xFFFFFFFFu; }
+
+ private:
+  uint32_t state_ = 0xFFFFFFFFu;
+};
+
+// trackId = CRC-32 of UTF-8 `title "\0" artist "\0" album` (§3.1).
+uint32_t computeTrackId(const char* title, const char* artist, const char* album);
+
+// Largest prefix length <= maxBytes of the NUL-terminated UTF-8 string `s` that does
+// not split a code point.
+size_t utf8TruncatedLength(const char* s, size_t maxBytes);
+
+// ---------------------------------------------------------------------------
+// Frames (phone -> device)
+// ---------------------------------------------------------------------------
+struct HelloFrame {
+  uint8_t protocolVersion = 0;
+  uint8_t flags = 0;
+};
+
+// Now-playing metadata. Strings are NUL-terminated UTF-8 (<= 255 bytes + NUL).
+struct TrackInfo {
+  uint32_t id = 0;          // trackId (CRC-32 of title\0artist\0album)
+  uint32_t durationMs = 0;  // 0 = unknown
+  char title[kStringCapacity] = {};
+  char artist[kStringCapacity] = {};
+  char album[kStringCapacity] = {};
+  char source[kStringCapacity] = {};  // player app label, e.g. "Apple Music"
+
+  void clear();
+};
+
+struct PlaybackInfo {
+  PlayState state = PlayState::Stopped;
+  uint32_t positionMs = 0;
+  uint16_t rate = 0;    // playback speed x 1000 (1000 = normal, 0 when not playing)
+  uint8_t actions = 0;  // ActionBits
+
+  bool isPlaying() const { return state == PlayState::Playing; }
+  bool can(ActionBits a) const { return (actions & a) != 0; }
+};
+
+struct ArtBeginFrame {
+  uint32_t artId = 0;
+  uint32_t trackId = 0;
+  uint8_t format = 0;  // ArtFormat value as received
+  uint16_t width = 0;
+  uint16_t height = 0;
+  uint32_t size = 0;
+  uint32_t crc32 = 0;
+};
+
+struct ArtChunkFrame {
+  uint32_t artId = 0;
+  uint32_t offset = 0;
+  const uint8_t* data = nullptr;  // points into the parsed frame
+  size_t length = 0;
+};
+
+// All parsers take a complete frame (type byte first). They return false for a wrong
+// type byte or a frame shorter than its fixed fields (strings included); trailing bytes
+// are ignored (§3 forward compatibility). On failure `out` is left untouched.
+bool parseHello(const uint8_t* frame, size_t len, HelloFrame& out);
+bool parseTrack(const uint8_t* frame, size_t len, TrackInfo& out);
+bool parsePlayback(const uint8_t* frame, size_t len, PlaybackInfo& out);
+bool parseArtBegin(const uint8_t* frame, size_t len, ArtBeginFrame& out);
+bool parseArtChunk(const uint8_t* frame, size_t len, ArtChunkFrame& out);
+bool parseArtEnd(const uint8_t* frame, size_t len, uint32_t& artId);
+bool parseArtClear(const uint8_t* frame, size_t len, uint32_t& trackId);
+bool parseSessionClear(const uint8_t* frame, size_t len);
+
+// ---------------------------------------------------------------------------
+// Frames (device -> phone) and INFO. Each returns the encoded length, or 0 if `cap`
+// is too small.
+// ---------------------------------------------------------------------------
+constexpr size_t kCommandFrameSize = 6;
+constexpr size_t kArtStatusFrameSize = 6;
+constexpr size_t kSyncRequestFrameSize = 1;
+constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes;
+
+size_t encodeCommand(uint8_t* out, size_t cap, Command cmd, int32_t arg = 0);
+size_t encodeArtStatus(uint8_t* out, size_t cap, uint32_t artId, ArtStatus status);
+size_t encodeSyncRequest(uint8_t* out, size_t cap);
+
+struct DeviceInfo {
+  uint8_t protocolVersion = kProtocolVersion;
+  ArtFormat artFormat = ArtFormat::Jpeg;
+  uint16_t artWidth = 240;
+  uint16_t artHeight = 240;
+  uint32_t maxArtBytes = 32768;
+  uint8_t features = 0;     // FeatureBits
+  uint8_t jpegQuality = 0;  // 1..100, 0 = phone decides
+  const char* firmwareName = "MusicLink ESP32";  // truncated to 255 bytes on a code point
+};
+size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info);
+
+// ---------------------------------------------------------------------------
+// Transport layer (§2)
+// ---------------------------------------------------------------------------
+
+// Largest packet (header + fragment) for an ATT MTU: min(MTU - 3, 512).
+size_t maxPacketSize(uint16_t attMtu);
+
+// Splits frames into packets. One instance per direction per connection.
+class Packetizer {
+ public:
+  void reset(uint8_t seq = 0) { seq_ = seq & kSeqMask; }
+  uint8_t nextSeq() const { return seq_; }
+
+  // Calls `sink(const uint8_t* packet, size_t len) -> bool` for each packet in order.
+  // Stops at the first packet the sink refuses (its SEQ is not consumed, so the
+  // receiver simply sees a new START later). Returns true if every packet was taken.
+  template <typename Sink>
+  bool send(const uint8_t* frame, size_t len, uint16_t attMtu, Sink&& sink) {
+    const size_t maxFrag = maxPacketSize(attMtu) - 1;
+    uint8_t* pkt = pkt_;  // member, not stack: the BLE host task stack is small
+    size_t pos = 0;
+    do {
+      size_t frag = len - pos;
+      if (frag > maxFrag) frag = maxFrag;
+      uint8_t hdr = seq_ & kSeqMask;
+      if (pos == 0) hdr |= kPacketStart;
+      if (pos + frag >= len) hdr |= kPacketEnd;
+      pkt[0] = hdr;
+      for (size_t i = 0; i < frag; ++i) pkt[1 + i] = frame[pos + i];
+      if (!sink(static_cast<const uint8_t*>(pkt), frag + 1)) return false;
+      seq_ = static_cast<uint8_t>((seq_ + 1) & kSeqMask);
+      pos += frag;
+    } while (pos < len);
+    return true;
+  }
+
+ private:
+  uint8_t seq_ = 0;
+  uint8_t pkt_[kMaxAttributeLength];
+};
+
+// Reassembles packets into frames following the receiver rules of §2.
+class Reassembler {
+ public:
+  enum class Result : uint8_t {
+    Pending,     // packet accepted, frame not complete yet
+    FrameReady,  // frame() / frameLength() hold a complete frame
+    Dropped,     // packet (and possibly a partial frame) discarded
+  };
+
+  struct Stats {
+    uint32_t packets = 0;
+    uint32_t frames = 0;
+    uint32_t seqGaps = 0;
+    uint32_t orphanPackets = 0;   // continuation without a frame in progress
+    uint32_t oversizeFrames = 0;  // > kMaxFrameSize
+    uint32_t emptyPackets = 0;
+  };
+
+  // New connection: SEQ restarts at 0, partial frame discarded, gap flag cleared.
+  void reset();
+  Result push(const uint8_t* packet, size_t len);
+
+  // Valid after push() returned FrameReady, until the next push()/reset().
+  const uint8_t* frame() const { return buf_; }
+  size_t frameLength() const { return len_; }
+
+  // True once after a sequence gap was seen (the device should send SYNC_REQUEST).
+  bool takeSeqGap();
+  bool inProgress() const { return inProgress_; }
+  uint8_t expectedSeq() const { return expected_; }
+  const Stats& stats() const { return stats_; }
+
+ private:
+  uint8_t buf_[kMaxFrameSize];
+  size_t len_ = 0;
+  bool inProgress_ = false;
+  bool gap_ = false;
+  uint8_t expected_ = 0;
+  Stats stats_;
+};
+
+// ---------------------------------------------------------------------------
+// Receiver: reassembler + frame dispatch + artwork state machine (§2, §3, §5).
+// Single-threaded: call everything from one task (on the ESP32: the NimBLE host task).
+// ---------------------------------------------------------------------------
+class ReceiverListener {
+ public:
+  virtual ~ReceiverListener() = default;
+  virtual void onHello(const HelloFrame&) {}
+  virtual void onTrack(const TrackInfo&) {}
+  virtual void onPlayback(const PlaybackInfo&) {}
+  virtual void onArtCleared(uint32_t /*trackId*/) {}
+  virtual void onSessionCleared() {}
+  // A SEQ gap was detected on RX; the device SHOULD send SYNC_REQUEST.
+  virtual void onSequenceGap() {}
+
+  // ART_BEGIN passed validation: return a buffer of at least begin.size bytes that
+  // stays valid until the transfer ends, or nullptr to reply NO_MEMORY.
+  virtual uint8_t* onArtBufferRequest(const ArtBeginFrame& /*begin*/) { return nullptr; }
+  // A transfer completed with matching size and CRC (data == the buffer handed out).
+  virtual void onArtComplete(const ArtBeginFrame& /*begin*/, const uint8_t* /*data*/) {}
+  // Send ART_STATUS(artId, status) to the phone.
+  virtual void onArtStatus(uint32_t /*artId*/, ArtStatus /*status*/) {}
+};
+
+class Receiver {
+ public:
+  struct Stats {
+    uint32_t framesHandled = 0;
+    uint32_t unknownFrames = 0;
+    uint32_t malformedFrames = 0;
+    uint32_t artCompleted = 0;
+    uint32_t artFailed = 0;  // any non-OK status sent
+    uint32_t ignoredArtFrames = 0;
+  };
+
+  explicit Receiver(ReceiverListener& listener) : listener_(listener) {}
+
+  // `accepted` = the format announced in INFO (None rejects every ART_BEGIN).
+  void configureArt(ArtFormat accepted, uint32_t maxBytes);
+
+  // New connection / disconnect: drops reassembly and any transfer WITHOUT a status.
+  void reset();
+
+  void onPacket(const uint8_t* packet, size_t len);
+  void onFrame(const uint8_t* frame, size_t len);
+
+  // Abort an unfinished transfer; optionally reply ABORTED.
+  void abortArt(bool notifyPeer);
+
+  bool artInProgress() const { return art_.active; }
+  const Stats& stats() const { return stats_; }
+  const Reassembler& reassembler() const { return reasm_; }
+
+ private:
+  struct ArtTransfer {
+    bool active = false;
+    bool overflow = false;
+    ArtBeginFrame meta;
+    uint8_t* buf = nullptr;
+    uint32_t received = 0;
+    Crc32 crc;
+  };
+
+  void handleArtBegin(const ArtBeginFrame& b);
+  void handleArtChunk(const ArtChunkFrame& c);
+  void handleArtEnd(uint32_t artId);
+  void sendStatus(uint32_t artId, ArtStatus st);
+  void ignore(uint32_t artId) {
+    ignoreValid_ = true;
+    ignoreId_ = artId;
+  }
+  bool ignored(uint32_t artId) const { return ignoreValid_ && ignoreId_ == artId; }
+
+  ReceiverListener& listener_;
+  Reassembler reasm_;
+  ArtTransfer art_;
+  ArtFormat acceptedFormat_ = ArtFormat::Jpeg;
+  uint32_t maxArtBytes_ = 0;
+  bool ignoreValid_ = false;
+  uint32_t ignoreId_ = 0;
+  TrackInfo trackScratch_;  // kept off the (small) BLE task stack
+  Stats stats_;
+};
+
+// ---------------------------------------------------------------------------
+// Position extrapolation (§3.1): positionMs + (now - receivedAt) * rate / 1000 while
+// PLAYING, clamped to [0, durationMs] when durationMs > 0. Wrap-safe for millis().
+// ---------------------------------------------------------------------------
+uint32_t extrapolatePositionMs(const PlaybackInfo& pb, uint32_t receivedAtMs, uint32_t nowMs,
+                               uint32_t durationMs);
+
+}  // namespace musiclink

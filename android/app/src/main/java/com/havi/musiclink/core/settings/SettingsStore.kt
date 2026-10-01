@@ -1,0 +1,143 @@
+package com.havi.musiclink.core.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.havi.musiclink.core.CoreLog
+import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.BleDevice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.io.IOException
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "music_link_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+/**
+ * [AppSettings] persisted in DataStore. The in-memory [settings] flow is the source of truth
+ * (updated synchronously so the UI reacts at once); every change is written back in order.
+ */
+internal class SettingsStore(context: Context, scope: CoroutineScope, private val log: CoreLog) {
+
+    private object Keys {
+        val ONBOARDING_COMPLETE = booleanPreferencesKey("onboarding_complete")
+        val DEVICE_ADDRESS = stringPreferencesKey("device_address")
+        val DEVICE_NAME = stringPreferencesKey("device_name")
+        val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
+        val SOURCE_FILTER = stringPreferencesKey("source_filter")
+        val SEND_ARTWORK = booleanPreferencesKey("send_artwork")
+        val ART_QUALITY = stringPreferencesKey("art_quality")
+        val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
+        val SHOW_ALL_DEVICES = booleanPreferencesKey("show_all_devices")
+        val HAPTICS = booleanPreferencesKey("haptics")
+
+        /** Not part of AppSettings: the user pressed Disconnect (sticky across restarts until connect()). */
+        val USER_DISCONNECTED = booleanPreferencesKey("user_disconnected")
+    }
+
+    private data class Snapshot(val settings: AppSettings, val userDisconnected: Boolean)
+
+    private val dataStore = context.applicationContext.settingsDataStore
+
+    private val _settings: MutableStateFlow<AppSettings>
+    val settings: StateFlow<AppSettings>
+
+    private val _userDisconnected: MutableStateFlow<Boolean>
+    val userDisconnected: Boolean get() = _userDisconnected.value
+
+    init {
+        // Synchronous first read so the UI never flashes onboarding for an already set-up app.
+        val prefs = try {
+            runBlocking { dataStore.data.first() }
+        } catch (e: IOException) {
+            log.w(TAG, "Couldn't read settings, using defaults", e)
+            emptyPreferences()
+        }
+        _settings = MutableStateFlow(prefs.toAppSettings())
+        settings = _settings.asStateFlow()
+        _userDisconnected = MutableStateFlow(prefs[Keys.USER_DISCONNECTED] ?: false)
+
+        val loaded = Snapshot(_settings.value, _userDisconnected.value)
+        scope.launch {
+            var persisted = loaded
+            combine(_settings, _userDisconnected) { s, u -> Snapshot(s, u) }.collect { snapshot ->
+                if (snapshot == persisted) return@collect
+                try {
+                    dataStore.edit { it.write(snapshot) }
+                    persisted = snapshot
+                } catch (e: IOException) {
+                    log.e(TAG, "Couldn't save settings", e)
+                }
+            }
+        }
+    }
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        _settings.update(transform)
+    }
+
+    fun setUserDisconnected(value: Boolean) {
+        _userDisconnected.value = value
+    }
+
+    private fun Preferences.toAppSettings(): AppSettings {
+        val defaults = AppSettings()
+        val address = this[Keys.DEVICE_ADDRESS]
+        return AppSettings(
+            onboardingComplete = this[Keys.ONBOARDING_COMPLETE] ?: defaults.onboardingComplete,
+            savedDevice = address?.let { BleDevice(it, this[Keys.DEVICE_NAME]) },
+            autoReconnect = this[Keys.AUTO_RECONNECT] ?: defaults.autoReconnect,
+            sourceFilter = enumOrDefault(this[Keys.SOURCE_FILTER], defaults.sourceFilter),
+            sendArtwork = this[Keys.SEND_ARTWORK] ?: defaults.sendArtwork,
+            artQuality = enumOrDefault(this[Keys.ART_QUALITY], defaults.artQuality),
+            startOnBoot = this[Keys.START_ON_BOOT] ?: defaults.startOnBoot,
+            showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
+            haptics = this[Keys.HAPTICS] ?: defaults.haptics,
+        )
+    }
+
+    private fun MutablePreferences.write(snapshot: Snapshot) {
+        val s = snapshot.settings
+        this[Keys.ONBOARDING_COMPLETE] = s.onboardingComplete
+        val device = s.savedDevice
+        if (device == null) {
+            remove(Keys.DEVICE_ADDRESS)
+            remove(Keys.DEVICE_NAME)
+        } else {
+            this[Keys.DEVICE_ADDRESS] = device.address
+            val name = device.name
+            if (name == null) remove(Keys.DEVICE_NAME) else this[Keys.DEVICE_NAME] = name
+        }
+        this[Keys.AUTO_RECONNECT] = s.autoReconnect
+        this[Keys.SOURCE_FILTER] = s.sourceFilter.name
+        this[Keys.SEND_ARTWORK] = s.sendArtwork
+        this[Keys.ART_QUALITY] = s.artQuality.name
+        this[Keys.START_ON_BOOT] = s.startOnBoot
+        this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
+        this[Keys.HAPTICS] = s.haptics
+        this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
+    }
+
+    private companion object {
+        const val TAG = "Settings"
+
+        inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
+            name?.let { stored -> enumValues<T>().firstOrNull { it.name == stored } } ?: default
+    }
+}

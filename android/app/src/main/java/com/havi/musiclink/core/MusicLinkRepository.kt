@@ -1,0 +1,272 @@
+package com.havi.musiclink.core
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.havi.musiclink.BuildConfig
+import com.havi.musiclink.MusicLinkApp
+import com.havi.musiclink.core.art.ArtEncoder
+import com.havi.musiclink.core.ble.BleScanner
+import com.havi.musiclink.core.ble.BluetoothEnvironment
+import com.havi.musiclink.core.ble.ConnectionManager
+import com.havi.musiclink.core.link.LinkEngine
+import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
+import com.havi.musiclink.core.media.MediaSessionMonitor
+import com.havi.musiclink.core.media.PlayerNotificationTracker
+import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.BleDevice
+import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.LinkStats
+import com.havi.musiclink.core.model.LogEntry
+import com.havi.musiclink.core.model.MediaCommand
+import com.havi.musiclink.core.model.NowPlaying
+import com.havi.musiclink.core.model.PermissionStatus
+import com.havi.musiclink.core.model.ScanState
+import com.havi.musiclink.core.protocol.DeviceCommand
+import com.havi.musiclink.core.service.MusicLinkService
+import com.havi.musiclink.core.settings.SettingsStore
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/**
+ * The process-wide core: owns settings, the media-session monitor, the BLE scanner, the
+ * connection manager and the link engine, and implements [MusicLinkFacade] for the UI.
+ *
+ * Threads: UI-facing calls and media work run on the main thread; the BLE link runs on one
+ * dedicated background thread (a single-threaded view of [Dispatchers.Default]).
+ */
+class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
+
+    private val log = CoreLog()
+    private val errorHandler = CoroutineExceptionHandler { _, error -> log.e(TAG, "Unexpected error", error) }
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
+    private val linkScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1) + errorHandler)
+
+    private val settingsStore = SettingsStore(app, mainScope, log)
+    private val bluetooth = BluetoothEnvironment(app, log)
+
+    /** Media notifications' large icons, fed by the notification listener (artwork fallback). */
+    internal val playerNotifications = PlayerNotificationTracker()
+
+    private val media = MediaSessionMonitor(app, mainScope, log, settingsStore.settings, playerNotifications)
+    private val engine = LinkEngine(log, media.nowPlaying, settingsStore.settings, ArtEncoder(), ::onDeviceCommand)
+    private val connectionManager = ConnectionManager(
+        context = app,
+        scope = linkScope,
+        log = log,
+        bluetooth = bluetooth,
+        settings = settingsStore.settings,
+        engine = engine,
+        initialDevice = settingsStore.settings.value.savedDevice,
+    )
+    private val scanner = BleScanner(mainScope, log, bluetooth, settingsStore.settings)
+    private val _permissions = MutableStateFlow(PermissionStatus())
+
+    override val nowPlaying: StateFlow<NowPlaying?> = media.nowPlaying
+    override val connection: StateFlow<ConnectionState> = connectionManager.state
+    override val scan: StateFlow<ScanState> = scanner.state
+    override val settings: StateFlow<AppSettings> = settingsStore.settings
+    override val stats: StateFlow<LinkStats> = engine.stats
+    override val logs: StateFlow<List<LogEntry>> = log.entries
+    override val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
+
+    /** True while the link is wanted (connected or reconnecting); the foreground service follows it. */
+    internal val linkActive: StateFlow<Boolean> = connectionManager.active
+
+    /** Maintained by [MusicLinkService] so we don't re-start it needlessly. */
+    @Volatile
+    internal var serviceRunning: Boolean = false
+
+    init {
+        log.i(
+            TAG,
+            "Music Link ${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
+        )
+        bluetooth.register()
+        val initial = recomputePermissions()
+        if (initial.notificationAccess) media.start()
+
+        mainScope.launch { bluetooth.adapterOn.drop(1).collect { recomputePermissions() } }
+        mainScope.launch {
+            settings.map { it.autoReconnect }.distinctUntilChanged().drop(1).collect { enabled ->
+                if (enabled) autoStart("auto-reconnect turned on")
+            }
+        }
+    }
+
+    // ---- MusicLinkFacade -------------------------------------------------------------------------
+
+    override fun refreshPermissions() {
+        val before = _permissions.value
+        val now = recomputePermissions()
+        if (now.notificationAccess) {
+            media.start() // idempotent; also re-reads the session list
+        } else if (before.notificationAccess) {
+            media.stop()
+        }
+        // Called while the UI is in the foreground: a good moment to (re)start the link.
+        autoStart("app opened")
+    }
+
+    override fun startScan() = scanner.start()
+
+    override fun stopScan() = scanner.stop()
+
+    override fun connect(device: BleDevice) {
+        scanner.stop()
+        settingsStore.setUserDisconnected(false)
+        settingsStore.update { it.copy(savedDevice = device) }
+        log.i(TAG, "Connecting to ${device.displayName}")
+        connectionManager.connect(device)
+        // Always poke the service here: it may be stopping after a previous disconnect.
+        startForegroundService(force = true)
+    }
+
+    override fun disconnect() {
+        settingsStore.setUserDisconnected(true)
+        connectionManager.stop(settings.value.savedDevice, reason = null)
+        log.i(TAG, "Disconnected by user")
+    }
+
+    override fun forgetDevice() {
+        val device = settings.value.savedDevice
+        connectionManager.stop(device = null, reason = null)
+        settingsStore.setUserDisconnected(false)
+        settingsStore.update { it.copy(savedDevice = null) }
+        if (device != null) log.i(TAG, "Forgot ${device.displayName}")
+    }
+
+    override fun sendMediaCommand(command: MediaCommand) = media.execute(command)
+
+    override fun seekTo(positionMs: Long) = media.seekTo(positionMs)
+
+    override fun resync() = engine.requestResync()
+
+    override fun updateSettings(transform: (AppSettings) -> AppSettings) = settingsStore.update(transform)
+
+    override fun clearLogs() = log.clear()
+
+    // ---- hooks for the core's Android components -------------------------------------------------
+
+    internal fun onNotificationListenerConnected() {
+        recomputePermissions()
+        media.start()
+        // At boot the system binds the listener on its own (often before BOOT_COMPLETED);
+        // only reconnect then if the user wants the link to start on boot.
+        val justBooted = SystemClock.elapsedRealtime() < BOOT_WINDOW_MS
+        if (!justBooted || settings.value.startOnBoot) autoStart("notification listener connected")
+    }
+
+    internal fun onNotificationListenerDisconnected() {
+        // Session access depends on the listener being enabled, not bound: only stop if revoked.
+        if (!recomputePermissions().notificationAccess) {
+            media.stop()
+            playerNotifications.clear()
+        }
+    }
+
+    internal fun onBootOrUpdate(action: String?) {
+        recomputePermissions()
+        if (!settings.value.startOnBoot) return
+        autoStart(if (action == Intent.ACTION_MY_PACKAGE_REPLACED) "app updated" else "boot")
+    }
+
+    /**
+     * Reconnects to the saved device if the user wants that (auto-reconnect on, not manually
+     * disconnected, permission granted) and keeps the foreground service running.
+     */
+    internal fun autoStart(reason: String, startService: Boolean = true) {
+        val s = settings.value
+        val device = s.savedDevice ?: return
+        if (!s.autoReconnect || settingsStore.userDisconnected) return
+        if (!bluetooth.hasConnectPermission()) {
+            log.w(TAG, "Not reconnecting ($reason): Bluetooth permission missing")
+            return
+        }
+        if (!connectionManager.isActive) {
+            log.i(TAG, "Reconnecting to ${device.displayName} ($reason)")
+            connectionManager.connect(device)
+        }
+        if (startService) startForegroundService()
+    }
+
+    internal fun logWarning(tag: String, message: String) = log.w(tag, message)
+
+    // ---- internals -------------------------------------------------------------------------------
+
+    private fun startForegroundService(force: Boolean = false) {
+        if (serviceRunning && !force) return
+        if (!MusicLinkService.start(app)) {
+            log.w(TAG, "Android didn't allow the background service now; the link lasts while the app process does")
+        }
+    }
+
+    private fun onDeviceCommand(command: DeviceCommand, arg: Int) {
+        mainScope.launch {
+            when (command) {
+                DeviceCommand.PLAY -> media.execute(MediaCommand.PLAY)
+                DeviceCommand.PAUSE -> media.execute(MediaCommand.PAUSE)
+                DeviceCommand.TOGGLE -> media.execute(MediaCommand.TOGGLE)
+                DeviceCommand.NEXT -> media.execute(MediaCommand.NEXT)
+                DeviceCommand.PREVIOUS -> media.execute(MediaCommand.PREVIOUS)
+                DeviceCommand.SEEK_TO -> media.seekTo(arg.toLong())
+            }
+        }
+    }
+
+    private fun recomputePermissions(): PermissionStatus {
+        val status = PermissionStatus(
+            notificationAccess = NotificationManagerCompat.getEnabledListenerPackages(app).contains(app.packageName),
+            bluetoothPermissions = bluetooth.hasScanPermission() && bluetooth.hasConnectPermission(),
+            postNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+            bluetoothSupported = bluetooth.isSupported,
+            bluetoothEnabled = bluetooth.isEnabledNow(),
+            batteryOptimizationIgnored =
+                app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) == true,
+            appleMusicInstalled = isInstalled(APPLE_MUSIC_PACKAGE),
+        )
+        _permissions.value = status
+        return status
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isInstalled(packageName: String): Boolean = try {
+        val pm = app.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            pm.getPackageInfo(packageName, 0)
+        }
+        true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    companion object {
+        private const val TAG = "Core"
+
+        /** Uptime below which a notification-listener bind is treated as part of booting. */
+        private const val BOOT_WINDOW_MS = 3 * 60_000L
+
+        internal fun from(context: Context): MusicLinkRepository? =
+            (context.applicationContext as? MusicLinkApp)?.musicLink as? MusicLinkRepository
+    }
+}
