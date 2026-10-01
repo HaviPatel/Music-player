@@ -57,6 +57,9 @@ internal object Tracks {
 
     /** Exactly 255 bytes ending in a 3-byte char, and a 300-byte all-emoji string. */
     val EXACT = TrackIn("x".repeat(252) + "語", "🎵".repeat(75), "", "", 4_294_967_295L)
+
+    /** U+0000 everywhere: §3 says senders never include it (the phone strips it, trackId included). */
+    val NUL = TrackIn("Nul\u0000Title", "Art\u0000ist", "\u0000", "Src\u0000\u0000", 180_000)
 }
 
 internal object Playbacks {
@@ -337,6 +340,11 @@ private fun fullSession(root: File, exe: String, mtu: Int) {
         s.pumpChunks(h, 2)
         s.note("ART_CLEAR while art #${h.artId} is in flight")
         s.artClear(Tracks.EXACT)
+        s.pump()
+
+        s.track(Tracks.NUL)
+        s.playback(Playbacks.PAUSED)
+        s.artClear(Tracks.NUL)
         s.pump()
 
         s.track(Tracks.ASCII)

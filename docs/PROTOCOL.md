@@ -114,7 +114,7 @@ Frames shorter than their fixed fields are dropped.
 bit0 PLAY, bit1 PAUSE, bit2 NEXT, bit3 PREVIOUS, bit4 SEEK.
 
 **`trackId`** = CRC-32 of the UTF-8 string `title + "\0" + artist + "\0" + album`
-(using the *untruncated* strings). Lets the ESP32 cheaply detect "same track".
+(using the *untruncated* strings as sent, i.e. without U+0000). Lets the ESP32 cheaply detect "same track".
 
 **`format`:** `1` JPEG (baseline, no progressive, no alpha), `2` RGB565 — raw pixels,
 row-major, 2 bytes per pixel, **little-endian** `uint16` (`RRRRRGGG GGGBBBBB`).

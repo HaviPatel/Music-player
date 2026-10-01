@@ -6,21 +6,28 @@ directions, and checks every decoded field against `docs/PROTOCOL.md`.
 
 ```
 bash tools/interop/run.sh            # build + run everything (~35 s); exit != 0 on any failure
-bash tools/interop/run.sh --fetch    # first download kotlinc + kotlinx-coroutines into build/deps
+bash tools/interop/run.sh --fetch    # same, with the pinned kotlinc + kotlinx-coroutines (downloaded once)
 bash tools/interop/run.sh engine     # only one Kotlin part: d2p | raw | engine (check.py still runs)
 ```
 
 Needs g++ (or `$CXX`), python3, a JDK 17+, kotlinc 2.x and the `kotlinx-coroutines-core-jvm` /
-`kotlinx-coroutines-test-jvm` jars. kotlinc is taken from `$KOTLINC`, `PATH`, `$KOTLIN_HOME` or
-`build/deps`; the jars from `$KOTLINX_COROUTINES_CORE_JAR` / `$KOTLINX_COROUTINES_TEST_JAR`, any
-directory in `$INTEROP_DEPS`, `build/deps`, `~/.m2` or the Gradle cache. `--fetch` downloads them
-from Maven Central and GitHub, never from Google Maven. No Android SDK and no Gradle are involved.
+`kotlinx-coroutines-test-jvm` jars. No Android SDK and no Gradle are involved.
+
+* With `--fetch`: kotlinc 2.4.20 (GitHub release) and kotlinx-coroutines 1.11.0 (Maven Central,
+  `repo.maven.apache.org` then `repo1.maven.org`; never Google Maven) are downloaded into
+  `build/deps` if missing and always used, whatever kotlinc the machine has on `PATH`. Needs curl and
+  unzip. Override the versions with `KOTLIN_VERSION` / `COROUTINES_VERSION`.
+* Without it: kotlinc from `$KOTLINC`, `build/deps`, `PATH` or `$KOTLIN_HOME`; the jars from
+  `$KOTLINX_COROUTINES_CORE_JAR` / `$KOTLINX_COROUTINES_TEST_JAR`, any directory in `$INTEROP_DEPS`,
+  `build/deps`, `~/.m2` or the Gradle cache.
+
+Compiled Kotlin classes are cached in `build/classes`, keyed on the source hash.
 
 ## What runs
 
 | Piece | Code under test |
 |---|---|
-| `device_sim.cpp` (ESP32 stand-in) | `firmware/MusicLink/src/MusicLinkProtocol.cpp`: `Receiver`, `Reassembler`, parsers, art state machine, `Packetizer`, encoders. It emulates the `MusicLink.cpp` glue: ART_STATUS is notified at once, and a SEQ gap leads to SYNC_REQUEST from `loop()`, at most 1 per second. It also uses two art buffers and builds INFO the same way. Built with ASan/UBSan. Line protocol on stdin/stdout. |
+| `device_sim.cpp` (ESP32 stand-in) | `firmware/MusicLink/src/MusicLinkProtocol.cpp`: `Receiver`, `Reassembler`, parsers, art state machine, `Packetizer`, encoders. It emulates the `MusicLink.cpp` glue: ART_STATUS is notified at once; a SEQ gap sends SYNC_REQUEST at once from the gap callback (so before any ART_STATUS the same packet causes), and gaps within 1 s of the previous SYNC_REQUEST, including a sketch `requestSync()`, are ignored, not deferred (§6). It also uses two art buffers and builds INFO the same way as `MusicLink::begin()`. Built with ASan/UBSan. Line protocol on stdin/stdout. |
 | `kotlin/src/*.kt` (phone) | The real `core/protocol/*`, `core/model/*`, `CoreLog` and `core/link/LinkEngine.kt`. `LinkTransport`/`LinkSetup`/`EncodedArt`/`ArtworkEncoder` are extracted verbatim from the app sources at build time (`extract_decls.py`). The only stubs are `android.os.SystemClock` (virtual time), `android.graphics.Bitmap` (identity only) and `android.util.Log`, all in `kotlin/stubs/`. |
 | `check.py` | Verifies what the firmware decoded against what the phone meant. Every expected wire value (string truncation, trackId, CRC-32, chunk size, packetization) comes from the Python reference encoder `tools/protocol_vectors.py` or the spec formulas, not from Kotlin or C++. |
 
@@ -50,7 +57,8 @@ Scenario groups:
 Every session also checks the packet stream itself. Phone packets are at most min(MTU−3, 512) bytes,
 SEQ is continuous per direction, and frames never interleave. Each ART_CHUNK is exactly one packet
 of min(MTU−4, 511)−9 data bytes, offsets run sequentially and the CRC matches. Strings are valid
-UTF-8 of at most 255 B. Three implementations of the §2 receiver (firmware, Kotlin, spec-in-Python)
+UTF-8 of at most 255 B, without U+0000. Every SEQ gap either sends a SYNC_REQUEST or falls within
+1 s of the previous one (§6). Three implementations of the §2 receiver (firmware, Kotlin, spec-in-Python)
 must produce the same frames and gap counts. And every notification the device sent must be decoded
 identically by the phone.
 
@@ -63,13 +71,21 @@ sent and received). `build/out/diff/` holds the differential cases.
 
 ## Known failures
 
-These tests fail on purpose until the bugs are fixed:
+None (as of 46d5c47). These tests guard the bugs this harness found, so keep them:
 
-| Test | Bug |
+| Test | Guards |
 |---|---|
-| `engine/player-reopened` | After SESSION_CLEAR, the same track comes back with neither artwork nor ART_CLEAR. `LinkEngine` keeps `lastOk`/`clearedTrackId` across SESSION_CLEAR, but the firmware drops its image. |
-| `engine/too-large`, `engine/no-memory` | `LinkEngine` keeps streaming every chunk of a transfer that the device refused. |
-| `engine/reorder-then-1s` | One reordered packet pair makes the device ask for 2 full syncs, so the whole image is sent 3 times. |
-| `d2p/info` (MusicLink::begin() case) | `snprintf(fwName[48])` cuts the firmware name inside a code point, so INFO carries invalid UTF-8. |
-| `reference/packetize` | `tools/protocol_vectors.py` `packetize()` has no 512-byte cap at MTU ≥ 516. |
-| WARN only | The `session_mtu23` golden vector splits ART_CHUNK frames over 2 packets, which goes against the §5 chunk sizing. |
+| `engine/player-reopened` | SESSION_CLEAR makes the phone forget the acknowledged artwork and the ART_CLEAR, so the same track gets them again (§5). |
+| `engine/too-large`, `engine/no-memory` | The phone stops streaming an image the device refused (§5). |
+| `engine/reorder-then-1s` | One burst of SEQ gaps gives one SYNC_REQUEST and one re-sync; a later burst gets its own (§6). |
+| `d2p/info` (`MusicLink::begin()` cases) | The firmware name in INFO is cut on a code-point boundary. |
+| `reference/packetize` | `tools/protocol_vectors.py` applies the 512-byte packet cap. |
+| `p2d-full-*` (U+0000 track), `diff/extrapolation` | U+0000 is stripped from strings and trackId (§3); the phone's position model clamps to the duration like the device (§3.1). |
+
+## CI
+
+On a GitHub-hosted `ubuntu-latest` runner, with `actions/checkout`, `actions/setup-java` (JDK 21;
+17 also works) and `actions/cache` on `tools/interop/build/deps` (key:
+`interop-deps-${{ hashFiles('tools/interop/run.sh') }}`), run `bash tools/interop/run.sh --fetch`.
+The runner's g++, python3, curl and unzip are enough. It takes about 1–2 min: downloads (~95 MB, or
+nothing when cached), about 25 s to compile, and about 15 s to run.

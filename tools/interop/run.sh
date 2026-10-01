@@ -3,11 +3,12 @@
 # ESP32 firmware's real protocol layer (C++, host build), packet by packet, in both directions.
 #
 #   bash tools/interop/run.sh               # build + run everything; exit != 0 on any failure
-#   bash tools/interop/run.sh --fetch       # first download kotlinc + kotlinx-coroutines into build/deps
+#   bash tools/interop/run.sh --fetch       # same, with the pinned kotlinc + coroutines (downloaded into build/deps once)
 #   bash tools/interop/run.sh raw|engine|d2p  # only one part of the Kotlin side (check.py still runs)
 #
-# Needs: g++ (or $CXX), python3, a JDK (17+), kotlinc (2.x) and the kotlinx-coroutines-core-jvm and
-# kotlinx-coroutines-test-jvm jars. See README.md for how they are found.
+# Needs: g++ (or $CXX), python3, curl + unzip (for --fetch), a JDK (17+), kotlinc (2.x) and the
+# kotlinx-coroutines-core-jvm and kotlinx-coroutines-test-jvm jars. See README.md for how they are found;
+# with --fetch the pinned versions below are downloaded into build/deps and always used.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,17 +56,24 @@ if [ "$FETCH" = 1 ]; then
     p="org/jetbrains/kotlinx/$art/$COROUTINES_VERSION/$art-$COROUTINES_VERSION.jar"
     [ -s "$f" ] || fetch "$f" "https://repo.maven.apache.org/maven2/$p" "https://repo1.maven.org/maven2/$p" || die "download of $art failed"
   done
-  if [ ! -x "$DEPS/kotlinc/bin/kotlinc" ]; then
+  if [ ! -x "$DEPS/kotlinc-$KOTLIN_VERSION/bin/kotlinc" ]; then
+    command -v unzip >/dev/null || die "unzip not found"
     fetch "$DEPS/kotlin-compiler.zip" \
       "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip" \
       || die "download of kotlinc $KOTLIN_VERSION failed"
-    (cd "$DEPS" && unzip -q -o kotlin-compiler.zip && rm -f kotlin-compiler.zip) || die "unzip failed"
+    rm -rf "$DEPS/unzip.tmp" "$DEPS/kotlinc-$KOTLIN_VERSION"
+    (cd "$DEPS" && unzip -q kotlin-compiler.zip -d unzip.tmp && mv unzip.tmp/kotlinc "kotlinc-$KOTLIN_VERSION" \
+      && rm -rf unzip.tmp kotlin-compiler.zip) || die "unzip failed"
   fi
+  # The fetched, pinned toolchain wins over whatever the machine has (CI images ship their own kotlinc).
+  KOTLINC="${KOTLINC:-$DEPS/kotlinc-$KOTLIN_VERSION/bin/kotlinc}"
+  KOTLINX_COROUTINES_CORE_JAR="${KOTLINX_COROUTINES_CORE_JAR:-$DEPS/kotlinx-coroutines-core-jvm-$COROUTINES_VERSION.jar}"
+  KOTLINX_COROUTINES_TEST_JAR="${KOTLINX_COROUTINES_TEST_JAR:-$DEPS/kotlinx-coroutines-test-jvm-$COROUTINES_VERSION.jar}"
 fi
 
 KOTLINC="${KOTLINC:-}"
 if [ -z "$KOTLINC" ]; then
-  for c in "$(command -v kotlinc 2>/dev/null)" "${KOTLIN_HOME:+$KOTLIN_HOME/bin/kotlinc}" "$DEPS/kotlinc/bin/kotlinc"; do
+  for c in "$DEPS/kotlinc-$KOTLIN_VERSION/bin/kotlinc" "$(command -v kotlinc 2>/dev/null)" "${KOTLIN_HOME:+$KOTLIN_HOME/bin/kotlinc}"; do
     if [ -n "$c" ] && [ -x "$c" ]; then KOTLINC="$c"; break; fi
   done
 fi
@@ -126,7 +134,7 @@ else
   echo "== compiling the Android core (protocol, model, CoreLog, LinkEngine) + harness with $("$KOTLINC" -version 2>&1 | grep -o 'kotlinc-jvm [0-9.]*')"
   rm -rf "$CLASSES"
   mkdir -p "$CLASSES/stubs" "$CLASSES/kotlin"
-  javac -nowarn -d "$CLASSES/stubs" "${JAVA_STUBS[@]}" 2> >(quiet_java) || die "javac (stubs) failed"
+  javac --release 17 -nowarn -d "$CLASSES/stubs" "${JAVA_STUBS[@]}" 2> >(quiet_java) || die "javac (stubs) failed"
   "$KOTLINC" -jvm-target 17 -nowarn -cp "$CLASSES/stubs:$CORO:$CORO_TEST" -d "$CLASSES/kotlin" "${KT_SOURCES[@]}" 2> >(quiet_java) \
     || die "kotlinc failed"
   echo "$STAMP" > "$CLASSES/.stamp"
@@ -139,7 +147,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 echo "== running the phone side (output: ${OUT#"$ROOT"/})"
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1" UBSAN_OPTIONS="print_stacktrace=1"
-java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "$CLASSES/kotlin:$CLASSES/stubs:$CORO:$CORO_TEST:$STDLIB" com.havi.musiclink.interop.MainKt \
+java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -cp "$CLASSES/kotlin:$CLASSES/stubs:$CORO:$CORO_TEST:$STDLIB" com.havi.musiclink.interop.MainKt \
   "$BUILD/device_sim" "$OUT" $PART 2> >(quiet_java)
 KOTLIN_STATUS=$?
 

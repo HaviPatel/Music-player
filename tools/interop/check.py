@@ -89,12 +89,16 @@ def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+def sent(s):  # §3: senders never include U+0000 (devices expose C strings)
+    return s.replace("\0", "")
+
+
 def ref_str(s):
-    return ref.string(s)[1:]  # reference truncation on a code-point boundary, without the length byte
+    return ref.string(sent(s))[1:]  # reference truncation on a code-point boundary, without the length byte
 
 
-def ref_track_id(t):
-    return "%08x" % ref.track_id(t["title"], t["artist"], t["album"])
+def ref_track_id(t):  # over the untruncated strings as sent, i.e. without U+0000
+    return "%08x" % ref.track_id(sent(t["title"]), sent(t["artist"]), sent(t["album"]))
 
 
 def u16(b, at):
@@ -273,6 +277,8 @@ def check_phone_stream(mtu, W, label):
                 continue
             C.check(f"{label}: TRACK strings are valid UTF-8 (cut on a code-point boundary)",
                      all(valid_utf8(s) for s in parsed[2]), str([s[-4:].hex() for s in parsed[2]]))
+            C.check(f"{label}: TRACK strings contain no U+0000 (§3)", all(0 not in s for s in parsed[2]),
+                     str([s.hex() for s in parsed[2] if 0 in s][:2]))
     return frames
 
 
@@ -324,11 +330,25 @@ def check_common(d, intent, events):
     sent = [decode_device_frame(bytes.fromhex(e["frame"])) for e in events if e["ev"] == "tx"]
     C.check("every device notification decoded identically by the phone", sent == intent["phone_received"],
             f"device sent {sent[:4]}..., phone decoded {intent['phone_received'][:4]}...")
-    syncs = sum(1 for e in events if e["ev"] == "tx" and e["what"] == "SYNC_REQUEST" and e["by"] == "loop")
+    syncs = sum(1 for e in events if e["ev"] == "tx" and e["what"] == "SYNC_REQUEST" and e["by"] == "gap")
     if dev_gaps:
         C.check("a SEQ gap makes the device send SYNC_REQUEST (§2 SHOULD)", syncs >= 1, f"{dev_gaps} gaps, {syncs} SYNC_REQUEST")
     else:
         C.eq("no SYNC_REQUEST without a gap", 0, syncs)
+    # §6: at most one SYNC_REQUEST per burst of gaps — a gap within 1 s of the previous
+    # SYNC_REQUEST (any origin) is ignored, any other gap sends one at once (not deferred).
+    last, wrong = None, []
+    for e in events:
+        if e["ev"] in ("connect", "reset"):
+            last = None
+        elif e["ev"] == "tx" and e["what"] == "SYNC_REQUEST":
+            last = e["now"]
+        elif e["ev"] == "gap":
+            want = "ignored" if last is not None and ((e["now"] - last) & 0xFFFFFFFF) < 1000 else "sent"
+            if e["sync"] != want:
+                wrong.append((e["now"], e["sync"], want))
+            # (a "sent" gap is followed by its own tx event, which updates `last`)
+    C.check("one SYNC_REQUEST per burst of gaps (§6)", not wrong, f"(time, did, should) {wrong[:3]}")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -527,16 +547,19 @@ def check_diffs(diff):
 
 
 def check_golden_vectors():
-    """Spec-level consistency of docs/protocol-vectors.json (does not affect interop: WARN only)."""
+    """docs/protocol-vectors.json under the spec-in-Python receiver (its multi-packet art chunks are
+    deliberate: they exercise reassembly; a real phone sends one chunk per packet, see check_phone_stream)."""
     C.group("docs/protocol-vectors.json consistency")
     with open(os.path.join(ROOT, "docs", "protocol-vectors.json"), encoding="utf-8") as f:
         v = json.load(f)
     packets = [bytes.fromhex(p) for p in v["session_mtu23"]["packets"]]
-    split = [p.hex() for p in packets if p[0] & 0x80 and p[1] == 0x21 and not p[0] & 0x40]
-    C.check("session_mtu23 reassembles under §2", sum(g for _, g in reassemble(packets)[0]) == 0)
-    if split:
-        C.warn(f"session_mtu23 splits ART_CHUNK frames over 2 packets ({split[0][:16]}...): a phone following §5 "
-               f"sends {chunk_size(23)} B chunks at MTU 23, so this vector is not a phone-conformant session")
+    results, _ = reassemble(packets)
+    C.check("session_mtu23 reassembles under §2", sum(g for _, g in results) == 0)
+    frames = [f.hex() for f, _ in results if f is not None]
+    C.eq("session_mtu23 frames == the listed frames", [v["frames"][n] for n in v["session_mtu23"]["frames"]], frames)
+    for name, pk in (("packetize_mtu23_track", 23), ("packetize_mtu517_track", 517)):
+        seq = 5 if pk == 517 else 0
+        C.eq(f"{name} == reference packetize()", v[name], [p.hex() for p in ref.packetize(bytes.fromhex(v["frames"]["track"]), pk, seq)[0]])
 
 
 def main():

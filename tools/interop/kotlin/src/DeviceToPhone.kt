@@ -103,14 +103,16 @@ private fun infoDecode(root: File, exe: String) {
         Info(1, 240, 240, 65_535, 0, 100, ""),
         Info(1, 240, 240, 4_294_967_295L, 3, 101, "q>100 means 'phone decides'"),
         Info(3, 240, 240, 32_768, 3, 0, "future art format"),
-        // Exactly what MusicLink::begin() does with MusicLinkConfig::firmwareName (snprintf into fwName[48]).
+        // As MusicLink::begin() stores MusicLinkConfig::firmwareName (utf8TruncatedLength into fwName[256]):
+        // 51 B that the old snprintf(fwName[48]) cut inside "ô", and a 300 B name cut inside a 2-byte char.
         Info(1, 240, 240, 32_768, 3, 0, "Écran de la cuisine ESP32-S3 — lecteur à côté", glue = true),
+        Info(1, 240, 240, 32_768, 3, 0, "x" + "é".repeat(150), glue = true),
     )
     DeviceSim(exe, dir, 23, 1, 32_768).use { d ->
         for (c in cases) {
             val value = unhex(d.call("INFO ${c.format} ${c.w} ${c.h} ${c.max} ${c.features} ${c.q} ${wireHex(c.name.toByteArray())}${if (c.glue) " glue" else ""}").single().substring(2))
             val info = DeviceInfoCodec.decode(value)
-            val tag = if (c.glue) "INFO via MusicLink::begin() \"${c.name}\"" else "INFO \"${c.name.take(24)}\""
+            val tag = if (c.glue) "INFO via MusicLink::begin() \"${c.name.take(48)}\"" else "INFO \"${c.name.take(24)}\""
             if (!Report.check("$tag decodes", info != null)) continue
             info!!
             Report.eq("$tag version", 1, info.protocolVersion)
@@ -123,7 +125,7 @@ private fun infoDecode(root: File, exe: String) {
             Report.check("$tag firmwareName is valid UTF-8 (no U+FFFD: §3 'truncate on a code-point boundary')", '�' !in info.firmwareName && strictUtf8(nameBytes)) {
                 "decoded ${hex(nameBytes.takeLast(6).toByteArray())} (tail) = \"${info.firmwareName}\""
             }
-            val expected = if (c.glue) String(Utf8.truncate(c.name, 47)) else String(Utf8.truncate(c.name, 255))
+            val expected = String(Utf8.truncate(c.name, 255))
             Report.eq("$tag firmwareName", expected, info.firmwareName)
         }
     }
@@ -265,9 +267,9 @@ private fun extrapolation(d: DeviceSim) {
         val now = (receivedAt + elapsed) and 0xFFFF_FFFFL
         val duration = if (r.nextBoolean()) 0L else r.nextInt(Int.MAX_VALUE).toLong()
         val cpp = d.call("EXTRAP $state $pos $rate $receivedAt $now $duration").single().removePrefix("X ").toLong()
-        val raw = PlaybackWire(state, pos, rate, 0).positionAfter(elapsed) // Kotlin's model of the ESP32
+        val kotlin = PlaybackWire(state, pos, rate, 0).positionAfter(elapsed, duration) // the phone's model of the ESP32
         val spec = (if (state == PlayState.PLAYING) pos + elapsed * rate / 1000 else pos).let { if (duration > 0) minOf(it, duration) else it }.coerceAtMost(0xFFFF_FFFFL)
         Report.eq("extrapolation #$n C++ vs §3.1", spec, cpp)
-        if (duration == 0L) Report.eq("extrapolation #$n Kotlin PlaybackWire vs C++ (duration unknown)", cpp, raw)
+        Report.eq("extrapolation #$n Kotlin PlaybackWire.positionAfter vs C++ (duration ${if (duration > 0) "known" else "unknown"})", cpp, kotlin)
     }
 }

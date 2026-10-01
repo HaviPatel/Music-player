@@ -6,24 +6,27 @@
 //
 //   * onWrite      -> Receiver::onPacket (reassembly, parsing, artwork state machine)
 //   * onArtStatus  -> ART_STATUS notified immediately (BLE task), via a real Packetizer
-//   * onSequenceGap-> syncWanted; loop() sends SYNC_REQUEST, at most once per 1000 ms
+//   * onSequenceGap-> SYNC_REQUEST notified immediately (BLE task, i.e. *before* the ART_STATUS
+//                     the same packet may cause), unless a SYNC_REQUEST went out less than
+//                     1000 ms ago: such gaps are ignored, not deferred (spec §6, kSyncQuietMs)
 //   * two artwork buffers of `max` bytes each, handed out alternately
+//   * INFO built like MusicLink::begin() (firmware name cut with utf8TruncatedLength)
 //
 // Line protocol (stdin -> stdout). Every command is answered by zero or more lines and a
 // final "." line, so the caller can run it in lock step:
 //
 //   P <hex>                 phone -> device packet (a GATT write to RX)
-//   T <ms>                  set the device clock (millis()), then run loop()
+//   T <ms>                  set the device clock (millis())
 //   MARK <name>             write a {"ev":"mark"} line into the event log
 //   RESET                   new connection (Receiver::reset, TX SEQ 0, glue state cleared)
 //   MTU <n>                 ATT MTU changed
 //   NOMEM <0|1>             make onArtBufferRequest fail (-> NO_MEMORY)
 //   CMD <code> <arg>        device sends COMMAND     -> "C <C++ enum name>", "N <hex>" lines
 //   STATUS <artId> <code>   device sends ART_STATUS  -> "C <C++ enum name>", "N <hex>" lines
-//   SYNC                    device sends SYNC_REQUEST       -> "N <hex>" lines
+//   SYNC                    device sends SYNC_REQUEST (sketch requestSync()) -> "N <hex>" lines
 //   INFO <fmt> <w> <h> <max> <features> <q> <namehex> [glue]
-//                           encodeInfo(); with "glue" the name first goes through the same
-//                           snprintf(fwName[48]) as MusicLink::begin()   -> "I <hex>"
+//                           encodeInfo(); with "glue" the name first goes into fwName[256] the
+//                           way MusicLink::begin() does it (utf8TruncatedLength + memcpy) -> "I <hex>"
 //   PKT <mtu> <seq> <hex>   standalone Packetizer (differential test)    -> "N <hex>" lines
 //   REASM <hex> | REASM_RESET
 //                           standalone Reassembler (differential test)   -> "R <result> <gap> <framehex>"
@@ -155,7 +158,7 @@ class Device final : public ReceiverListener {
     shadow_.reset();
     shadowPackets_ = 0;
     tx_.reset();
-    syncWanted_ = false;
+    syncEverSent_ = false;  // onConnect
     nextBuffer_ = 0;
     log(Json("reset"));
   }
@@ -176,22 +179,10 @@ class Device final : public ReceiverListener {
     receiver_.onPacket(p.data(), p.size());
   }
 
-  // MusicLink::loop(): the SYNC_REQUEST part (rate-limited to one per kSyncMinIntervalMs).
-  void loopOnce() {
-    if (!syncWanted_) return;
-    if (!syncEverSent_ || now_ - lastSyncMs_ >= 1000u) {
-      uint8_t f[kSyncRequestFrameSize];
-      const size_t n = encodeSyncRequest(f, sizeof f);
-      sendFrame(f, n, "SYNC_REQUEST", "loop");
-      syncWanted_ = false;
-      lastSyncMs_ = now_;
-      syncEverSent_ = true;
-    }
-  }
-
-  // `by`: "receiver" (ART_STATUS from the Receiver), "loop" (gap -> SYNC_REQUEST), "harness" (CMD/STATUS/SYNC).
+  // `by`: "receiver" (ART_STATUS from the Receiver), "gap" (sequence gap -> SYNC_REQUEST),
+  // "harness" (CMD/STATUS/SYNC commands).
   void sendFrame(const uint8_t* f, size_t n, const char* what, const char* by) {
-    log(Json("tx").str("what", what).str("by", by).hex("frame", f, n));
+    log(Json("tx").str("what", what).str("by", by).num("now", now_).hex("frame", f, n));
     tx_.send(f, n, mtu_, [this](const uint8_t* p, size_t len) {
       if (len > maxPacketSize(mtu_)) {
         log(Json("violation").str("what", "tx_packet_too_large").num("len", len).num("max", maxPacketSize(mtu_)));
@@ -245,9 +236,24 @@ class Device final : public ReceiverListener {
   }
   void onArtCleared(uint32_t trackId) override { log(Json("art_cleared").u32hex("trackId", trackId)); }
   void onSessionCleared() override { log(Json("session_cleared")); }
+  // MusicLink::Impl::onSequenceGap (spec §6): at most one SYNC_REQUEST per burst of gaps.
+  // Gaps within kSyncQuietMs (1000 ms) of the previous SYNC_REQUEST are ignored, not deferred.
+  // (The firmware's "stack busy -> retry from loop()" path never triggers here: the sink never
+  // refuses a notification.)
   void onSequenceGap() override {
-    syncWanted_ = true;
-    log(Json("gap").num("expected_next", receiver_.reassembler().expectedSeq()));
+    const bool quiet = syncEverSent_ && now_ - lastSyncMs_ < 1000u;
+    log(Json("gap").num("expected_next", receiver_.reassembler().expectedSeq()).num("now", now_).str("sync", quiet ? "ignored" : "sent"));
+    if (!quiet) sendSyncRequest("gap");
+  }
+
+  // MusicLink::Impl::sendSyncRequest: every SYNC_REQUEST (gap or sketch requestSync()) starts the
+  // quiet window.
+  void sendSyncRequest(const char* by) {
+    uint8_t f[kSyncRequestFrameSize];
+    const size_t n = encodeSyncRequest(f, sizeof f);
+    sendFrame(f, n, "SYNC_REQUEST", by);
+    lastSyncMs_ = now_;
+    syncEverSent_ = true;
   }
   uint8_t* onArtBufferRequest(const ArtBeginFrame& b) override {
     if (noMemory_) return nullptr;
@@ -322,7 +328,6 @@ class Device final : public ReceiverListener {
   Bytes buffers_[2];
   int nextBuffer_ = 0;
   bool noMemory_ = false;
-  bool syncWanted_ = false;
   bool syncEverSent_ = false;
   uint32_t lastSyncMs_ = 0;
   uint32_t now_ = 0;
@@ -378,10 +383,8 @@ int main(int argc, char** argv) {
       // nothing
     } else if (t[0] == "P" && t.size() == 2 && fromHex(t[1], bytes)) {
       device.onRxPacket(bytes);
-      device.loopOnce();
     } else if (t[0] == "T" && t.size() == 2) {
       device.setNow(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 10)));
-      device.loopOnce();
     } else if (t[0] == "MARK" && t.size() == 2) {
       device.mark(t[1]);
     } else if (t[0] == "RESET") {
@@ -403,14 +406,14 @@ int main(int argc, char** argv) {
       out.push_back(std::string("C ") + toString(st));
       device.sendFrame(f, n, "ART_STATUS", "harness");
     } else if (t[0] == "SYNC") {
-      uint8_t f[kSyncRequestFrameSize];
-      const size_t n = encodeSyncRequest(f, sizeof f);
-      device.sendFrame(f, n, "SYNC_REQUEST", "harness");
+      device.sendSyncRequest("harness");  // MusicLink::requestSync()
     } else if (t[0] == "INFO" && (t.size() == 8 || t.size() == 9) && fromHex(t[7], bytes)) {
       std::string name(bytes.begin(), bytes.end());
-      char fwName[48];  // MusicLink::Impl::fwName
       if (t.size() == 9 && t[8] == "glue") {
-        snprintf(fwName, sizeof fwName, "%s", name.c_str());  // exactly MusicLink::begin()
+        char fwName[kStringCapacity] = {};  // MusicLink::Impl::fwName, filled as in MusicLink::begin()
+        const size_t n = utf8TruncatedLength(name.c_str(), kMaxStringBytes);
+        memcpy(fwName, name.c_str(), n);
+        fwName[n] = '\0';
         name = fwName;
       }
       DeviceInfo info;

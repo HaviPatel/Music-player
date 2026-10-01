@@ -214,6 +214,8 @@ internal class EngineSession(
 
     fun lastArtStatus(): String? = engine.stats.value.lastArtStatus
 
+    fun syncRequestsReceived(): Int = phoneReceived.count { it["type"] == "SYNC_REQUEST" }
+
     fun finish() {
         File(dir, "phone.log").writeText(
             log.entries.value.reversed().joinToString("\n") { "${it.level} ${it.tag}: ${it.message}" } + "\n",
@@ -552,9 +554,9 @@ private fun playerReopened(root: File, exe: String, mtu: Int) {
 }
 
 /**
- * One reordered pair = 3 SEQ gaps. The first gap's SYNC_REQUEST goes out at once; the later gaps
- * re-arm syncWanted inside the firmware's 1 s rate limit, so a 2nd SYNC_REQUEST follows a second
- * later and the phone re-sends everything (artwork included) a second time.
+ * One reordered pair = 3 SEQ gaps = one burst: the device sends ONE SYNC_REQUEST (gaps within
+ * 1 s of the previous SYNC_REQUEST are ignored, not deferred: spec §6), so the phone re-syncs
+ * (and re-sends the artwork) exactly once. A new gap after the quiet window is reported again.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 private fun reorderThenTime(root: File, exe: String, mtu: Int) {
@@ -564,15 +566,24 @@ private fun reorderThenTime(root: File, exe: String, mtu: Int) {
         s.transport.fault = FaultPlan(Fault(FaultKind.SWAP_WITH_NEXT, "chunks 2<->3 of art #1") { it.chunk == 1L to 2 * cs })
         s.nowPlaying.value = s.np(Tracks.CJK, art)
         s.connect {
-            Report.eq("after the reorder: art re-sent once", listOf(1L, 2L), s.artBeginIds())
-            advanceTimeBy(1_500) // the device's loop() runs again after its 1 s SYNC_REQUEST rate limit
+            Report.eq("one SYNC_REQUEST for the 3 gaps of one reordered pair", 1, s.syncRequestsReceived())
+            Report.eq("full sync re-sends the artwork once", listOf(1L, 2L), s.artBeginIds())
+            advanceTimeBy(1_500) // past the device's 1 s quiet window
             s.transport.syncClock()
             runCurrent()
-            val ids = s.artBeginIds()
-            Report.check("one reordered pair costs at most one full re-sync", ids.size <= 2) {
-                "ART_BEGIN artIds $ids: the firmware sent a 2nd SYNC_REQUEST 1 s later (gaps 2 and 3 of the same reorder), so the phone re-sent all 20000 B again"
-            }
+            Report.eq("no deferred SYNC_REQUEST after the quiet window", 1, s.syncRequestsReceived())
+            Report.eq("no second re-sync", listOf(1L, 2L), s.artBeginIds())
             s.checkpoint("settled", Tracks.CJK, art)
+
+            s.note("a new burst after the quiet window: chunk 2 of art #3 is lost")
+            val art2 = s.image(fakeJpeg(20_000, 452))
+            s.transport.fault = FaultPlan(Fault(FaultKind.DROP, "chunk 2 of art #3") { it.chunk == 3L to 2 * cs })
+            s.nowPlaying.value = s.np(Tracks.CJK, art2) // same track, new image
+            runCurrent()
+            Report.eq("a later gap gets its own SYNC_REQUEST", 2, s.syncRequestsReceived())
+            Report.eq("art #3 lost, re-sent as #4 by the full sync", listOf(1L, 2L, 3L, 4L), s.artBeginIds())
+            Report.eq("art acknowledged", "OK", s.lastArtStatus())
+            s.checkpoint("second-burst", Tracks.CJK, art2)
         }
         s.finish()
     }
