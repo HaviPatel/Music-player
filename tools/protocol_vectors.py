@@ -67,7 +67,7 @@ def info(version, fmt, w, h, max_bytes, features, jpeg_q, name):
 
 def packetize(frame: bytes, mtu: int, seq: int):
     """Split one frame into packets for an ATT MTU. Returns (packets, next_seq)."""
-    max_frag = (mtu - 3) - 1
+    max_frag = min(mtu - 3, 512) - 1  # 512 = max ATT attribute value length
     packets = []
     pos = 0
     while True:
@@ -116,7 +116,9 @@ def main():
     }
 
     # A full phone->device session at the minimum MTU (23): every frame in
-    # order, sequence numbers continuing across frames.
+    # order, sequence numbers continuing across frames. The art chunks are
+    # deliberately larger than one packet (a real phone sends 10-byte chunks at
+    # MTU 23) to exercise multi-packet frame reassembly.
     session_order = ["hello", "track", "playback_playing", "art_begin",
                      "art_chunk_0", "art_chunk_1", "art_end"]
     seq = 0

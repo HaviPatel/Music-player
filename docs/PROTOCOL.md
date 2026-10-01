@@ -88,7 +88,8 @@ A frame is `[type: u8][payload…]`. Its length is delimited by the packets — 
 no length field.
 
 **Encoding:** all integers are **little-endian**. `str` = `u8 length` + UTF-8 bytes
-(≤ 255 bytes). Senders truncate strings **on a UTF-8 code-point boundary**.
+(≤ 255 bytes). Senders truncate strings **on a UTF-8 code-point boundary** and never include
+U+0000 (devices expose strings as C strings).
 
 **Forward compatibility:** receivers MUST ignore unknown frame types and MUST ignore
 trailing bytes after the fields they know (future minor versions append fields).
@@ -105,7 +106,7 @@ Frames shorter than their fixed fields are dropped.
 | `0x21` | **ART_CHUNK** | `artId u32`, `offset u32`, `data[…]` |
 | `0x22` | **ART_END** | `artId u32` |
 | `0x23` | **ART_CLEAR** | `trackId u32` — the current track has no artwork; show a placeholder |
-| `0x30` | **SESSION_CLEAR** | *(empty)* — no player session on the phone; show idle screen |
+| `0x30` | **SESSION_CLEAR** | *(empty)* — no player session on the phone; show idle screen. The device drops its track, playback state **and artwork**. |
 
 **`state`:** `0` STOPPED, `1` PLAYING, `2` PAUSED, `3` BUFFERING.
 
@@ -184,7 +185,9 @@ phone                                  ESP32
 * Control frames (`TRACK`, `PLAYBACK`, `SESSION_CLEAR`) MAY be sent between art chunks and
   take priority over them.
 * Remember the CRC-32 of the last image acknowledged `OK` on this connection; don't re-send
-  an identical image for the same track.
+  an identical image for the same track. Forget it when sending `SESSION_CLEAR` (the device drops
+  its artwork) and at the start of a full sync (§6).
+* On any status other than `OK`/`CRC_MISMATCH`, stop sending the remaining chunks of that image.
 * On `CRC_MISMATCH`, retry the transfer **once** (new artId). Give up on other errors.
 
 **ESP32 rules**
@@ -207,7 +210,11 @@ phone                                  ESP32
 
 **Full sync** (after `HELLO`, and whenever the ESP32 sends `SYNC_REQUEST`):
 * If a player session exists: `TRACK` → `PLAYBACK` → artwork (`ART_BEGIN…ART_END` or `ART_CLEAR`).
+  A full sync always re-sends the artwork, even if it was acknowledged before.
 * Otherwise: `SESSION_CLEAR`.
+
+A device sends at most one `SYNC_REQUEST` per burst of sequence gaps (gaps within 1 s of the
+previous `SYNC_REQUEST` are ignored, since the full sync re-sends everything anyway).
 
 **Incremental updates**
 * Track metadata changes → `TRACK`, `PLAYBACK`, then artwork.

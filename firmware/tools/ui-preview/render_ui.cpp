@@ -136,5 +136,20 @@ int main(int argc, char** argv) {
 
   ui.showIdle();
   dump(screen, out + "_7idle.ppm", round);
+
+  // Characters the font lacks: Hangul, emoji (ZWJ family, flag, skin tone), Hebrew, Thai,
+  // Simplified Chinese, combining accent, invalid UTF-8 -> one '?' each.
+  setTrack(t, 0xABC, 200000,
+           "\xec\x95\x84\xec\x9d\xb4\xec\x9c\xa0 \xf0\x9f\x87\xb0\xf0\x9f\x87\xb7 "
+           "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7 "
+           "\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd \xe2\x9d\xa4\xef\xb8\x8f",
+           "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2 "
+           "\xe4\xbd\xa0\xe4\xbb\xac Jose\xcc\x81 \xff!",
+           "Caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac \xd0\x9c\xd0\xbe\xd1\x81\xd0\xba\xd0\xb2\xd0\xb0");
+  ui.showConnected();
+  ui.setTrack(t);
+  g_fakeMillis += 100;
+  ui.update(1000, 200000);
+  dump(screen, out + "_8unicode.ppm", round);
   return 0;
 }

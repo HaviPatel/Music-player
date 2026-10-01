@@ -23,6 +23,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -74,11 +75,13 @@ fun Scrubber(
     val duration = nowPlaying.durationMs
     val canSeek = nowPlaying.actions.seek && duration > 0
 
-    // Extrapolated position, re-sampled only while playing.
+    // Extrapolated position, re-sampled only while playing. withFrameNanos suspends while the app
+    // is stopped, so the ticker sleeps in the background.
     val livePosition by produceState(initialValue = nowPlaying.livePositionMs(), nowPlaying) {
         value = nowPlaying.livePositionMs()
         while (nowPlaying.isPlaying) {
             delay(TickMillis)
+            withFrameNanos { }
             value = nowPlaying.livePositionMs()
         }
     }

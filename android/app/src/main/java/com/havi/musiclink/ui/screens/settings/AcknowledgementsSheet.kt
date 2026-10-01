@@ -23,6 +23,7 @@ import com.havi.musiclink.ui.components.GroupedRow
 import com.havi.musiclink.ui.components.GroupedSection
 import com.havi.musiclink.ui.components.IOSSheet
 import com.havi.musiclink.ui.components.SectionHeader
+import com.havi.musiclink.ui.components.groupedHorizontalMargin
 import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +68,7 @@ fun AcknowledgementsSheet(visible: Boolean, onDismissRequest: () -> Unit) {
             }
             val text = licenseText
             if (text != null) {
-                Column(Modifier.padding(horizontal = 16.dp).padding(top = 17.dp)) {
+                Column(Modifier.padding(horizontal = groupedHorizontalMargin()).padding(top = 17.dp)) {
                     SectionHeader(text = stringResource(R.string.acknowledgements_license_header))
                     AppleText(
                         text = text.trim(),

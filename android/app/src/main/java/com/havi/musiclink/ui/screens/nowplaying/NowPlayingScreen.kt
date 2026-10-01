@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,10 +60,12 @@ import com.havi.musiclink.ui.components.IOSActivityIndicator
 import com.havi.musiclink.ui.components.IconTile
 import com.havi.musiclink.ui.components.LocalBottomBarInset
 import com.havi.musiclink.ui.components.MarqueeText
+import com.havi.musiclink.ui.components.PlainTextButton
 import com.havi.musiclink.ui.components.StatusDot
 import com.havi.musiclink.ui.components.StatusPill
 import com.havi.musiclink.ui.components.TintedCapsuleButton
 import com.havi.musiclink.ui.icons.Symbols
+import com.havi.musiclink.ui.system.RestrictedSettingsMayApply
 import com.havi.musiclink.ui.system.rememberSystemActions
 import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
@@ -111,6 +115,7 @@ fun NowPlayingScreen(onShowDevices: () -> Unit, modifier: Modifier = Modifier) {
             onCommand = musicLink::sendMediaCommand,
             onSeek = musicLink::seekTo,
             onGrantAccess = systemActions::openNotificationAccessSettings,
+            onOpenAppInfo = systemActions::openAppDetails,
             onOpenAppleMusic = { systemActions.openAppleMusic() },
             modifier = modifier,
         )
@@ -129,6 +134,7 @@ private fun NowPlayingContent(
     onCommand: (MediaCommand) -> Unit,
     onSeek: (Long) -> Unit,
     onGrantAccess: () -> Unit,
+    onOpenAppInfo: () -> Unit,
     onOpenAppleMusic: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -170,14 +176,23 @@ private fun NowPlayingContent(
                 .padding(horizontal = 24.dp),
         ) {
             val landscape = maxWidth > maxHeight
-            Column(Modifier.fillMaxSize()) {
+            val header: @Composable () -> Unit = {
                 NowPlayingHeader(
                     sourceLabel = track?.appLabel,
                     connection = connection,
                     onShowDevices = onShowDevices,
                 )
+            }
+            // In landscape the player puts the header beside the artwork, above its controls.
+            val headerInControls = landscape && hasNotificationAccess && track != null
+            Column(Modifier.fillMaxSize()) {
+                if (!headerInControls) header()
                 when {
-                    !hasNotificationAccess -> AccessRequired(onGrantAccess = onGrantAccess, modifier = Modifier.weight(1f))
+                    !hasNotificationAccess -> AccessRequired(
+                        onGrantAccess = onGrantAccess,
+                        onOpenAppInfo = onOpenAppInfo,
+                        modifier = Modifier.weight(1f),
+                    )
                     track == null -> NotPlaying(
                         appleMusicInstalled = appleMusicInstalled,
                         sourceFilter = sourceFilter,
@@ -190,6 +205,7 @@ private fun NowPlayingContent(
                         artProgress = artProgress,
                         onCommand = sendCommand,
                         onSeek = onSeek,
+                        header = header,
                         modifier = Modifier.weight(1f),
                     )
                     else -> PortraitPlayer(
@@ -246,6 +262,7 @@ private fun LandscapePlayer(
     artProgress: Float?,
     onCommand: (MediaCommand) -> Unit,
     onSeek: (Long) -> Unit,
+    header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -264,14 +281,19 @@ private fun LandscapePlayer(
                 contentDescription = artworkDescription(track),
             )
         }
-        Spacer(Modifier.width(32.dp))
+        Spacer(Modifier.width(28.dp))
+        // Landscape phones are short: compact controls, and scrolling as a last resort at very
+        // large text sizes rather than clipping.
         Column(
             Modifier
                 .weight(1.1f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center,
         ) {
-            PlayerControls(track, isPlaying, artProgress, onCommand, onSeek)
+            header()
+            Spacer(Modifier.height(4.dp))
+            PlayerControls(track, isPlaying, artProgress, onCommand, onSeek, compact = true)
         }
     }
 }
@@ -283,13 +305,14 @@ private fun PlayerControls(
     artProgress: Float?,
     onCommand: (MediaCommand) -> Unit,
     onSeek: (Long) -> Unit,
+    compact: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         TrackTitles(track)
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
         Scrubber(nowPlaying = track, onSeek = onSeek)
-        Spacer(Modifier.height(4.dp))
-        TransportControls(isPlaying = isPlaying, actions = track.actions, onCommand = onCommand)
+        Spacer(Modifier.height(if (compact) 0.dp else 4.dp))
+        TransportControls(isPlaying = isPlaying, actions = track.actions, onCommand = onCommand, compact = compact)
         ArtTransferStatus(progress = artProgress)
     }
 }
@@ -443,7 +466,13 @@ private fun NotPlaying(
     val typography = AppleTheme.typography
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val artSide: Dp = min(maxWidth * 0.78f, maxHeight * 0.48f)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
             ArtworkView(
                 artwork = null,
                 trackKey = null,
@@ -495,12 +524,18 @@ private fun NotPlaying(
 }
 
 @Composable
-private fun AccessRequired(onGrantAccess: () -> Unit, modifier: Modifier = Modifier) {
+private fun AccessRequired(onGrantAccess: () -> Unit, onOpenAppInfo: () -> Unit, modifier: Modifier = Modifier) {
     val colors = AppleTheme.colors
     val typography = AppleTheme.typography
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             Modifier
+                .padding(vertical = 16.dp)
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .clip(AppleShapes.card)
@@ -532,8 +567,27 @@ private fun AccessRequired(onGrantAccess: () -> Unit, modifier: Modifier = Modif
             FilledCapsuleButton(
                 text = stringResource(R.string.nowplaying_access_button),
                 onClick = onGrantAccess,
+                shape = AppleShapes.largeButton,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (RestrictedSettingsMayApply) {
+                // Sideloaded apps (like a CI build) get Notification Access greyed out on
+                // Android 13+ until "Allow restricted settings" is chosen in App Info.
+                AppleText(
+                    text = stringResource(R.string.permissions_restricted_hint),
+                    style = typography.footnote,
+                    color = Color.White.copy(alpha = 0.6f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                PlainTextButton(
+                    text = stringResource(R.string.permissions_open_app_info),
+                    onClick = onOpenAppInfo,
+                    color = Color.White,
+                    style = typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
     }
 }

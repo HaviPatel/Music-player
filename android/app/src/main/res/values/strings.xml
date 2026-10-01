@@ -58,6 +58,7 @@
     <string name="devices_connect_action">Connect</string>
     <string name="devices_scanning_a11y">Searching for devices</string>
     <string name="devices_none_found">No Devices Found</string>
+    <string name="devices_scan_again">Scan Again</string>
     <string name="devices_permission_title">Allow Bluetooth Access</string>
     <string name="devices_permission_message">Music Link needs permission to find and connect to your ESP32.</string>
     <string name="devices_bluetooth_off_title">Bluetooth Is Off</string>
@@ -70,6 +71,7 @@
     <!-- Device detail -->
     <string name="device_detail_connect">Connect</string>
     <string name="device_detail_disconnect">Disconnect</string>
+    <string name="device_detail_cancel_connecting">Cancel</string>
     <string name="device_detail_device_header">Device</string>
     <string name="device_detail_info_footer">Firmware details appear once the device is connected.</string>
     <string name="device_detail_name">Name</string>
@@ -148,6 +150,7 @@
     <string name="permissions_subtitle">Music Link needs a few permissions to see what’s playing and to talk to your ESP32.</string>
     <string name="permissions_required">Required</string>
     <string name="permissions_recommended">Recommended</string>
+    <string name="permissions_open_app_info">Open App Info</string>
     <string name="permissions_restricted_hint">If Android won’t let you turn on Notification Access, open App Info, tap ⋮ and choose “Allow restricted settings”, then try again.</string>
     <string name="permissions_done">Done</string>
     <string name="permissions_later">Set Up Later</string>
@@ -190,6 +193,8 @@
     <string name="diagnostics_show_all_footer">Lists every Bluetooth LE device in Devices, not only ones running MusicLink.</string>
     <string name="diagnostics_log_header">Log</string>
     <string name="diagnostics_clear_logs">Clear Logs</string>
+    <string name="diagnostics_clear_logs_title">Clear Logs?</string>
+    <string name="diagnostics_clear_logs_message">All log entries will be removed. This can’t be undone.</string>
 
     <!-- Acknowledgements -->
     <string name="acknowledgements_title">Acknowledgements</string>

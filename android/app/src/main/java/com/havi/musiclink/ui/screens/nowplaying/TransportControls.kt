@@ -52,7 +52,11 @@ fun TransportControls(
     actions: MediaActions,
     onCommand: (MediaCommand) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
+    val buttonSize = if (compact) 64.dp else 84.dp
+    val skipGlyph = if (compact) 30.dp else 38.dp
+    val playGlyph = if (compact) 40.dp else 48.dp
     Row(
         modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -61,13 +65,15 @@ fun TransportControls(
         TransportButton(
             contentDescription = stringResource(R.string.nowplaying_previous),
             enabled = actions.previous,
+            size = buttonSize,
             onClick = { onCommand(MediaCommand.PREVIOUS) },
         ) {
-            TransportGlyph(Symbols.BackwardFill, size = 38.dp)
+            TransportGlyph(Symbols.BackwardFill, size = skipGlyph)
         }
         TransportButton(
             contentDescription = stringResource(if (isPlaying) R.string.nowplaying_pause else R.string.nowplaying_play),
             enabled = if (isPlaying) actions.pause else actions.play,
+            size = buttonSize,
             onClick = { onCommand(if (isPlaying) MediaCommand.PAUSE else MediaCommand.PLAY) },
         ) {
             AnimatedContent(
@@ -80,15 +86,16 @@ fun TransportControls(
                 contentAlignment = Alignment.Center,
                 label = "playPause",
             ) { playing ->
-                TransportGlyph(if (playing) Symbols.PauseFill else Symbols.PlayFill, size = 48.dp)
+                TransportGlyph(if (playing) Symbols.PauseFill else Symbols.PlayFill, size = playGlyph)
             }
         }
         TransportButton(
             contentDescription = stringResource(R.string.nowplaying_next),
             enabled = actions.next,
+            size = buttonSize,
             onClick = { onCommand(MediaCommand.NEXT) },
         ) {
-            TransportGlyph(Symbols.ForwardFill, size = 38.dp)
+            TransportGlyph(Symbols.ForwardFill, size = skipGlyph)
         }
     }
 }
@@ -102,6 +109,7 @@ private fun TransportGlyph(symbol: ImageVector, size: Dp) {
 private fun TransportButton(
     contentDescription: String,
     enabled: Boolean,
+    size: Dp,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -120,7 +128,7 @@ private fun TransportButton(
     )
     Box(
         Modifier
-            .size(84.dp)
+            .size(size)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -135,7 +143,7 @@ private fun TransportButton(
     ) {
         Box(
             Modifier
-                .size(78.dp)
+                .size(size - 6.dp)
                 .graphicsLayer {
                     alpha = highlight
                     val grow = 0.75f + 0.25f * highlight

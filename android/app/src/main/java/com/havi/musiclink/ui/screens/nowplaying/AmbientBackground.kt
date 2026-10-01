@@ -1,10 +1,15 @@
 package com.havi.musiclink.ui.screens.nowplaying
 
 import android.graphics.Bitmap
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
+import android.util.LruCache
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -15,10 +20,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
@@ -32,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -57,11 +67,15 @@ private val FallbackGradient = listOf(Color(0xFFA51D36), Color(0xFF4E0D1A), Colo
  * Apple Music's full-screen-player backdrop: the artwork, massively blurred and slowly swirling,
  * tinted with its own palette and darkened for legibility. Crossfades between tracks.
  *
- * The blur is built to work on every API level: the artwork is downscaled to a 24 px thumbnail
- * and box-blurred on the CPU, then upscaled with bilinear filtering (already a smooth wash of
- * colour); on API 31+ a RenderEffect blur removes the remaining interpolation artefacts.
+ * The blur works on every API level: the artwork is downscaled to a 24 px thumbnail and
+ * box-blurred on the CPU, then upscaled with bilinear filtering (already a smooth wash of
+ * colour); on API 31+ a RenderEffect blur on each *static* layer removes the remaining
+ * interpolation artefacts — the layers are then only rotated, so the blur result is cached
+ * rather than recomputed every frame. Results are cached per track, so coming back to Now Playing
+ * shows the backdrop immediately instead of fading in from black.
  *
- * @param animate swirl the layers (only while music plays, like Apple Music).
+ * @param animate swirl the layers (only while music plays, like Apple Music; never when the
+ *   user has turned animations off).
  */
 @Composable
 fun AmbientBackground(
@@ -70,17 +84,33 @@ fun AmbientBackground(
     animate: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val source by produceState(initialValue = PendingSource, artwork, trackKey) {
+    val source by produceState(initialValue = cachedAmbientSource(artwork, trackKey), artwork, trackKey) {
         value = if (artwork == null) {
             AmbientSource(key = trackKey, ready = true)
         } else {
-            withContext(Dispatchers.Default) { buildAmbientSource(trackKey, artwork) }
+            val cacheKey = AmbientCacheKey.of(trackKey, artwork)
+            AmbientCache.get(cacheKey) ?: withContext(Dispatchers.Default) {
+                buildAmbientSource(trackKey, artwork)
+            }.also { AmbientCache.put(cacheKey, it) }
         }
     }
     Box(modifier.fillMaxSize().background(Color.Black)) {
-        Crossfade(
+        AnimatedContent(
             targetState = source,
-            animationSpec = tween(durationMillis = 900),
+            transitionSpec = {
+                if (!initialState.ready) {
+                    // Nothing was shown yet: appear at once rather than fading in from black.
+                    ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+                } else {
+                    // Fade the new backdrop in over the old one, which stays opaque underneath
+                    // (a symmetric crossfade would dip towards black halfway through).
+                    ContentTransform(
+                        targetContentEnter = fadeIn(tween(durationMillis = 900)),
+                        initialContentExit = fadeOut(snap(delayMillis = 900)),
+                        sizeTransform = null,
+                    )
+                }
+            },
             modifier = Modifier.fillMaxSize(),
             label = "ambientBackground",
         ) { current ->
@@ -105,25 +135,39 @@ fun AmbientBackground(
     }
 }
 
+/** One swirl revolution takes this long. */
+private const val SwirlPeriodSeconds = 60f
+
+/** The swirl moves a fraction of a degree per frame; ~30 fps is plenty and halves the work. */
+private const val SwirlFrameMillis = 33L
+
 @Composable
 private fun AmbientArtwork(image: ImageBitmap, palette: AmbientPalette?, animate: Boolean) {
-    val phase = remember { Animatable(0f) }
+    var phase by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(animate) {
-        if (animate) {
-            while (true) {
-                phase.animateTo(phase.value + 1f, tween(durationMillis = 60_000, easing = LinearEasing))
-            }
+        if (!animate) return@LaunchedEffect
+        // "Remove animations" (animator duration scale 0): keep the backdrop still rather than
+        // letting every frame jump.
+        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
+        // withFrameNanos suspends while the app is stopped, so this costs nothing in the background.
+        var previous = withFrameNanos { it }
+        while (true) {
+            delay(SwirlFrameMillis)
+            val now = withFrameNanos { it }
+            phase += (now - previous) / 1_000_000_000f / SwirlPeriodSeconds
+            previous = now
         }
     }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .clipToBounds()
-            .blur(radius = 40.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
+            .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
         // Square layers big enough to cover the screen at any rotation.
         val cover = sqrt(maxWidth.value * maxWidth.value + maxHeight.value * maxHeight.value).dp
+        // Order matters: the rotating layer wraps a blurred layer whose content never changes,
+        // so the blur is rendered once and cached.
         Image(
             bitmap = image,
             contentDescription = null,
@@ -131,7 +175,8 @@ private fun AmbientArtwork(image: ImageBitmap, palette: AmbientPalette?, animate
             filterQuality = FilterQuality.Low,
             modifier = Modifier
                 .requiredSize(cover)
-                .graphicsLayer { rotationZ = phase.value * 360f },
+                .graphicsLayer { rotationZ = phase * 360f }
+                .blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
         )
         Image(
             bitmap = image,
@@ -141,10 +186,11 @@ private fun AmbientArtwork(image: ImageBitmap, palette: AmbientPalette?, animate
             modifier = Modifier
                 .requiredSize(cover * 0.85f)
                 .graphicsLayer {
-                    rotationZ = 140f - phase.value * 250f
+                    rotationZ = 140f - phase * 250f
                     scaleX = -1f
                     alpha = 0.6f
-                },
+                }
+                .blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
         )
         if (palette != null) {
             Box(
@@ -158,6 +204,42 @@ private fun AmbientArtwork(image: ImageBitmap, palette: AmbientPalette?, animate
             )
         }
     }
+}
+
+/** Identity of one artwork bitmap for one track (bitmaps are compared by identity, not pixels). */
+private data class AmbientCacheKey(
+    val trackKey: Any?,
+    val artworkIdentity: Int,
+    val generation: Int,
+    val width: Int,
+    val height: Int,
+) {
+    companion object {
+        fun of(trackKey: Any?, artwork: Bitmap) = AmbientCacheKey(
+            trackKey = trackKey,
+            artworkIdentity = System.identityHashCode(artwork),
+            generation = artwork.generationId,
+            width = artwork.width,
+            height = artwork.height,
+        )
+    }
+}
+
+/** Recent ambient backdrops (a 24 px thumbnail and two colours each — tiny). Thread-safe. */
+private object AmbientCache {
+    private val entries = LruCache<AmbientCacheKey, AmbientSource>(8)
+
+    fun get(key: AmbientCacheKey): AmbientSource? = entries.get(key)
+
+    fun put(key: AmbientCacheKey, source: AmbientSource) {
+        entries.put(key, source)
+    }
+}
+
+/** What to show on the very first frame: the cached backdrop if this track was seen before. */
+private fun cachedAmbientSource(artwork: Bitmap?, trackKey: Any?): AmbientSource = when {
+    artwork == null -> AmbientSource(key = trackKey, ready = true)
+    else -> AmbientCache.get(AmbientCacheKey.of(trackKey, artwork)) ?: PendingSource
 }
 
 private const val ThumbnailSize = 24

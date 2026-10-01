@@ -17,7 +17,6 @@ import com.havi.musiclink.core.protocol.Protocol
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -252,22 +251,19 @@ internal class GattClient(
     override suspend fun writePacket(packet: ByteArray) {
         val g = gatt ?: throw GattException("Not connected")
         val characteristic = rx ?: throw GattException("Link not ready")
-        var failures = 0
-        while (true) {
-            // Write without response, but still one at a time: onCharacteristicWrite tells us the
-            // packet left the stack's buffer, which is Android's only flow control for these writes.
-            val written = queue.run(
-                "Write",
-                WRITE_TIMEOUT_MS,
-                { it is GattEvent.CharacteristicWritten && it.uuid == Protocol.RX_UUID },
-                busyRetries = 200,
-                busyDelayMs = 5,
-            ) { startWrite(g, characteristic, packet) } as GattEvent.CharacteristicWritten
-            if (written.status == BluetoothGatt.GATT_SUCCESS) return
-            if (++failures >= MAX_WRITE_FAILURES) {
-                throw GattException("Write failed (${GattStatus.describe(written.status)})", written.status)
-            }
-            delay(20)
+        // Write without response, but still one at a time: onCharacteristicWrite tells us the
+        // packet left the stack's buffer, which is Android's only flow control for these writes.
+        val written = queue.run(
+            "Write",
+            WRITE_TIMEOUT_MS,
+            { it is GattEvent.CharacteristicWritten && it.uuid == Protocol.RX_UUID },
+            busyRetries = 200,
+            busyDelayMs = 5,
+        ) { startWrite(g, characteristic, packet) } as GattEvent.CharacteristicWritten
+        // Never re-send a packet: with the same SEQ it would duplicate data on the device (which
+        // aborts an artwork transfer), and a failed write means the link is in trouble anyway.
+        if (!GattStatus.writeAccepted(written.status)) {
+            throw GattException("Write failed (${GattStatus.describe(written.status)})", written.status)
         }
     }
 
@@ -479,21 +475,5 @@ internal class GattClient(
         const val WRITE_DESCRIPTOR_TIMEOUT_MS = 5_000L
         const val WRITE_TIMEOUT_MS = 5_000L
         const val RSSI_TIMEOUT_MS = 2_000L
-        const val MAX_WRITE_FAILURES = 3
-    }
-}
-
-/** Readable names for GATT / HCI status codes seen in connection callbacks. */
-internal object GattStatus {
-    fun describe(status: Int): String = when (status) {
-        0x00 -> "success"
-        0x08 -> "connection timeout"
-        0x13 -> "closed by device"
-        0x16 -> "closed by phone"
-        0x22 -> "LMP response timeout"
-        0x3E -> "failed to establish"
-        0x85 -> "GATT_ERROR 133"
-        0x101 -> "GATT failure"
-        else -> "status $status"
     }
 }

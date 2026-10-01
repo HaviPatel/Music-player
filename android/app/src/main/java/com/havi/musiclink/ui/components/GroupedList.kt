@@ -16,32 +16,35 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
+import com.havi.musiclink.ui.theme.LocalAppHaptics
 import java.util.Locale
 
 /** Leading inset of the hairline separator above a row (iOS aligns it with the row's text). */
@@ -51,6 +54,14 @@ data class SeparatorInset(val start: Dp)
 /** Row text starts here when the row has a 29 dp icon tile: 16 + 29 + 15. */
 val RowTextInsetWithIcon = 60.dp
 val RowTextInset = 16.dp
+
+/**
+ * Side margin of inset-grouped sections: 16 dp on compact phones, 20 dp from 414 dp wide
+ * (iOS uses the wider layout margins on Plus/Max-size screens and in landscape).
+ */
+@Composable
+@ReadOnlyComposable
+fun groupedHorizontalMargin(): Dp = if (LocalConfiguration.current.screenWidthDp >= 414) 20.dp else 16.dp
 
 /**
  * An inset-grouped table section (iOS 17/18 Settings): optional uppercase footnote header,
@@ -69,7 +80,7 @@ fun GroupedSection(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = groupedHorizontalMargin())
             .padding(top = if (header != null) 17.dp else 35.dp),
     ) {
         if (header != null) {
@@ -115,60 +126,66 @@ fun SectionFooter(text: String, modifier: Modifier = Modifier, textAlign: TextAl
     )
 }
 
-@Immutable
-private data class SeparatorLine(val y: Int, val startInset: Int)
+private enum class SectionSlot { Rows, Separators }
 
-/** The rounded card: stacks rows vertically and draws separators between them. */
+/**
+ * The rounded card: stacks rows vertically and draws a hairline between consecutive rows, inset
+ * to each lower row's text. Separators are subcomposed once the rows are measured (so their
+ * count and insets are known) and placed above the rows.
+ */
 @Composable
 private fun SectionCard(content: @Composable () -> Unit) {
     val colors = AppleTheme.colors
     val separatorColor = colors.separator
-    var separators by remember { mutableStateOf(emptyList<SeparatorLine>()) }
-    Layout(
-        content = content,
-        modifier = Modifier
+    SubcomposeLayout(
+        Modifier
             .fillMaxWidth()
             .clip(AppleShapes.groupedSection)
-            .background(colors.secondarySystemGroupedBackground)
-            .drawWithContent {
-                drawContent()
-                for (line in separators) {
-                    val y = line.y + 0.5f
-                    val (startX, endX) = if (layoutDirection == LayoutDirection.Ltr) {
-                        line.startInset.toFloat() to size.width
-                    } else {
-                        0f to size.width - line.startInset
-                    }
-                    drawLine(
-                        color = separatorColor,
-                        start = Offset(startX, y),
-                        end = Offset(endX, y),
-                        strokeWidth = 0f, // hairline: one physical pixel
-                    )
-                }
-            },
-    ) { measurables, constraints ->
+            .background(colors.secondarySystemGroupedBackground),
+    ) { constraints ->
         val rowConstraints = constraints.copy(minHeight = 0)
-        val placeables = measurables.map { it.measure(rowConstraints) }
+        val rowMeasurables = subcompose(SectionSlot.Rows, content)
+        val rows = rowMeasurables.map { it.measure(rowConstraints) }
         val defaultInset = RowTextInset.roundToPx()
-        val lines = ArrayList<SeparatorLine>(placeables.size)
+
+        val boundaryY = ArrayList<Int>(rows.size)
+        val boundaryInset = ArrayList<Int>(rows.size)
         var height = 0
-        placeables.forEachIndexed { index, placeable ->
-            if (index > 0 && placeable.height > 0) {
-                val inset = (measurables[index].layoutId as? SeparatorInset)?.start?.roundToPx() ?: defaultInset
-                lines += SeparatorLine(height, inset)
+        rows.forEachIndexed { index, row ->
+            if (index > 0 && row.height > 0) {
+                boundaryY += height
+                boundaryInset += (rowMeasurables[index].layoutId as? SeparatorInset)?.start?.roundToPx() ?: defaultInset
             }
-            height += placeable.height
+            height += row.height
         }
-        separators = lines
-        layout(constraints.maxWidth, height) {
+
+        val width = constraints.maxWidth
+        val separators = subcompose(SectionSlot.Separators) {
+            boundaryInset.forEach { inset -> SectionSeparator(startInsetPx = inset, color = separatorColor) }
+        }.map { it.measure(Constraints.fixed(width, 1)) }
+
+        layout(width, height) {
             var y = 0
-            placeables.forEach { placeable ->
-                placeable.placeRelative(0, y)
-                y += placeable.height
+            rows.forEach { row ->
+                row.placeRelative(0, y)
+                y += row.height
             }
+            separators.forEachIndexed { index, separator -> separator.place(0, boundaryY[index]) }
         }
     }
+}
+
+/** A one-pixel hairline, inset from the leading edge. */
+@Composable
+private fun SectionSeparator(startInsetPx: Int, color: Color) {
+    Spacer(
+        Modifier.drawBehind {
+            val ltr = layoutDirection == LayoutDirection.Ltr
+            val startX = if (ltr) startInsetPx.toFloat() else 0f
+            val endX = if (ltr) size.width else size.width - startInsetPx
+            drawLine(color = color, start = Offset(startX, 0.5f), end = Offset(endX, 0.5f), strokeWidth = 0f)
+        },
+    )
 }
 
 /** Trailing accessories a [GroupedRow] can show. */
@@ -181,12 +198,14 @@ enum class RowAccessory { None, Chevron, Checkmark }
  * - [value]: secondary trailing text ("On", "Connected", "240 × 240").
  * - [trailing]: custom trailing content (switch, spinner, badge) shown before the accessory.
  * - Rows with [onClick] highlight while pressed like UIKit cells.
+ * - Rows with [onToggle] are a single accessible switch (see [SwitchRow]).
  */
 @Composable
 fun GroupedRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    subtitleColor: Color = AppleTheme.colors.secondaryLabel,
     icon: (@Composable () -> Unit)? = null,
     titleColor: Color = AppleTheme.colors.label,
     value: String? = null,
@@ -197,18 +216,32 @@ fun GroupedRow(
     onClickLabel: String? = null,
     role: Role? = Role.Button,
     onClick: (() -> Unit)? = null,
+    toggleValue: Boolean = false,
+    onToggle: ((Boolean) -> Unit)? = null,
+    interactionSource: MutableInteractionSource? = null,
 ) {
     val colors = AppleTheme.colors
     val typography = AppleTheme.typography
-    val interaction = remember { MutableInteractionSource() }
+    val ownInteraction = remember { MutableInteractionSource() }
+    val interaction = interactionSource ?: ownInteraction
     val pressed by interaction.collectIsPressedAsState()
+    // Switch rows don't highlight (UIKit); tappable rows flash grey.
+    val highlighted = pressed && onClick != null && onToggle == null
     val highlight by animateColorAsState(
-        targetValue = if (pressed) colors.rowHighlight else colors.rowHighlight.copy(alpha = 0f),
-        animationSpec = tween(durationMillis = if (pressed) 0 else 350),
+        targetValue = if (highlighted) colors.rowHighlight else colors.rowHighlight.copy(alpha = 0f),
+        animationSpec = tween(durationMillis = if (highlighted) 0 else 350),
         label = "rowHighlight",
     )
-    val clickable = if (onClick != null) {
-        Modifier.clickable(
+    val interactive = when {
+        onToggle != null -> Modifier.toggleable(
+            value = toggleValue,
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onToggle,
+        )
+        onClick != null -> Modifier.clickable(
             interactionSource = interaction,
             indication = null,
             enabled = enabled,
@@ -216,8 +249,7 @@ fun GroupedRow(
             role = role,
             onClick = onClick,
         )
-    } else {
-        Modifier.semantics(mergeDescendants = true) {}
+        else -> Modifier.semantics(mergeDescendants = true) {}
     }
     Row(
         modifier
@@ -225,7 +257,7 @@ fun GroupedRow(
             .fillMaxWidth()
             .heightIn(min = 44.dp)
             .background(highlight)
-            .then(clickable)
+            .then(interactive)
             .padding(start = 16.dp, end = if (accessory == RowAccessory.Chevron) 14.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -248,7 +280,7 @@ fun GroupedRow(
                 AppleText(
                     text = subtitle,
                     style = typography.footnote,
-                    color = colors.secondaryLabel,
+                    color = subtitleColor,
                     modifier = Modifier.padding(top = 1.dp),
                 )
             }
@@ -279,7 +311,7 @@ fun GroupedRow(
             RowAccessory.Checkmark -> SymbolIcon(
                 symbol = Symbols.Checkmark,
                 contentDescription = null,
-                tint = colors.systemBlue,
+                tint = colors.tint,
                 size = 19.dp,
                 modifier = Modifier.padding(start = 10.dp),
             )
@@ -288,7 +320,10 @@ fun GroupedRow(
     }
 }
 
-/** A row with a trailing [IOSSwitch]; the whole row is announced as one switch. */
+/**
+ * A row with a trailing [IOSSwitch]. The row itself is the toggle (announced as
+ * "Title, switch, on/off"); the switch is a visual that shares the row's press state.
+ */
 @Composable
 fun SwitchRow(
     title: String,
@@ -299,14 +334,27 @@ fun SwitchRow(
     icon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
 ) {
+    val haptics = LocalAppHaptics.current
+    val interaction = remember { MutableInteractionSource() }
     GroupedRow(
         title = title,
         subtitle = subtitle,
         icon = icon,
         enabled = enabled,
         modifier = modifier,
+        toggleValue = checked,
+        onToggle = { value ->
+            haptics.toggle(value)
+            onCheckedChange(value)
+        },
+        interactionSource = interaction,
         trailing = {
-            IOSSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+            IOSSwitch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                interactionSource = interaction,
+            )
         },
     )
 }
@@ -317,7 +365,7 @@ fun ActionRow(
     title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    color: Color = AppleTheme.colors.systemBlue,
+    color: Color = AppleTheme.colors.tint,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {

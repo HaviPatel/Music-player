@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -16,8 +17,10 @@ import androidx.compose.ui.res.stringResource
 import com.havi.musiclink.R
 import com.havi.musiclink.ui.components.IOSTabBar
 import com.havi.musiclink.ui.components.LocalBottomBarInset
+import com.havi.musiclink.ui.components.LocalTabBarScrollEdge
 import com.havi.musiclink.ui.components.TabBarHeight
 import com.havi.musiclink.ui.components.TabBarItem
+import com.havi.musiclink.ui.components.TabBarScrollEdge
 import com.havi.musiclink.ui.components.backdropSource
 import com.havi.musiclink.ui.components.rememberBackdropState
 import com.havi.musiclink.ui.icons.Symbols
@@ -44,6 +47,7 @@ val AppNavigator.isShowingNowPlaying: Boolean
 fun MainScreen(navigator: AppNavigator, modifier: Modifier = Modifier) {
     val tabBackdrop = rememberBackdropState()
     val tabStates = rememberSaveableStateHolder()
+    val tabBarScrollEdge = remember { TabBarScrollEdge() }
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     // Back from the root of Devices/Settings returns to Now Playing before leaving the app.
@@ -57,37 +61,39 @@ fun MainScreen(navigator: AppNavigator, modifier: Modifier = Modifier) {
         TabBarItem(stringResource(R.string.tab_settings), Symbols.GearshapeFill),
     )
 
-    Box(modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .backdropSource(tabBackdrop),
-        ) {
-            CompositionLocalProvider(LocalBottomBarInset provides TabBarHeight + navigationBarBottom) {
-                val tab = navigator.selectedTab
-                tabStates.SaveableStateProvider("tab/${tab.name}") {
-                    key(tab) {
-                        IOSNavigationStack(
-                            backStack = navigator.stack(tab),
-                            onPop = { navigator.pop() },
-                            stateKey = { route -> "${tab.name}/${route.name}" },
-                        ) { route ->
-                            RouteContent(route = route, navigator = navigator)
+    CompositionLocalProvider(LocalTabBarScrollEdge provides tabBarScrollEdge) {
+        Box(modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .backdropSource(tabBackdrop),
+            ) {
+                CompositionLocalProvider(LocalBottomBarInset provides TabBarHeight + navigationBarBottom) {
+                    val tab = navigator.selectedTab
+                    tabStates.SaveableStateProvider("tab/${tab.name}") {
+                        key(tab) {
+                            IOSNavigationStack(
+                                backStack = navigator.stack(tab),
+                                onPop = { navigator.pop() },
+                                stateKey = { route -> "${tab.name}/${route.name}" },
+                            ) { route ->
+                                RouteContent(route = route, navigator = navigator)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Box(Modifier.align(Alignment.BottomCenter)) {
-            // Over the immersive player the bar takes the dark material, like Apple Music's.
-            DarkAppearance(enabled = navigator.isShowingNowPlaying) {
-                IOSTabBar(
-                    items = tabItems,
-                    selectedIndex = navigator.selectedTab.ordinal,
-                    onSelect = { index -> navigator.select(Tab.entries[index]) },
-                    backdrop = tabBackdrop,
-                )
+            Box(Modifier.align(Alignment.BottomCenter)) {
+                // Over the immersive player the bar takes the dark material, like Apple Music's.
+                DarkAppearance(enabled = navigator.isShowingNowPlaying) {
+                    IOSTabBar(
+                        items = tabItems,
+                        selectedIndex = navigator.selectedTab.ordinal,
+                        onSelect = { index -> navigator.select(Tab.entries[index]) },
+                        backdrop = tabBackdrop,
+                    )
+                }
             }
         }
     }

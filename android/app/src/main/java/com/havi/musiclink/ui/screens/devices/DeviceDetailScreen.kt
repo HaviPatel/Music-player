@@ -60,6 +60,10 @@ fun DeviceDetailScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     val connected = (connection as? ConnectionState.Connected)?.takeIf { it.device.address == shown.address }
     val connecting = (connection as? ConnectionState.Connecting)?.device?.address == shown.address
+    val disconnectReason = (connection as? ConnectionState.Disconnected)
+        ?.takeIf { it.device.address == shown.address }
+        ?.reason
+        ?.takeIf { it.isNotBlank() }
     val info: DeviceInfo? = connected?.info
     val bluetoothReady = permissions.bluetoothPermissions && permissions.bluetoothEnabled
 
@@ -71,21 +75,28 @@ fun DeviceDetailScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         modifier = modifier,
     ) {
         item(key = "connect") {
-            GroupedSection {
-                if (connected != null) {
-                    ActionRow(title = stringResource(R.string.device_detail_disconnect), onClick = musicLink::disconnect)
-                } else {
-                    ActionRow(
-                        title = stringResource(
-                            if (connecting) R.string.devices_status_connecting else R.string.device_detail_connect,
-                        ),
+            GroupedSection(footer = disconnectReason) {
+                when {
+                    connected != null -> ActionRow(
+                        title = stringResource(R.string.device_detail_disconnect),
+                        onClick = musicLink::disconnect,
+                    )
+                    connecting -> {
+                        GroupedRow(
+                            title = stringResource(R.string.devices_status_connecting),
+                            titleColor = colors.secondaryLabel,
+                            trailing = { IOSActivityIndicator(size = 16.dp) },
+                        )
+                        // A user disconnect also stops the retries of an attempt in progress.
+                        ActionRow(
+                            title = stringResource(R.string.device_detail_cancel_connecting),
+                            onClick = musicLink::disconnect,
+                        )
+                    }
+                    else -> ActionRow(
+                        title = stringResource(R.string.device_detail_connect),
                         onClick = { musicLink.connect(shown) },
-                        enabled = !connecting && bluetoothReady,
-                        trailing = if (connecting) {
-                            { IOSActivityIndicator(size = 16.dp) }
-                        } else {
-                            null
-                        },
+                        enabled = bluetoothReady,
                     )
                 }
             }

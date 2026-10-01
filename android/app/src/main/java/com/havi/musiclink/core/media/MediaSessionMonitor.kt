@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -14,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.MediaActions
@@ -146,8 +148,9 @@ internal class MediaSessionMonitor(
     }
 
     fun execute(command: MediaCommand) {
-        val target = selected ?: run {
-            log.w(TAG, "No player session for $command")
+        val target = selected
+        if (target == null) {
+            dispatchMediaKey(command)
             return
         }
         val controls = target.controller.transportControls
@@ -155,7 +158,10 @@ internal class MediaSessionMonitor(
             MediaCommand.PLAY -> controls.play()
             MediaCommand.PAUSE -> controls.pause()
             MediaCommand.TOGGLE -> {
-                val status = _nowPlaying.value?.status
+                // The controller's live state: the published NowPlaying can lag, or be null when
+                // the session has no metadata.
+                val state = target.controller.playbackState?.state ?: PlaybackState.STATE_NONE
+                val status = mapStatus(state, target.lastStatus)
                 val playing = status == PlaybackStatus.PLAYING || status == PlaybackStatus.BUFFERING
                 if (playing) controls.pause() else controls.play()
             }
@@ -170,6 +176,24 @@ internal class MediaSessionMonitor(
             return
         }
         target.controller.transportControls.seekTo(positionMs.coerceAtLeast(0))
+    }
+
+    /**
+     * No session to talk to (e.g. Apple Music's session ended after a long pause): a media key
+     * still reaches the last active player, so the ESP32's buttons can resume it.
+     */
+    private fun dispatchMediaKey(command: MediaCommand) {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return
+        val keyCode = when (command) {
+            MediaCommand.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaCommand.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            MediaCommand.TOGGLE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            MediaCommand.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaCommand.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        }
+        log.i(TAG, "No player session; sending a media key for $command")
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
     }
 
     private fun refresh() {

@@ -58,7 +58,7 @@
 #define TFT_RST_PIN 14
 #define TFT_BL_PIN 21
 #define BOOT_BUTTON_PIN 0
-#else
+#elif defined(CONFIG_IDF_TARGET_ESP32)
 //                             ESP32 classic (e.g. ESP32-DevKitC, WROOM-32)
 #define TFT_SCLK_PIN 18
 #define TFT_MOSI_PIN 23
@@ -67,6 +67,8 @@
 #define TFT_RST_PIN 4
 #define TFT_BL_PIN 32
 #define BOOT_BUTTON_PIN 0
+#else
+#error "No default pins for this chip (supported: ESP32, ESP32-S3, ESP32-C3, ESP32-C6). Add a pin block above."
 #endif
 
 // ===========================================================================

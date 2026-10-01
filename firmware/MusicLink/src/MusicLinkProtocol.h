@@ -345,19 +345,20 @@ class Receiver {
   void handleArtChunk(const ArtChunkFrame& c);
   void handleArtEnd(uint32_t artId);
   void sendStatus(uint32_t artId, ArtStatus st);
-  void ignore(uint32_t artId) {
-    ignoreValid_ = true;
-    ignoreId_ = artId;
-  }
-  bool ignored(uint32_t artId) const { return ignoreValid_ && ignoreId_ == artId; }
+  // Ids whose remaining frames must be ignored (aborted / rejected transfers). A small
+  // ring: aborting the active id and answering an unknown id in the same step needs 2 slots.
+  void ignore(uint32_t artId);
+  bool ignored(uint32_t artId) const;
+  void unignore(uint32_t artId);
 
   ReceiverListener& listener_;
   Reassembler reasm_;
   ArtTransfer art_;
   ArtFormat acceptedFormat_ = ArtFormat::Jpeg;
   uint32_t maxArtBytes_ = 0;
-  bool ignoreValid_ = false;
-  uint32_t ignoreId_ = 0;
+  static constexpr size_t kIgnoreSlots = 4;
+  uint32_t ignoreIds_[kIgnoreSlots] = {};
+  size_t ignoreCount_ = 0;  // entries in use, oldest first
   TrackInfo trackScratch_;  // kept off the (small) BLE task stack
   Stats stats_;
 };

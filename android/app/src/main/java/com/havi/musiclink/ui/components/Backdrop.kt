@@ -67,6 +67,10 @@ fun Modifier.backdropSource(state: BackdropState): Modifier {
 /**
  * A translucent, blurred material that shows the [state]'s source content beneath it.
  *
+ * The backdrop is re-sampled whenever this surface redraws. Moving this surface *with its own
+ * graphics-layer transform* (e.g. an alert scaling in) does not redraw it, so pass a new
+ * [redrawKey] once such an animation settles to re-align the blur.
+ *
  * @param tint material tint laid over the blur (e.g. `AppleColors.barMaterial`).
  * @param fallback opaque material used when live blur is unavailable.
  */
@@ -77,6 +81,7 @@ fun FrostedGlass(
     fallback: Color,
     modifier: Modifier = Modifier,
     blurRadius: Dp = 28.dp,
+    redrawKey: Any? = null,
 ) {
     val source = state?.layer
     if (state == null || source == null) {
@@ -90,6 +95,8 @@ fun FrostedGlass(
         modifier
             .onPlaced { holder.coordinates = it }
             .drawBehind {
+                // Captured on purpose: a new key yields a new draw lambda, which forces a redraw.
+                holder.redrawKey = redrawKey
                 if (holder.appliedRadius != radiusPx) {
                     blurLayer.renderEffect = BlurEffect(radiusPx, radiusPx, TileMode.Clamp)
                     holder.appliedRadius = radiusPx
@@ -124,4 +131,5 @@ fun FrostedGlass(
 private class GlassHolder {
     var coordinates: LayoutCoordinates? = null
     var appliedRadius = -1f
+    var redrawKey: Any? = null
 }

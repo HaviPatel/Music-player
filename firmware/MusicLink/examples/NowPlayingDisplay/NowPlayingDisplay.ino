@@ -55,6 +55,24 @@ Button playButton(BUTTON_PLAY_PIN);
 Button nextButton(BUTTON_NEXT_PIN);
 Button prevButton(BUTTON_PREV_PIN);
 
+// Play/pause feedback: flip the glyph at once, but only if the player allows that action,
+// and fall back to the reported state if the phone doesn't confirm within 1.5 s.
+static bool optimistic = false;
+static uint32_t optimisticSince = 0;
+static const uint32_t kOptimisticTimeoutMs = 1500;
+
+static bool shownAsPlaying(const MusicLinkPlayback& p) {
+  return p.state == MusicLinkPlayState::Playing || p.state == MusicLinkPlayState::Buffering;
+}
+
+// Backlight: full while something happens, dimmed after a while on the waiting / idle screen.
+static const uint8_t kBacklightFull = 255;
+static const uint8_t kBacklightDim = 40;
+static const uint32_t kDimAfterMs = 30000;
+static uint32_t lastActivity = 0;
+static uint8_t backlight = kBacklightFull;
+static void activity() { lastActivity = millis(); }
+
 void setup() {
   Serial.begin(115200);
 #ifdef TDS3_POWER_ON_PIN
@@ -74,15 +92,22 @@ void setup() {
   prevButton.begin();
 
   musicLink.onConnectionChanged([](bool connected) {
+    activity();
+    optimistic = false;
     if (connected) {
       ui.showConnected();
     } else {
       ui.showWaiting();
     }
   });
-  musicLink.onTrackChanged([](const MusicLinkTrack& t) { ui.setTrack(t); });
+  musicLink.onTrackChanged([](const MusicLinkTrack& t) {
+    activity();
+    ui.setTrack(t);
+  });
   musicLink.onPlaybackChanged([](const MusicLinkPlayback& p) {
-    ui.setPlaying(p.state == MusicLinkPlayState::Playing || p.state == MusicLinkPlayState::Buffering);
+    activity();
+    optimistic = false;  // the phone has spoken
+    ui.setPlaying(shownAsPlaying(p));
   });
   musicLink.onArtwork([](const MusicLinkArtwork& a) { ui.setArtwork(a); });
   musicLink.onArtworkCleared([](uint32_t trackId) { ui.clearArtwork(trackId); });
@@ -100,6 +125,7 @@ void setup() {
 
   ui.setDeviceName(musicLink.deviceName());
   ui.showWaiting();
+  activity();
   Serial.printf("NowPlayingDisplay: %dx%d, art %ux%u, advertising as \"%s\"\n", (int)lcd.width(), (int)lcd.height(), artSize,
                 artSize, musicLink.deviceName());
 }
@@ -107,11 +133,35 @@ void setup() {
 void loop() {
   musicLink.loop();  // runs the callbacks above
 
-  if (playButton.pressed() && musicLink.togglePlayPause()) {
-    ui.setPlaying(!ui.playing());  // optimistic; the phone confirms with PLAYBACK
+  if (playButton.pressed()) {
+    activity();
+    const MusicLinkPlayback& p = musicLink.playback();
+    const bool playing = shownAsPlaying(p);
+    const bool allowed = p.can(playing ? musiclink::kActionPause : musiclink::kActionPlay);
+    if (musicLink.togglePlayPause() && allowed) {
+      ui.setPlaying(!playing);  // optimistic; the phone confirms with PLAYBACK
+      optimistic = true;
+      optimisticSince = millis();
+    }
   }
-  if (nextButton.pressed()) musicLink.next();
-  if (prevButton.pressed()) musicLink.previous();
+  if (optimistic && millis() - optimisticSince >= kOptimisticTimeoutMs) {
+    optimistic = false;  // no confirmation: show what the phone last reported
+    ui.setPlaying(shownAsPlaying(musicLink.playback()));
+  }
+  if (nextButton.pressed()) {
+    activity();
+    musicLink.next();
+  }
+  if (prevButton.pressed()) {
+    activity();
+    musicLink.previous();
+  }
+
+  const uint8_t wanted = (ui.idle() && millis() - lastActivity >= kDimAfterMs) ? kBacklightDim : kBacklightFull;
+  if (wanted != backlight) {
+    backlight = wanted;
+    lcd.setBrightness(backlight);
+  }
 
   ui.update(musicLink.positionMs(), musicLink.durationMs());
   delay(2);

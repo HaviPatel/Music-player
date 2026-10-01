@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------------------------
@@ -186,8 +188,9 @@ data class AlertAction(
 
 /**
  * UIAlertController(.alert): 270 dp frosted card, centred title and message, hairline-separated
- * buttons (side by side when there are two). Cancel is bold; destructive is red. Modal — only the
- * buttons or Back dismiss it.
+ * buttons. Two buttons sit side by side with Cancel on the leading side; three or more stack with
+ * Cancel at the bottom. Cancel is bold, destructive is red, the rest use the app tint. Modal —
+ * only the buttons or Back dismiss it.
  */
 @Composable
 fun IOSAlertDialog(
@@ -229,11 +232,26 @@ fun IOSAlertDialog(
     }
 }
 
+/** Long enough for the alert's scale-in spring to come to rest. */
+private const val AlertSettleMillis = 450L
+
 @Composable
 private fun AlertCard(title: String, message: String?, actions: List<AlertAction>) {
     val colors = AppleTheme.colors
     val typography = AppleTheme.typography
     val separator = colors.separator
+    // The glass is first sampled mid scale-in; sample again once the card is at rest.
+    var settled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(AlertSettleMillis)
+        settled = true
+    }
+    val sideBySide = actions.size == 2
+    val ordered = if (sideBySide) {
+        actions.sortedBy { if (it.style == AlertActionStyle.Cancel) 0 else 1 }
+    } else {
+        actions.sortedBy { if (it.style == AlertActionStyle.Cancel) 1 else 0 }
+    }
     Box(
         Modifier
             .width(270.dp)
@@ -245,6 +263,7 @@ private fun AlertCard(title: String, message: String?, actions: List<AlertAction
             tint = colors.alertMaterial,
             fallback = colors.alertMaterialOpaque,
             blurRadius = 36.dp,
+            redrawKey = settled,
             modifier = Modifier.matchParentSize(),
         )
         Column(Modifier.fillMaxWidth()) {
@@ -264,7 +283,6 @@ private fun AlertCard(title: String, message: String?, actions: List<AlertAction
                     )
                 }
             }
-            val sideBySide = actions.size == 2
             if (sideBySide) {
                 Row(
                     Modifier
@@ -277,12 +295,12 @@ private fun AlertCard(title: String, message: String?, actions: List<AlertAction
                             drawLine(separator, Offset(x, 0f), Offset(x, size.height), strokeWidth = 0f)
                         },
                 ) {
-                    actions.forEach { action ->
+                    ordered.forEach { action ->
                         AlertButton(action, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
             } else {
-                actions.forEach { action ->
+                ordered.forEach { action ->
                     AlertButton(
                         action,
                         Modifier
@@ -324,7 +342,7 @@ private fun AlertButton(action: AlertAction, modifier: Modifier) {
             style = AppleTheme.typography.body.copy(
                 fontWeight = if (action.style == AlertActionStyle.Cancel) FontWeight.SemiBold else FontWeight.Normal,
             ),
-            color = if (action.style == AlertActionStyle.Destructive) colors.systemRed else colors.systemBlue,
+            color = if (action.style == AlertActionStyle.Destructive) colors.systemRed else colors.tint,
             maxLines = 1,
         )
     }
@@ -398,6 +416,8 @@ fun IOSSheet(
                         .offset { IntOffset(0, dragOffset.roundToInt()) }
                         .clip(AppleShapes.sheet)
                         .background(colors.systemGroupedBackground)
+                        // Taps on empty parts of the sheet must not reach the dismiss area behind it.
+                        .interceptTouches()
                         .semantics { dialog() },
                 ) {
                     val dismissThreshold = with(density) { 140.dp.toPx() }
@@ -431,27 +451,29 @@ fun IOSSheet(
                                 .clip(AppleShapes.capsule)
                                 .background(colors.tertiaryLabel),
                         )
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(NavigationBarHeight),
-                        ) {
-                            AppleText(
-                                text = title,
-                                style = AppleTheme.typography.headline,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 80.dp),
-                            )
-                            PlainTextButton(
-                                text = doneLabel,
-                                onClick = onDismissRequest,
-                                style = AppleTheme.typography.headline,
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = 8.dp),
-                            )
+                        CappedFontScale {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(NavigationBarHeight),
+                            ) {
+                                AppleText(
+                                    text = title,
+                                    style = AppleTheme.typography.headline,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = 80.dp),
+                                )
+                                PlainTextButton(
+                                    text = doneLabel,
+                                    onClick = onDismissRequest,
+                                    style = AppleTheme.typography.headline,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 8.dp),
+                                )
+                            }
                         }
                     }
                     content()

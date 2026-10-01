@@ -58,13 +58,16 @@ class NowPlayingUI {
   // ---- state changes (call from MusicLink callbacks) ----
   void showWaiting() {
     screen_ = Screen::Waiting;
+    forgetArt();  // the library reclaims the art buffer on disconnect
+    artStaleSince_ = 0;
     drawWaiting();
   }
 
   void showConnected() {
     screen_ = Screen::NowPlaying;
     resetTrack("Connected", "Play music on your phone");
-    artValid_ = false;
+    forgetArt();
+    artStaleSince_ = 0;
     setTheme(kNeutral, false);
     drawAll();
   }
@@ -72,7 +75,8 @@ class NowPlayingUI {
   void showIdle() {
     if (screen_ == Screen::Waiting) return;
     resetTrack("Not Playing", "Open Apple Music");
-    artValid_ = false;
+    forgetArt();
+    artStaleSince_ = 0;
     setTheme(kNeutral, false);
     drawAll();
   }
@@ -87,7 +91,7 @@ class NowPlayingUI {
     setLineText(2, t.album);
     if (screen_ != Screen::NowPlaying) return;
     if (newTrack) {
-      if (artValid_ && artTrackId_ != trackId_) artStaleSince_ = millis();  // keep old art briefly
+      if (artShown_ && artTrackId_ != trackId_) artStaleSince_ = millis();  // keep old art briefly
       barFill_ = -1;     // full progress redraw
       shownSecond_[0] = shownSecond_[1] = -2;
     }
@@ -103,18 +107,25 @@ class NowPlayingUI {
 
   // `a` must stay valid until the next artwork callback (MusicLink guarantees this).
   void setArtwork(const MusicLinkArtwork& a) {
-    if (hasTrack_ && a.trackId != trackId_) return;  // late art for a previous track
+    if (hasTrack_ && a.trackId != trackId_) {
+      // Late art for a previous track: don't show it. MusicLink has handed us a new buffer,
+      // so the one behind art_ may be reused: keep the pixels, drop the pointer.
+      forgetArt();
+      return;
+    }
     art_ = a;
     artValid_ = a.valid() && a.format == MusicLinkArtFormat::JPEG;
-    artTrackId_ = a.trackId;
     artStaleSince_ = 0;
     setTheme(artValid_ ? dominantColor() : kNeutral, artValid_);
     if (screen_ == Screen::NowPlaying) drawAll();
   }
 
   void clearArtwork(uint32_t trackId) {
-    if (hasTrack_ && trackId != trackId_) return;
-    artValid_ = false;
+    if (hasTrack_ && trackId != trackId_) {
+      forgetArt();  // MusicLink released our buffer; the pixels on screen stay
+      return;
+    }
+    forgetArt();
     artStaleSince_ = 0;
     setTheme(kNeutral, false);
     if (screen_ == Screen::NowPlaying) drawAll();
@@ -148,6 +159,8 @@ class NowPlayingUI {
   }
 
   bool playing() const { return playing_; }
+  // Waiting for a phone, or connected with nothing playing (for backlight dimming).
+  bool idle() const { return screen_ == Screen::Waiting || !hasTrack_; }
 
  private:
   // ---------------------------------------------------------------------------
@@ -202,6 +215,14 @@ class NowPlayingUI {
     uint32_t pauseUntil = 0;
     bool dirty = true;
   };
+
+  // The art buffer behind art_ belongs to MusicLink and may be reused after the next
+  // artwork / clear / session / disconnect callback: never keep a pointer past that.
+  // (What is already on screen stays; artShown_/artTrackId_ describe those pixels.)
+  void forgetArt() {
+    art_ = MusicLinkArtwork();
+    artValid_ = false;
+  }
 
   // ---------------------------------------------------------------------------
   // Layout
@@ -337,10 +358,13 @@ class NowPlayingUI {
     for (int y = 0; y < H_ && y < kMaxH; ++y) {
       const float t = static_cast<float>(y) / (H_ - 1);
       bgRow_[y] = c565(mix(top, bottom, powf(t, 0.85f)));
-    }
+    }  // rows beyond kMaxH reuse the last entry (bgAt clamps)
   }
 
-  uint16_t bgAt(int y) const { return bgRow_[y < 0 ? 0 : (y >= H_ ? H_ - 1 : y)]; }
+  uint16_t bgAt(int y) const {
+    const int last = (H_ < kMaxH ? H_ : kMaxH) - 1;
+    return bgRow_[y < 0 ? 0 : (y > last ? last : y)];
+  }
   uint16_t tint(int y, const RGB& c, float alpha) const { return c565(mix(rgbOf(bgAt(y)), c, alpha)); }
 
   // Paints the background into a screen rectangle.
@@ -383,21 +407,49 @@ class NowPlayingUI {
   // ---------------------------------------------------------------------------
   // Full redraw
   // ---------------------------------------------------------------------------
-  void drawAll() {
-    lcd_.startWrite();
-    // Background everywhere except the art square (avoids flashing the old art).
-    const int ax = L_.artX, ay = L_.artY, as = L_.art;
+  struct Rect {
+    int x, y, w, h;
+  };
+
+  // Paints the background on every row, skipping the given rectangles (they are about to
+  // be covered by opaque sprites or the artwork, so painting them first would flash).
+  void fillBgExcept(const Rect* rects, int n) {
     for (int y = 0; y < H_; ++y) {
-      const uint16_t c = bgAt(y);
-      if (y >= ay && y < ay + as) {
-        lcd_.drawFastHLine(0, y, ax, c);
-        lcd_.drawFastHLine(ax + as, y, W_ - ax - as, c);
-      } else {
-        lcd_.drawFastHLine(0, y, W_, c);
+      int x0s[8], x1s[8], k = 0;
+      for (int i = 0; i < n && k < 8; ++i) {
+        const Rect& r = rects[i];
+        if (r.w <= 0 || y < r.y || y >= r.y + r.h) continue;
+        int j = k++;  // insertion sort by x
+        while (j > 0 && x0s[j - 1] > r.x) {
+          x0s[j] = x0s[j - 1];
+          x1s[j] = x1s[j - 1];
+          --j;
+        }
+        x0s[j] = r.x;
+        x1s[j] = r.x + r.w;
       }
+      const uint16_t c = bgAt(y);
+      int x = 0;
+      for (int i = 0; i < k; ++i) {
+        if (x0s[i] > x) lcd_.drawFastHLine(x, y, x0s[i] - x, c);
+        if (x1s[i] > x) x = x1s[i];
+      }
+      if (x < W_) lcd_.drawFastHLine(x, y, W_ - x, c);
     }
-    drawArt();
+  }
+
+  void drawAll() {
+    Rect keep[6];
+    int n = 0;
+    keep[n++] = {L_.artX, L_.artY, L_.art, L_.art};
+    for (const Line& l : lines_)
+      if (l.visible) keep[n++] = {l.x, l.y, l.w, l.h};
+    keep[n++] = {timeX(false), L_.timeY, kTimeW, L_.timeH};
+    keep[n++] = {timeX(true), L_.timeY, kTimeW, L_.timeH};
+    lcd_.startWrite();
+    fillBgExcept(keep, n);
     lcd_.endWrite();
+    // Text and controls first, the (slow) JPEG decode last: nothing is blank meanwhile.
     for (Line& l : lines_) l.dirty = true;
     renderLines(true);
     barFill_ = -1;
@@ -408,6 +460,7 @@ class NowPlayingUI {
     drawControls();
     drawPlayGlyph();
     drawConnectionDot();
+    drawArt();
     lcd_.endWrite();
   }
 
@@ -416,16 +469,21 @@ class NowPlayingUI {
     if (artValid_) {
       float scale = 1.0f;
       if (art_.width > 0 && art_.width != s) scale = static_cast<float>(s) / art_.width;
-      if (!lcd_.drawJpg(art_.data, art_.length, x, y, s, s, 0, 0, scale, scale)) {
+      if (lcd_.drawJpg(art_.data, art_.length, x, y, s, s, 0, 0, scale, scale)) {
+        roundCorners(x, y, s, r);
+        artShown_ = true;
+        artTrackId_ = art_.trackId;
+      } else {
         drawPlaceholder(x, y, s, r);
-        return;
+        artShown_ = false;
       }
-      roundCorners(x, y, s, r);
     } else {
       drawPlaceholder(x, y, s, r);
+      artShown_ = false;
     }
-    // soft shadow under the art
-    for (int i = 0; i < 6; ++i) {
+    // soft shadow under the art (5 rows: the title line starts 5 px below the art and the
+    // art is drawn last, so the shadow must not reach into it)
+    for (int i = 0; i < 5; ++i) {
       const int yy = y + s + i;
       if (yy >= H_) break;
       lcd_.drawFastHLine(x + r, yy, s - 2 * r, tint(yy, {0, 0, 0}, 0.30f * (1.0f - i / 6.0f)));
@@ -479,7 +537,7 @@ class NowPlayingUI {
   void setLineText(int i, const char* s) {
     Line& l = lines_[i];
     char clean[sizeof l.text];
-    displayText(s, clean, sizeof clean);
+    displayText(l.font, s, clean, sizeof clean);
     if (strcmp(l.text, clean) == 0) return;
     memcpy(l.text, clean, sizeof clean);
     l.dirty = true;
@@ -525,6 +583,7 @@ class NowPlayingUI {
 
   void renderLine(Line& l, const RGB& color, float alpha, bool scroll) {
     LGFX_Sprite& s = *l.spr;
+    lcd_.waitDMA();  // the previous push of this sprite may still be reading its buffer
     for (int r = 0; r < l.h; ++r) s.drawFastHLine(0, r, l.w, bgAt(l.y + r));
     s.setFont(l.font);
     s.setTextDatum(textdatum_t::top_left);
@@ -607,6 +666,12 @@ class NowPlayingUI {
     barFill_ = deg;
   }
 
+  // x of the elapsed (remaining = false) / remaining (true) time sprite
+  int timeX(bool remaining) const {
+    if (L_.round) return remaining ? W_ / 2 + 20 : W_ / 2 - 20 - kTimeW;
+    return remaining ? L_.barX + L_.barW - kTimeW : L_.barX;
+  }
+
   static void fmtTime(char* out, size_t n, uint32_t ms, bool negative) {
     const uint32_t s = ms / 1000;
     if (s >= 3600) {
@@ -623,8 +688,7 @@ class NowPlayingUI {
     const int32_t elapsedS = hasTrack_ ? static_cast<int32_t>(positionMs_ / 1000) : -1;
     const uint32_t remain = durationMs_ > positionMs_ ? durationMs_ - positionMs_ : 0;
     const int32_t remainS = (hasTrack_ && durationMs_ > 0) ? static_cast<int32_t>((remain + 999) / 1000) : -1;
-    const int x0 = L_.round ? W_ / 2 - 20 - kTimeW : L_.barX;
-    const int x1 = L_.round ? W_ / 2 + 20 : L_.barX + L_.barW - kTimeW;
+    const int x0 = timeX(false), x1 = timeX(true);
     char buf[16];
     if (force || elapsedS != shownSecond_[0]) {
       shownSecond_[0] = elapsedS;
@@ -648,6 +712,7 @@ class NowPlayingUI {
 
   void renderTime(const char* text, int x, bool alignRight) {
     LGFX_Sprite& s = timeSpr_;
+    lcd_.waitDMA();  // elapsed and remaining share this sprite
     for (int r = 0; r < L_.timeH; ++r) s.drawFastHLine(0, r, kTimeW, bgAt(L_.timeY + r));
     s.setFont(kTimeFont);
     s.setTextDatum(alignRight ? textdatum_t::baseline_right : textdatum_t::baseline_left);
@@ -749,7 +814,7 @@ class NowPlayingUI {
     lcd_.setTextDatum(textdatum_t::top_center);
     lcd_.setFont(kTitleFont);
     lcd_.setTextColor(lcd_.color565(255, 255, 255));
-    displayText("Waiting for phone\xE2\x80\xA6", buf, sizeof buf);
+    displayText(kTitleFont, "Waiting for phone\xE2\x80\xA6", buf, sizeof buf);
     lcd_.drawString(buf, W_ / 2, titleY);
 
     const int subY = titleY + titleH + 4;
@@ -774,10 +839,15 @@ class NowPlayingUI {
     return dy >= r ? 0 : static_cast<int>(sqrtf(static_cast<float>(r * r - dy * dy)));
   }
 
-  // Maps characters the IPA font lacks to close equivalents: Latin Extended-A letters
-  // lose their accent (Dvořák -> Dvorak, Łódź -> Lodz), dashes become '-', the
-  // (centred, Japanese-style) ellipsis becomes "...". Latin-1 is rendered as is.
-  static void displayText(const char* in, char* out, size_t cap) {
+  // Makes a UTF-8 string drawable with `font` (the IPA Gothic fonts):
+  //  * Latin-1, Greek, Cyrillic, kana and the JIS kanji set render as is;
+  //  * Latin Extended-A letters lose their accent (Dvořák -> Dvorák, Łódź -> Lódz);
+  //  * dashes -> '-', '…' -> "...", '•' -> '·', '™' -> "TM";
+  //  * anything else the font has no glyph for (Hangul, most Simplified Chinese, Hebrew,
+  //    Arabic, Thai, Devanagari, emoji, ...) becomes '?': one per character, one per emoji
+  //    (ZWJ sequences, flags, skin tones and variation selectors collapse into it);
+  //  * combining accents and zero-width characters are dropped, invalid UTF-8 becomes '?'.
+  void displayText(const lgfx::IFont* font, const char* in, char* out, size_t cap) const {
     static const char kLatinExtA[] =
         "AaAaAaCcCcCcCcDd" "DdEeEeEeEeEeGgGg" "GgGgHhHhIiIiIiIi" "IiIiJjKkkLlLlLlL"
         "lLlNnNnNnnNnOoOo" "OoOoRrRrRrSsSsSs" "SsTtTtTtUuUuUuUu" "UuUuWwYyYZzZzZzs";
@@ -787,24 +857,66 @@ class NowPlayingUI {
       memcpy(out + o, s, n);
       o += n;
     };
+    bool joinNext = false;   // previous emoji was followed by ZWJ
+    bool pendingFlag = false;  // first half of a regional-indicator pair already emitted
     const uint8_t* p = reinterpret_cast<const uint8_t*>(in);
     while (*p != 0) {
+      // ---- decode one code point (strictly) ----
       uint32_t cp = *p;
       size_t n = 1;
-      if (cp >= 0xF0 && p[1] && p[2] && p[3]) {
-        cp = ((cp & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F);
-        n = 4;
-      } else if (cp >= 0xE0 && p[1] && p[2]) {
-        cp = ((cp & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
-        n = 3;
-      } else if (cp >= 0xC0 && p[1]) {
-        cp = ((cp & 0x1F) << 6) | (p[1] & 0x3F);
-        n = 2;
+      if (cp >= 0x80) {
+        n = cp >= 0xF0 ? 4 : cp >= 0xE0 ? 3 : cp >= 0xC0 ? 2 : 0;
+        bool ok = n != 0 && cp < 0xF5;
+        for (size_t i = 1; ok && i < n; ++i) ok = (p[i] & 0xC0) == 0x80;
+        if (!ok) {  // stray continuation byte, truncated or overlong-start sequence
+          put("?", 1);
+          ++p;
+          continue;
+        }
+        cp = n == 2 ? (cp & 0x1F) : n == 3 ? (cp & 0x0F) : (cp & 0x07);
+        for (size_t i = 1; i < n; ++i) cp = (cp << 6) | (p[i] & 0x3F);
+        if ((n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000) ||
+            (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {  // overlong / surrogate / out of range
+          put("?", 1);
+          p += n;
+          continue;
+        }
       }
+      const char* raw = reinterpret_cast<const char*>(p);
+      p += n;
+
+      // ---- emoji & friends (outside the BMP or emoji modifiers) ----
+      const bool isRegional = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+      if (cp == 0x200D) {  // zero-width joiner: glue to the previous emoji
+        joinNext = true;
+        continue;
+      }
+      if ((cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0020 && cp <= 0xE007F) ||
+          cp == 0x20E3) {
+        continue;  // variation selectors, skin tones, tag characters, keycap
+      }
+      if (isRegional && pendingFlag) {  // second letter of a flag
+        pendingFlag = false;
+        continue;
+      }
+      pendingFlag = isRegional;
+      if (cp >= 0x10000 || (cp >= 0x2600 && cp <= 0x27BF && !hasGlyph(font, cp))) {
+        if (!joinNext) put("?", 1);
+        joinNext = false;
+        continue;
+      }
+      joinNext = false;
+
+      // ---- look-alikes and droppable characters ----
+      if (cp < 0x20 || cp == 0x7F) {
+        if (cp == '\t') put(" ", 1);
+        continue;
+      }
+      if ((cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x200B && cp <= 0x200F) || cp == 0xFEFF) continue;
       if (cp >= 0x100 && cp <= 0x17F) {
         put(&kLatinExtA[cp - 0x100], 1);
-      } else if (cp == 0x2010 || cp == 0x2011 || cp == 0x2012 || cp == 0x2013 || cp == 0x2014 ||
-                 cp == 0x2015 || cp == 0x2212) {
+      } else if (cp == 0x2010 || cp == 0x2011 || cp == 0x2012 || cp == 0x2013 || cp == 0x2014 || cp == 0x2015 ||
+                 cp == 0x2212) {
         put("-", 1);
       } else if (cp == 0x2026) {
         put("...", 3);
@@ -814,12 +926,19 @@ class NowPlayingUI {
         put("TM", 2);
       } else if (cp == 0x00A0 || cp == 0x2009 || cp == 0x202F) {
         put(" ", 1);
+      } else if (cp < 0x80 || hasGlyph(font, cp)) {
+        put(raw, n);
       } else {
-        put(reinterpret_cast<const char*>(p), n);
+        put("?", 1);
       }
-      p += n;
     }
     out[o] = '\0';
+  }
+
+  static bool hasGlyph(const lgfx::IFont* font, uint32_t cp) {
+    if (font == nullptr || cp > 0xFFFF) return false;
+    lgfx::FontMetrics m;
+    return font->updateFontMetric(&m, static_cast<uint16_t>(cp));
   }
 
   void drawWaitingDots(uint32_t step) {
@@ -833,7 +952,7 @@ class NowPlayingUI {
   }
 
   // ---------------------------------------------------------------------------
-  static constexpr int kMaxH = 320;
+  static constexpr int kMaxH = 480;  // tallest supported panel (rows of bgRow_)
   lgfx::LovyanGFX& lcd_;
   bool round_;
   LGFX_Sprite titleSpr_, artistSpr_, albumSpr_, timeSpr_;
@@ -850,9 +969,10 @@ class NowPlayingUI {
   uint32_t positionMs_ = 0;
   bool playing_ = false;
 
-  MusicLinkArtwork art_;
+  MusicLinkArtwork art_;   // pointer into MusicLink's buffer (only while artValid_)
   bool artValid_ = false;
-  uint32_t artTrackId_ = 0;
+  bool artShown_ = false;   // a real cover (not the placeholder) is on screen...
+  uint32_t artTrackId_ = 0; // ...for this track
   uint32_t artStaleSince_ = 0;
 
   int barFill_ = -1;

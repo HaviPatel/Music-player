@@ -151,6 +151,9 @@ object AppleShapes {
     /** Pills and capsule buttons. */
     val capsule: Shape = RoundedCornerShape(percent = 50)
 
+    /** Full-width primary buttons on iOS 17/18 welcome and setup screens (50 dp tall). */
+    val largeButton: Shape = RoundedCornerShape(14.dp)
+
     /** iOS app-icon mask for an icon of [size] (corner radius ≈ 22.37 % of the side; fill only). */
     fun appIcon(size: Dp): Shape = ContinuousRoundedRectangleShape(size * 0.2237f)
 }

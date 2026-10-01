@@ -9,13 +9,21 @@ object Crc32 {
         CRC32().apply { update(bytes, offset, length) }.value
 }
 
-/** `trackId` = CRC-32 of `title + "\0" + artist + "\0" + album` (untruncated, UTF-8). */
+/**
+ * `trackId` = CRC-32 of `title + "\0" + artist + "\0" + album` (untruncated, UTF-8), computed from
+ * the strings as sent, i.e. without U+0000 (see [Utf8.withoutNul]).
+ */
 object TrackIds {
-    fun of(title: String, artist: String, album: String): Long =
-        Crc32.of("$title\u0000$artist\u0000$album".toByteArray(Charsets.UTF_8))
+    fun of(title: String, artist: String, album: String): Long {
+        val key = "${Utf8.withoutNul(title)}\u0000${Utf8.withoutNul(artist)}\u0000${Utf8.withoutNul(album)}"
+        return Crc32.of(key.toByteArray(Charsets.UTF_8))
+    }
 }
 
 object Utf8 {
+    /** [text] without U+0000: §3 forbids it (devices use C strings, and it separates trackId fields). */
+    fun withoutNul(text: String): String = if (text.indexOf('\u0000') < 0) text else text.replace("\u0000", "")
+
     /** UTF-8 encoding of [text], cut on a code-point boundary so it is at most [maxBytes] long. */
     fun truncate(text: String, maxBytes: Int = Protocol.MAX_STRING_BYTES): ByteArray {
         val full = text.toByteArray(Charsets.UTF_8)
@@ -53,9 +61,9 @@ internal class FrameBuilder(type: Int, capacity: Int = 32) {
 
     fun i32(value: Int): FrameBuilder = u32(value.toLong())
 
-    /** `u8 length` + UTF-8, truncated on a code-point boundary to 255 bytes. */
+    /** `u8 length` + UTF-8 without U+0000, truncated on a code-point boundary to 255 bytes. */
     fun str(value: String): FrameBuilder = apply {
-        val bytes = Utf8.truncate(value, Protocol.MAX_STRING_BYTES)
+        val bytes = Utf8.truncate(Utf8.withoutNul(value), Protocol.MAX_STRING_BYTES)
         out.write(bytes.size)
         out.write(bytes, 0, bytes.size)
     }

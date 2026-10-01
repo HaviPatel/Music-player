@@ -21,7 +21,7 @@ object AppleTheme {
 
 /**
  * Root theme. Follows the system appearance, installs the iOS rubber-band overscroll for every
- * scroll container, and tints text selection with the system blue.
+ * scroll container, and tints text selection with the app tint.
  */
 @Composable
 fun MusicLinkTheme(
@@ -30,7 +30,7 @@ fun MusicLinkTheme(
 ) {
     val colors = if (darkTheme) DarkAppleColors else LightAppleColors
     val selectionColors = remember(colors) {
-        TextSelectionColors(handleColor = colors.systemBlue, backgroundColor = colors.systemBlue.copy(alpha = 0.3f))
+        TextSelectionColors(handleColor = colors.tint, backgroundColor = colors.tint.copy(alpha = 0.3f))
     }
     CompositionLocalProvider(
         LocalAppleColors provides colors,

@@ -2,6 +2,7 @@ package com.havi.musiclink.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,6 +49,8 @@ data class TabBarItem(val title: String, val symbol: ImageVector)
 /**
  * UITabBar: frosted glass with a hairline top border, filled symbols over 10 sp labels, the
  * selected item tinted with the accent. Selecting a tab gives its symbol a small bounce (iOS 18).
+ * Like iOS 15+, the material and hairline fade out while the page is scrolled to its end
+ * (see [TabBarScrollEdge]). The whole bar, including the inset below it, swallows touches.
  */
 @Composable
 fun IOSTabBar(
@@ -60,20 +63,36 @@ fun IOSTabBar(
     val colors = AppleTheme.colors
     val separator = colors.separator
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val scrollEdge = LocalTabBarScrollEdge.current
+    val materialAlpha = animateFloatAsState(
+        targetValue = if (scrollEdge?.contentBeneath != false) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "tabBarMaterial",
+    )
     Box(
         modifier
             .fillMaxWidth()
+            .interceptTouches()
             .drawWithContent {
                 drawContent()
-                drawLine(separator, Offset(0f, 0.5f), Offset(size.width, 0.5f), strokeWidth = 0f)
+                drawLine(
+                    color = separator.copy(alpha = separator.alpha * materialAlpha.value),
+                    start = Offset(0f, 0.5f),
+                    end = Offset(size.width, 0.5f),
+                    strokeWidth = 0f,
+                )
             },
     ) {
-        FrostedGlass(
-            state = backdrop,
-            tint = colors.barMaterial,
-            fallback = colors.barMaterialOpaque,
-            modifier = Modifier.matchParentSize(),
-        )
+        if (materialAlpha.value > 0f) {
+            FrostedGlass(
+                state = backdrop,
+                tint = colors.barMaterial,
+                fallback = colors.barMaterialOpaque,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = materialAlpha.value },
+            )
+        }
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier
@@ -143,17 +162,20 @@ private fun TabBarButton(
                 scaleY = bounce.value
             },
         )
-        AppleText(
-            text = item.title,
-            style = AppleTheme.typography.caption2.copy(
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.1.sp,
-            ),
-            color = tint,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 2.dp),
-        )
+        // Tab labels don't grow with accessibility text sizes on iOS (the bar can't grow).
+        CappedFontScale {
+            AppleText(
+                text = item.title,
+                style = AppleTheme.typography.caption2.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.1.sp,
+                ),
+                color = tint,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
     }
 }

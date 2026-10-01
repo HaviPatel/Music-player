@@ -4,12 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.ManagedActivityResultLauncher
@@ -17,12 +20,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
@@ -30,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.core.MusicLinkFacade
 import com.havi.musiclink.ui.LocalMusicLink
 
@@ -55,11 +59,50 @@ val EnableBluetoothNeedsConnectPermission: Boolean = Build.VERSION.SDK_INT >= Bu
 val NotificationPermissionIsRuntime: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
 /**
+ * Android 13+ greys out Notification Access for sideloaded apps until the user picks
+ * "Allow restricted settings" in the app's App Info screen. Show that hint wherever access is
+ * requested.
+ */
+val RestrictedSettingsMayApply: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+/** A permission dialog that answers faster than this was never shown (denied for good). */
+private const val NoDialogThresholdMillis = 300L
+
+/**
+ * Permissions the user refused for good ("Don't ask again"), shared by every screen for the
+ * life of the process. Requests for these go to the app's system settings page instead, since
+ * the dialog would no longer appear. Cleared as soon as the permission is seen granted.
+ */
+private object PermissionDenials {
+    var bluetooth = false
+    var notifications = false
+}
+
+/** What we knew right before launching a permission dialog. */
+internal class PermissionRequest(val rationaleBefore: Boolean, val startedAt: Long)
+
+/** Requests in flight from one call site (the result callback needs the "before" state). */
+internal class PendingRequests {
+    var bluetooth: PermissionRequest? = null
+    var notifications: PermissionRequest? = null
+}
+
+/**
+ * Decides whether a refused request means "denied for good":
+ * - rationale shown afterwards → Android will ask again (a normal denial);
+ * - rationale was shown before but not after → the second refusal: Android stops asking;
+ * - neither, and the answer came back instantly → no dialog appeared at all (already blocked);
+ * - neither, after a while → the user dismissed the dialog, which isn't a denial.
+ */
+private fun isDeniedForGood(request: PermissionRequest, rationaleAfter: Boolean): Boolean = when {
+    rationaleAfter -> false
+    request.rationaleBefore -> true
+    else -> SystemClock.uptimeMillis() - request.startedAt < NoDialogThresholdMillis
+}
+
+/**
  * Everything that leaves the app for a system screen or permission dialog. Each action calls
  * [MusicLinkFacade.refreshPermissions] once the user comes back.
- *
- * Permissions the user denied for good ("Don't ask again") are routed to the app's system
- * settings page instead, since the dialog would no longer appear.
  */
 @Stable
 class SystemActions internal constructor(
@@ -69,8 +112,7 @@ class SystemActions internal constructor(
     private val bluetoothPermissionLauncher: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>,
     private val notificationPermissionLauncher: ManagedActivityResultLauncher<String, Boolean>,
     private val systemScreenLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>,
-    private val bluetoothDeniedForGood: State<Boolean>,
-    private val notificationsDeniedForGood: State<Boolean>,
+    private val pending: PendingRequests,
 ) {
     /** Notification access for the media listener (the detail page on API 30+). */
     fun openNotificationAccessSettings() {
@@ -85,7 +127,15 @@ class SystemActions internal constructor(
     }
 
     fun requestBluetoothPermissions() {
-        if (bluetoothDeniedForGood.value) openAppDetails() else bluetoothPermissionLauncher.launch(BluetoothRuntimePermissions)
+        if (PermissionDenials.bluetooth) {
+            openAppDetails()
+            return
+        }
+        pending.bluetooth = PermissionRequest(
+            rationaleBefore = BluetoothRuntimePermissions.any { shouldShowRationale(it) },
+            startedAt = SystemClock.uptimeMillis(),
+        )
+        bluetoothPermissionLauncher.launch(BluetoothRuntimePermissions)
     }
 
     /** Shows the system "Turn on Bluetooth?" dialog. Needs BLUETOOTH_CONNECT on API 31+. */
@@ -109,8 +159,14 @@ class SystemActions internal constructor(
     fun requestPostNotifications() {
         when {
             !NotificationPermissionIsRuntime -> openAppNotificationSettings()
-            notificationsDeniedForGood.value -> openAppNotificationSettings()
-            else -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            PermissionDenials.notifications -> openAppNotificationSettings()
+            else -> {
+                pending.notifications = PermissionRequest(
+                    rationaleBefore = shouldShowRationale(Manifest.permission.POST_NOTIFICATIONS),
+                    startedAt = SystemClock.uptimeMillis(),
+                )
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -128,6 +184,7 @@ class SystemActions internal constructor(
         launchFirstAvailable(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
     }
 
+    /** The app's App Info page (permissions, "Allow restricted settings", …). */
     fun openAppDetails() {
         launchFirstAvailable(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()),
@@ -144,6 +201,9 @@ class SystemActions internal constructor(
             false
         }
     }
+
+    private fun shouldShowRationale(permission: String): Boolean =
+        activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
 
     private fun openAppNotificationSettings() {
         launchFirstAvailable(
@@ -173,24 +233,45 @@ fun rememberSystemActions(): SystemActions {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val musicLink = LocalMusicLink.current
-    // Permissions the user refused for good ("Don't ask again") during this session.
-    val deniedBluetooth = rememberSaveable { mutableStateOf(false) }
-    val deniedNotifications = rememberSaveable { mutableStateOf(false) }
+    val pending = remember { PendingRequests() }
+
+    // Android resets "don't ask again" when a permission is granted in Settings; so do we.
+    val permissions by musicLink.permissions.collectAsStateWithLifecycle()
+    LaunchedEffect(permissions.bluetoothPermissions, permissions.postNotifications) {
+        if (permissions.bluetoothPermissions) PermissionDenials.bluetooth = false
+        if (permissions.postNotifications) PermissionDenials.notifications = false
+    }
 
     val bluetoothLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         musicLink.refreshPermissions()
+        val request = pending.bluetooth
+        pending.bluetooth = null
+        // An empty result means the request was interrupted (e.g. the activity was recreated).
+        if (results.isEmpty() || request == null) return@rememberLauncherForActivityResult
         val refused = results.filterValues { granted -> !granted }.keys
-        deniedBluetooth.value = activity != null && refused.isNotEmpty() &&
-            refused.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+        PermissionDenials.bluetooth = activity != null && refused.isNotEmpty() &&
+            isDeniedForGood(
+                request = request,
+                rationaleAfter = refused.any { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) },
+            )
     }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         musicLink.refreshPermissions()
-        deniedNotifications.value = !granted && activity != null && NotificationPermissionIsRuntime &&
-            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        val request = pending.notifications
+        pending.notifications = null
+        if (request == null) return@rememberLauncherForActivityResult
+        PermissionDenials.notifications = !granted && activity != null && NotificationPermissionIsRuntime &&
+            isDeniedForGood(
+                request = request,
+                rationaleAfter = ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ),
+            )
     }
     val systemScreenLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -206,15 +287,15 @@ fun rememberSystemActions(): SystemActions {
             bluetoothPermissionLauncher = bluetoothLauncher,
             notificationPermissionLauncher = notificationLauncher,
             systemScreenLauncher = systemScreenLauncher,
-            bluetoothDeniedForGood = deniedBluetooth,
-            notificationsDeniedForGood = deniedNotifications,
+            pending = pending,
         )
     }
 }
 
 /**
- * Whether Location services are on (re-checked whenever the screen resumes). Always true where
- * BLE scanning doesn't depend on it (API 31+).
+ * Whether Location services are on. Re-checked on resume and, where BLE scanning depends on it
+ * (API ≤ 30), live via the providers-changed broadcast while this is composed. Always true on
+ * API 31+.
  */
 @Composable
 fun rememberLocationServicesEnabled(): Boolean {
@@ -223,6 +304,22 @@ fun rememberLocationServicesEnabled(): Boolean {
     LifecycleResumeEffect(context) {
         enabled = isLocationEnabled(context)
         onPauseOrDispose { }
+    }
+    if (LocationServicesRequiredForScan) {
+        DisposableEffect(context) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    enabled = isLocationEnabled(context)
+                }
+            }
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            onDispose { context.unregisterReceiver(receiver) }
+        }
     }
     return enabled
 }

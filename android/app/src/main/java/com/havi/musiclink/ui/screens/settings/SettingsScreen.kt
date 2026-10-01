@@ -29,6 +29,7 @@ import com.havi.musiclink.ui.components.SymbolIcon
 import com.havi.musiclink.ui.components.tileIcon
 import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.screens.devices.artFormatLabel
+import com.havi.musiclink.ui.system.RestrictedSettingsMayApply
 import com.havi.musiclink.ui.system.rememberSystemActions
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
@@ -134,9 +135,12 @@ fun SettingsScreen(onShowDiagnostics: () -> Unit, modifier: Modifier = Modifier)
             }
         }
         item(key = "permissions") {
+            val restrictedHint = RestrictedSettingsMayApply && !permissions.notificationAccess
             GroupedSection(
                 header = stringResource(R.string.settings_permissions_header),
-                footer = stringResource(R.string.settings_permissions_footer),
+                footer = stringResource(
+                    if (restrictedHint) R.string.permissions_restricted_hint else R.string.settings_permissions_footer,
+                ),
             ) {
                 PermissionStatusRow(
                     title = stringResource(R.string.permission_notification_access),
@@ -168,6 +172,12 @@ fun SettingsScreen(onShowDiagnostics: () -> Unit, modifier: Modifier = Modifier)
                     icon = tileIcon(Symbols.Battery100, colors.systemGreen),
                     onClick = { systemActions.requestIgnoreBatteryOptimizations(permissions.batteryOptimizationIgnored) },
                 )
+                if (restrictedHint) {
+                    ActionRow(
+                        title = stringResource(R.string.permissions_open_app_info),
+                        onClick = systemActions::openAppDetails,
+                    )
+                }
             }
         }
         item(key = "app") {

@@ -890,6 +890,41 @@ TEST(receiver_unknown_art_id_aborts) {
   CHECK(rec.statuses.size() == 1u && rec.statuses[0] == std::make_pair(123u, ArtStatus::Aborted));
 }
 
+TEST(receiver_ignore_list_keeps_aborted_and_unknown_ids) {
+  Recorder rec;
+  Receiver rx(rec);
+  rx.configureArt(ArtFormat::Jpeg, 32768);
+  const Bytes art = VB("art_payload_hex");
+  // 7 active, then a chunk for unknown 8: both get ABORTED once...
+  feedFrames(rx, {frameVec("art_begin"), frameVec("art_chunk_0"), mkArtChunk(8, 24, art)});
+  CHECK_EQ(rec.statuses.size(), 2u);
+  // ...and stragglers for either id stay silent (a single ignore slot would forget 7).
+  rec.statuses.clear();
+  feedFrames(rx, {frameVec("art_chunk_1"), frameVec("art_end"), mkArtChunk(8, 64, art), mkArtEnd(8)});
+  CHECK(rec.statuses.empty());
+  CHECK_EQ(rx.stats().ignoredArtFrames, 4u);
+
+  // The list holds the 4 most recent ids; the oldest is forgotten.
+  for (uint32_t id = 100; id < 104; ++id) feedFrames(rx, {mkArtEnd(id)});  // 4 unknown ids
+  rec.statuses.clear();
+  feedFrames(rx, {mkArtEnd(100), mkArtEnd(103)});  // still ignored
+  CHECK(rec.statuses.empty());
+  feedFrames(rx, {mkArtEnd(7)});  // evicted long ago -> answered again
+  CHECK(rec.statuses.size() == 1u && rec.statuses[0] == std::make_pair(7u, ArtStatus::Aborted));
+
+  // An ignored id that starts a new transfer is live again.
+  rec.statuses.clear();
+  const uint32_t crc = crc32(art.data(), art.size());
+  feedFrames(rx, {mkArtBegin(101, 1, 1, 10, 10, 40, crc), mkArtChunk(101, 0, art), mkArtEnd(101)});
+  CHECK(rec.statuses.size() == 1u && rec.statuses[0] == std::make_pair(101u, ArtStatus::Ok));
+
+  // reset() (new connection) clears the list.
+  rx.reset();
+  rec.statuses.clear();
+  feedFrames(rx, {mkArtEnd(103)});
+  CHECK(rec.statuses.size() == 1u && rec.statuses[0] == std::make_pair(103u, ArtStatus::Aborted));
+}
+
 TEST(receiver_new_begin_supersedes) {
   Recorder rec;
   Receiver rx(rec);

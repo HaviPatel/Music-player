@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -34,7 +35,8 @@ import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
 
 /**
- * The large filled capsule used for primary actions ("Continue", "Done"), 50 dp tall.
+ * The large filled button used for primary actions ("Continue", "Done"), 50 dp tall. Capsule by
+ * default; full-width setup buttons pass [AppleShapes.largeButton] (iOS 17/18 welcome screens).
  * Disabled buttons turn grey like UIKit's `.filled` configuration.
  */
 @Composable
@@ -43,7 +45,8 @@ fun FilledCapsuleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerColor: Color = AppleTheme.colors.accent,
+    shape: Shape = AppleShapes.capsule,
+    containerColor: Color = AppleTheme.colors.tint,
     contentColor: Color = Color.White,
 ) {
     val colors = AppleTheme.colors
@@ -66,7 +69,7 @@ fun FilledCapsuleButton(
                 scaleX = scale.value
                 scaleY = scale.value
             }
-            .clip(AppleShapes.capsule)
+            .clip(shape)
             .background(background)
             .drawWithContent {
                 drawContent()
@@ -99,7 +102,7 @@ fun TintedCapsuleButton(
     modifier: Modifier = Modifier,
     symbol: ImageVector? = null,
     enabled: Boolean = true,
-    tint: Color = AppleTheme.colors.accent,
+    tint: Color = AppleTheme.colors.tint,
     containerColor: Color = tint.copy(alpha = 0.15f),
 ) {
     val haptics = LocalAppHaptics.current
@@ -146,7 +149,7 @@ fun PlainTextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    color: Color = AppleTheme.colors.systemBlue,
+    color: Color = AppleTheme.colors.tint,
     style: TextStyle = AppleTheme.typography.body,
 ) {
     val colors = AppleTheme.colors
@@ -177,7 +180,7 @@ fun BarBackButton(
     title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = AppleTheme.colors.systemBlue,
+    tint: Color = AppleTheme.colors.tint,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressAlpha = animatePressAlpha(interaction)
@@ -212,7 +215,7 @@ fun SymbolButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = AppleTheme.colors.systemBlue,
+    tint: Color = AppleTheme.colors.tint,
     symbolSize: Dp = 22.dp,
     enabled: Boolean = true,
 ) {

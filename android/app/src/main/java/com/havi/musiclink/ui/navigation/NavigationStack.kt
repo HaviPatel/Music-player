@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.havi.musiclink.ui.theme.AppleMotion
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** Parallax of the page underneath during a push/pop, as a fraction of the width (UIKit ≈ 0.3). */
@@ -98,6 +100,10 @@ fun <T : Any> IOSNavigationStack(
                 transition = mine
                 rendered = new
                 reveal.animateTo(if (isPop) 1f else 0f, AppleMotion.navigation())
+            } catch (interrupted: CancellationException) {
+                // A back gesture took over the animation; finish bookkeeping unless we were
+                // cancelled ourselves.
+                currentCoroutineContext().ensureActive()
             } finally {
                 // A back gesture may have taken over mid-animation; leave its transition alone.
                 if (transition === mine) {

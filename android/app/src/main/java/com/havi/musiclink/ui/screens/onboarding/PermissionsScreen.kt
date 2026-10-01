@@ -1,6 +1,5 @@
 package com.havi.musiclink.ui.screens.onboarding
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.R
 import com.havi.musiclink.ui.LocalMusicLink
+import com.havi.musiclink.ui.components.ActionRow
 import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.FilledCapsuleButton
 import com.havi.musiclink.ui.components.FrostedGlass
@@ -57,12 +57,15 @@ import com.havi.musiclink.ui.components.IconTile
 import com.havi.musiclink.ui.components.PlainTextButton
 import com.havi.musiclink.ui.components.SymbolIcon
 import com.havi.musiclink.ui.components.backdropSource
+import com.havi.musiclink.ui.components.interceptTouches
 import com.havi.musiclink.ui.components.rememberBackdropState
 import com.havi.musiclink.ui.components.tileIcon
 import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.system.EnableBluetoothNeedsConnectPermission
 import com.havi.musiclink.ui.system.LocationServicesRequiredForScan
+import com.havi.musiclink.ui.system.RestrictedSettingsMayApply
 import com.havi.musiclink.ui.system.rememberSystemActions
+import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
 
@@ -147,13 +150,10 @@ fun PermissionsScreen(onDone: () -> Unit, onSetUpLater: () -> Unit, modifier: Mo
                     }
                 }
                 item(key = "required") {
+                    val restrictedHint = RestrictedSettingsMayApply && !permissions.notificationAccess
                     GroupedSection(
                         header = stringResource(R.string.permissions_required),
-                        footer = if (!permissions.notificationAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            stringResource(R.string.permissions_restricted_hint)
-                        } else {
-                            null
-                        },
+                        footer = if (restrictedHint) stringResource(R.string.permissions_restricted_hint) else null,
                         modifier = Modifier.widthIn(max = 560.dp),
                     ) {
                         PermissionRow(
@@ -164,6 +164,12 @@ fun PermissionsScreen(onDone: () -> Unit, onSetUpLater: () -> Unit, modifier: Mo
                             actionLabel = stringResource(R.string.permission_action_allow),
                             onClick = actions::openNotificationAccessSettings,
                         )
+                        if (restrictedHint) {
+                            ActionRow(
+                                title = stringResource(R.string.permissions_open_app_info),
+                                onClick = actions::openAppDetails,
+                            )
+                        }
                         PermissionRow(
                             title = stringResource(R.string.permission_bluetooth),
                             detail = stringResource(
@@ -226,7 +232,8 @@ fun PermissionsScreen(onDone: () -> Unit, onSetUpLater: () -> Unit, modifier: Mo
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { footerHeight = it.height },
+                .onSizeChanged { footerHeight = it.height }
+                .interceptTouches(),
         ) {
             FrostedGlass(
                 state = backdrop,
@@ -247,12 +254,12 @@ fun PermissionsScreen(onDone: () -> Unit, onSetUpLater: () -> Unit, modifier: Mo
                     text = stringResource(R.string.permissions_done),
                     onClick = onDone,
                     enabled = permissions.allRequired,
+                    shape = AppleShapes.largeButton,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 PlainTextButton(
                     text = stringResource(R.string.permissions_later),
                     onClick = onSetUpLater,
-                    color = colors.accent,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -305,7 +312,7 @@ private fun PermissionRow(
                 } else {
                     AppleText(
                         text = actionLabel,
-                        color = if (enabled) colors.systemBlue else colors.tertiaryLabel,
+                        color = if (enabled) colors.tint else colors.tertiaryLabel,
                         maxLines = 1,
                     )
                 }

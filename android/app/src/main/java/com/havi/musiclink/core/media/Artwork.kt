@@ -102,8 +102,16 @@ internal class PlayerNotificationTracker {
     private val _entries = MutableStateFlow<Map<String, Entry>>(emptyMap())
     val entries: StateFlow<Map<String, Entry>> = _entries.asStateFlow()
 
+    /** Icons load concurrently; a post older than the one we hold must not replace it. */
     fun posted(entry: Entry) {
-        _entries.update { it + (entry.packageName to entry) }
+        _entries.update { entries ->
+            val current = entries[entry.packageName]
+            if (current != null && current.postTime > entry.postTime) {
+                entries
+            } else {
+                entries + (entry.packageName to entry)
+            }
+        }
     }
 
     fun removed(packageName: String, key: String) {

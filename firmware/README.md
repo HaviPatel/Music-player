@@ -37,7 +37,8 @@ right: 240×240 ST7789, 240×320 ST7789, 320×240 ILI9341, 240×240 round GC9A01
 | ESP32-C3 | `esp32:esp32:esp32c3` | GPIO9 | |
 | ESP32-C6 | `esp32:esp32:esp32c6` | GPIO9 | bonus target, compiled in CI |
 
-ESP32-S2 has no Bluetooth and is not supported. Everything fits the **default partition
+ESP32-S2 has no Bluetooth and is not supported. Other chips (C5, H2, …) stop with an `#error`
+asking for their pins/BOOT button instead of silently using ESP32 pins. Everything fits the **default partition
 scheme** (no Tools → Partition Scheme change needed); see [build sizes](#build-sizes).
 
 Pinned versions (what CI builds against):
@@ -58,7 +59,8 @@ Pinned versions (what CI builds against):
 1. **Board package**: *File → Preferences → Additional boards manager URLs*:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`, then
    *Tools → Board → Boards Manager* → install **esp32 by Espressif Systems 3.x**.
-2. **Libraries**: *Tools → Manage Libraries* → install **NimBLE-Arduino** (2.x) and, for
+2. **Libraries**: *Tools → Manage Libraries* → install **NimBLE-Arduino** (2.5.1 or newer 2.x;
+   `library.properties` declares `NimBLE-Arduino (>=2.5.1 && <3.0.0)`) and, for
    the display example, **LovyanGFX**.
 3. **MusicLink**: copy the `firmware/MusicLink` folder into your sketchbook's `libraries/`
    folder (e.g. `~/Arduino/libraries/MusicLink`), or zip it and use
@@ -123,10 +125,18 @@ player session, and a *Waiting for phone…* screen while disconnected. Long tit
 sprites, the progress bar redraws just the newly elapsed pixels, times redraw once per
 second.
 
-Text uses LovyanGFX's IPA Gothic fonts (20 px / 16 px): ASCII, all Latin-1 accents
-(é ñ ü ß ç å ø …), Greek, Cyrillic and Japanese. Letters from Latin Extended-A that the
-font lacks are shown without their accent (Dvořák → Dvorák, Łódź → Lódz); dashes, `…`, `•`
-and `™` are mapped to look-alikes.
+Text uses LovyanGFX's IPA Gothic fonts (20 px / 16 px, ~380 KB of flash):
+
+| Script | Shown as |
+|---|---|
+| ASCII, Latin-1 (é ñ ü ß ç å ø …), Greek, Cyrillic, Japanese kana + JIS kanji, curly quotes | as is |
+| Latin Extended-A (Polish, Czech, Turkish, Hungarian …) | without the accent: Dvořák → Dvorák, Łódź → Lódz |
+| `–` `—` `…` `•` `™` | `-` `-` `...` `·` `TM` |
+| Hangul, most Simplified Chinese, Hebrew, Arabic, Thai, Devanagari, emoji | `?` (one per character; one per emoji, incl. ZWJ sequences, flags and skin tones) |
+| combining accents, zero-width characters | dropped (decomposed `é` shows as `e`) |
+
+Whether a character is drawable is decided by looking it up in the font itself, so
+swapping in another U8g2 font (e.g. `fonts::efontKR_16`, +470 KB) widens the coverage.
 
 #### 1. Pick a display preset
 
@@ -177,7 +187,13 @@ if you wire differently.
 
 In `display_config.h`, set `BUTTON_PREV_PIN`, `BUTTON_PLAY_PIN`, `BUTTON_NEXT_PIN` to GPIOs
 wired to GND through a push button (internal pull-ups, 30 ms debounce). `-1` disables a
-button. The play button flips the glyph immediately; the phone then confirms the state.
+button. The play button flips the glyph immediately if the player currently allows that
+action (`PLAYBACK.actions`); if the phone doesn't confirm with a `PLAYBACK` within 1.5 s
+the glyph returns to the last reported state.
+
+The backlight dims (to 40/255) after 30 s on the *Waiting for phone…* or *Not Playing*
+screen and comes back on any connection, track, playback or button event
+(`kBacklightDim` / `kDimAfterMs` in the sketch).
 
 ---
 
@@ -217,7 +233,12 @@ void loop() {
 }
 ```
 
-* Commands return `false` when no phone is connected (or it hasn't enabled notifications).
+* `begin()` returns `false` if BLE could not be initialised (calling it again keeps returning
+  `false`); if NimBLE refuses to start advertising, `loop()` retries every second.
+* `loop()` never sleeps. Commands return `false` when no phone is connected (or it hasn't
+  enabled notifications); if the BLE stack is momentarily out of buffers they wait up to ~15 ms.
+* `onTrackChanged` fires only when the track actually changed (an identical `TRACK` re-sent
+  by a full sync is not reported again); `onPlaybackChanged` fires for every `PLAYBACK`.
 * `track()`, `playback()`, `artwork()` reflect what callbacks have seen so far and are reset
   on disconnect. `MusicLinkTrack` strings are NUL-terminated UTF-8, at most 255 bytes.
 * **Artwork lifetime**: `art.data` stays valid until the next `onArtwork`,
@@ -234,15 +255,21 @@ void loop() {
 
 NimBLE runs GATT callbacks on its own FreeRTOS host task. The library does only bounded,
 non-blocking work there: reassembling packets, parsing frames, `memcpy`-ing art chunks into
-a buffer (CRC computed incrementally), and notifying `ART_STATUS`. Results go into a
-"received" model plus a small ordered event ring, both protected by one FreeRTOS mutex that is
-held only for short copies. `MusicLink::loop()` pops events, copies the matching state into
-the loop-side snapshot under that mutex, releases it, and only then calls your callbacks,
-which therefore run on the Arduino loop task and may block for as long as they need.
-Artwork uses two buffers (PSRAM when present, else internal RAM): the BLE task always
-receives into the buffer the sketch does not currently own, and completed images are handed
-over by index, without copying. Transmissions from either task are serialised by a second
-mutex so SEQ numbers leave in order. Debug logging from the BLE task is deferred to `loop()`.
+a buffer (CRC computed incrementally), and notifying `ART_STATUS` / `SYNC_REQUEST`. Results go
+into a "received" model plus a small ordered event queue, both protected by one FreeRTOS mutex
+held only for short copies. `MusicLink::loop()` pops events, copies the matching state into the
+loop-side snapshot under that mutex, releases it, and only then calls your callbacks, which
+therefore run on the Arduino loop task and may take as long as they need. Change counters
+(connection, session, art-clear, track, playback) suppress duplicate callbacks and let `loop()`
+replay missed transitions if the queue ever overflows. Artwork uses two buffers (PSRAM when
+present, else internal RAM): the BLE task always receives into the buffer the sketch does not
+currently own, and completed images are handed over by index, without copying.
+Transmissions are serialised by a second mutex that also owns the connection handle,
+subscription and a connection generation, so a frame meant for an old connection can never
+consume the next connection's SEQ 0. An `ART_STATUS` the stack has no buffer for is queued (in
+order, tagged with its connection) and retried by `loop()`. Per spec §6 only one
+`SYNC_REQUEST` is sent per burst of sequence gaps (gaps within 1 s of the last one are ignored).
+Debug logging from the BLE task stores arguments only; `loop()` formats and prints them.
 
 ---
 
@@ -253,14 +280,16 @@ mutex so SEQ numbers leave in order. Debug logging from the BLE task is deferred
 
 | Example | ESP32 | ESP32-S3 | ESP32-C3 | ESP32-C6 |
 |---|---|---|---|---|
-| SerialMonitor — flash | 610,588 (46 %) | 551,036 (42 %) | 592,201 (45 %) | 701,350 (53 %) |
+| SerialMonitor — flash | 612,748 (46 %) | 553,068 (42 %) | 595,061 (45 %) | 704,208 (53 %) |
 | SerialMonitor — RAM | 36,108 (11 %) | 32,612 (9 %) | 22,876 (6 %) | 22,924 (6 %) |
-| NowPlayingDisplay — flash | 1,087,275 (82 %) | 1,024,747 (78 %) | 1,089,976 (83 %) | 1,202,300 (91 %) |
-| NowPlayingDisplay — RAM | 40,768 (12 %) | 37,088 (11 %) | 27,116 (8 %) | 27,428 (8 %) |
+| NowPlayingDisplay — flash | 1,090,699 (83 %) | 1,027,975 (78 %) | 1,094,140 (83 %) | 1,206,462 (92 %) |
+| NowPlayingDisplay — RAM | 41,104 (12 %) | 37,416 (11 %) | 27,460 (8 %) | 27,764 (8 %) |
 
-Other display presets (CI): 240×320 / 320×240 / round on ESP32-C3 ≈ 1,090,000 (83 %);
-T-Display-S3 on ESP32-S3 1,034,963 (78 %). At runtime the library additionally allocates
-two artwork buffers (2 × `maxArtBytes`, PSRAM if present) and the display example ~35 KB of sprites.
+Other display presets (CI): 240×320 / 320×240 / round on ESP32-C3 ≈ 1,094,000 (83 %);
+T-Display-S3 on ESP32-S3 1,038,223 (79 %). At runtime the library additionally allocates
+two artwork buffers (2 × `maxArtBytes`, PSRAM if present) and the display example ~18–25 KB of
+sprites (one per text line + the clock: 20.5 KB at 240×240 and 240×320, 18.8 KB at 320×240,
+~18 KB round, 24.5 KB on the T-Display-S3).
 The two fonts are ~380 KB of the display example's flash. ESP32-C6 binaries are larger, so
 leave some headroom there or switch to *Huge APP* when adding features.
 

@@ -17,8 +17,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,13 +43,17 @@ import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.LogEntry
 import com.havi.musiclink.ui.LocalMusicLink
 import com.havi.musiclink.ui.components.ActionRow
+import com.havi.musiclink.ui.components.AlertAction
+import com.havi.musiclink.ui.components.AlertActionStyle
 import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.GroupedRow
 import com.havi.musiclink.ui.components.GroupedSection
+import com.havi.musiclink.ui.components.IOSAlertDialog
 import com.havi.musiclink.ui.components.LargeTitleScaffold
 import com.havi.musiclink.ui.components.SectionHeader
 import com.havi.musiclink.ui.components.SignalBars
 import com.havi.musiclink.ui.components.SwitchRow
+import com.havi.musiclink.ui.components.groupedHorizontalMargin
 import com.havi.musiclink.ui.components.signalBarsFor
 import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
@@ -72,11 +80,14 @@ fun DiagnosticsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val none = stringResource(R.string.common_none)
     val connected = connection as? ConnectionState.Connected
 
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+
     val connectedSince = stats.connectedSince
     val uptime by produceState(initialValue = 0L, connectedSince) {
         while (connectedSince != null) {
             value = SystemClock.elapsedRealtime() - connectedSince
             delay(1_000)
+            withFrameNanos { } // sleeps while the app is stopped
         }
     }
 
@@ -170,7 +181,7 @@ fun DiagnosticsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
         }
         item(key = "logHeader") {
-            Column(Modifier.padding(horizontal = 16.dp).padding(top = 17.dp)) {
+            Column(Modifier.padding(horizontal = groupedHorizontalMargin()).padding(top = 17.dp)) {
                 SectionHeader(text = stringResource(R.string.diagnostics_log_header))
             }
         }
@@ -180,16 +191,38 @@ fun DiagnosticsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     title = stringResource(R.string.diagnostics_clear_logs),
                     color = colors.systemRed,
                     enabled = logs.isNotEmpty(),
-                    onClick = musicLink::clearLogs,
+                    onClick = { confirmClear = true },
                 )
             }
         }
-        items(items = logs, contentType = { "log" }) { entry ->
+        items(items = logs, key = { entry -> entry.id }, contentType = { "log" }) { entry ->
             LogCell(position = if (entry === logs.lastOrNull()) CellPosition.Last else CellPosition.Middle) {
                 LogEntryRow(entry)
             }
         }
     }
+
+    IOSAlertDialog(
+        visible = confirmClear,
+        title = stringResource(R.string.diagnostics_clear_logs_title),
+        message = stringResource(R.string.diagnostics_clear_logs_message),
+        onDismissRequest = { confirmClear = false },
+        actions = listOf(
+            AlertAction(
+                title = stringResource(R.string.diagnostics_clear_logs),
+                style = AlertActionStyle.Destructive,
+                onClick = {
+                    confirmClear = false
+                    musicLink.clearLogs()
+                },
+            ),
+            AlertAction(
+                title = stringResource(R.string.common_cancel),
+                style = AlertActionStyle.Cancel,
+                onClick = { confirmClear = false },
+            ),
+        ),
+    )
 }
 
 @Composable
@@ -263,7 +296,7 @@ private fun LogCell(position: CellPosition, content: @Composable () -> Unit) {
     val drawSeparator = position == CellPosition.Middle || position == CellPosition.Last
     Column(
         Modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = groupedHorizontalMargin())
             .fillMaxWidth()
             .clip(shape)
             .background(colors.secondarySystemGroupedBackground)

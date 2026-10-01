@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.havi.musiclink.core.CoreLog
@@ -49,9 +50,12 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
 
         /** Not part of AppSettings: the user pressed Disconnect (sticky across restarts until connect()). */
         val USER_DISCONNECTED = booleanPreferencesKey("user_disconnected")
+
+        /** Not part of AppSettings: Settings.Global.BOOT_COUNT when the link was last started. */
+        val LINK_BOOT_COUNT = intPreferencesKey("link_boot_count")
     }
 
-    private data class Snapshot(val settings: AppSettings, val userDisconnected: Boolean)
+    private data class Snapshot(val settings: AppSettings, val userDisconnected: Boolean, val linkBootCount: Int)
 
     private val dataStore = context.applicationContext.settingsDataStore
 
@@ -60,6 +64,11 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
 
     private val _userDisconnected: MutableStateFlow<Boolean>
     val userDisconnected: Boolean get() = _userDisconnected.value
+
+    private val _linkBootCount: MutableStateFlow<Int>
+
+    /** The boot (Settings.Global.BOOT_COUNT) during which the link was last started, or -1. */
+    val linkBootCount: Int get() = _linkBootCount.value
 
     init {
         // Synchronous first read so the UI never flashes onboarding for an already set-up app.
@@ -72,11 +81,12 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         _settings = MutableStateFlow(prefs.toAppSettings())
         settings = _settings.asStateFlow()
         _userDisconnected = MutableStateFlow(prefs[Keys.USER_DISCONNECTED] ?: false)
+        _linkBootCount = MutableStateFlow(prefs[Keys.LINK_BOOT_COUNT] ?: -1)
 
-        val loaded = Snapshot(_settings.value, _userDisconnected.value)
+        val loaded = Snapshot(_settings.value, _userDisconnected.value, _linkBootCount.value)
         scope.launch {
             var persisted = loaded
-            combine(_settings, _userDisconnected) { s, u -> Snapshot(s, u) }.collect { snapshot ->
+            combine(_settings, _userDisconnected, _linkBootCount, ::Snapshot).collect { snapshot ->
                 if (snapshot == persisted) return@collect
                 try {
                     dataStore.edit { it.write(snapshot) }
@@ -94,6 +104,10 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
 
     fun setUserDisconnected(value: Boolean) {
         _userDisconnected.value = value
+    }
+
+    fun setLinkBootCount(value: Int) {
+        _linkBootCount.value = value
     }
 
     private fun Preferences.toAppSettings(): AppSettings {
@@ -132,6 +146,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
         this[Keys.HAPTICS] = s.haptics
         this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
+        this[Keys.LINK_BOOT_COUNT] = snapshot.linkBootCount
     }
 
     private companion object {

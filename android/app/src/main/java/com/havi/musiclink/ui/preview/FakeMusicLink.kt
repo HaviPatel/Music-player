@@ -188,12 +188,13 @@ class FakeMusicLink(
 
         fun sampleLogs(): List<LogEntry> {
             val now = System.currentTimeMillis()
+            // Most recent first, with unique ids (the Diagnostics list is keyed on them).
             return listOf(
-                LogEntry(now - 1_000, LogEntry.Level.INFO, "Link", "ART_STATUS OK (artId 7, 18734 bytes, 312 ms)"),
-                LogEntry(now - 4_000, LogEntry.Level.DEBUG, "Gatt", "MTU 517, PHY 2M"),
-                LogEntry(now - 9_000, LogEntry.Level.WARN, "Media", "Artwork arrived late; re-sending"),
-                LogEntry(now - 15_000, LogEntry.Level.ERROR, "Gatt", "Connection lost (status 8); retrying in 2 s"),
-                LogEntry(now - 20_000, LogEntry.Level.INFO, "Core", "Connecting to MusicLink-2B3C"),
+                LogEntry(now - 1_000, LogEntry.Level.INFO, "Link", "ART_STATUS OK (artId 7, 18734 bytes, 312 ms)", id = 5),
+                LogEntry(now - 4_000, LogEntry.Level.DEBUG, "Gatt", "MTU 517, PHY 2M", id = 4),
+                LogEntry(now - 9_000, LogEntry.Level.WARN, "Media", "Artwork arrived late; re-sending", id = 3),
+                LogEntry(now - 15_000, LogEntry.Level.ERROR, "Gatt", "Connection lost (status 8); retrying in 2 s", id = 2),
+                LogEntry(now - 20_000, LogEntry.Level.INFO, "Core", "Connecting to MusicLink-2B3C", id = 1),
             )
         }
 

@@ -7,7 +7,6 @@ import android.graphics.drawable.Icon
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.havi.musiclink.core.MusicLinkRepository
-import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
 import com.havi.musiclink.core.media.Bitmaps
 import com.havi.musiclink.core.media.PlayerNotificationTracker
 import kotlinx.coroutines.CoroutineScope
@@ -70,11 +69,11 @@ class MediaListenerService : NotificationListenerService() {
     private fun track(tracker: PlayerNotificationTracker, sbn: StatusBarNotification) {
         val notification: Notification = sbn.notification ?: return
         val extras = notification.extras
-        val isMedia = sbn.packageName == APPLE_MUSIC_PACKAGE ||
-            extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
-        if (!isMedia) return
+        // Only the player's media-style notification: its large icon is the track's artwork
+        // (other notifications of the same app, e.g. promotions, would show the wrong picture).
+        if (extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) != true) return
         val icon: Icon = notification.getLargeIcon() ?: return
-        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val packageName = sbn.packageName
         val key = sbn.key
         val postTime = sbn.postTime

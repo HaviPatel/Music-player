@@ -45,6 +45,20 @@ class CodecTest {
     }
 
     @Test
+    fun nulIsStrippedFromStringsAndTrackId() {
+        // §3: strings never contain U+0000; trackId is computed from the strings as sent.
+        assertEquals(
+            TrackIds.of("Blinding Lights", "The Weeknd", "After Hours"),
+            TrackIds.of("Blinding\u0000 Lights", "The Weeknd\u0000", "\u0000After Hours"),
+        )
+        val clean = PhoneFrames.track(TrackIds.of("ab", "c", "d"), 1, "ab", "c", "d", "src")
+        val dirty = PhoneFrames.track(TrackIds.of("a\u0000b", "c", "d"), 1, "a\u0000b", "c", "d\u0000", "s\u0000rc")
+        assertEquals(hex(clean), hex(dirty)) // "02 61 62", not "03 61 00 62"
+        // A string of 300 NULs + text truncates after stripping (only the text remains).
+        assertEquals("xyz", String(Utf8.truncate(Utf8.withoutNul("\u0000".repeat(300) + "xyz")), Charsets.UTF_8))
+    }
+
+    @Test
     fun u32FieldsClampAndWrap() {
         // Durations/positions beyond u32 are clamped, ids use their low 32 bits.
         val playback = PhoneFrames.playback(PlayState.PLAYING, -5, 70_000, 0)

@@ -345,7 +345,29 @@ void Receiver::reset() {
   reasm_.reset();
   art_.active = false;
   art_.buf = nullptr;
-  ignoreValid_ = false;
+  ignoreCount_ = 0;
+}
+
+void Receiver::ignore(uint32_t artId) {
+  if (ignored(artId)) return;
+  if (ignoreCount_ == kIgnoreSlots) {  // full: forget the oldest
+    for (size_t i = 1; i < kIgnoreSlots; ++i) ignoreIds_[i - 1] = ignoreIds_[i];
+    --ignoreCount_;
+  }
+  ignoreIds_[ignoreCount_++] = artId;
+}
+
+bool Receiver::ignored(uint32_t artId) const {
+  for (size_t i = 0; i < ignoreCount_; ++i)
+    if (ignoreIds_[i] == artId) return true;
+  return false;
+}
+
+void Receiver::unignore(uint32_t artId) {
+  size_t o = 0;
+  for (size_t i = 0; i < ignoreCount_; ++i)
+    if (ignoreIds_[i] != artId) ignoreIds_[o++] = ignoreIds_[i];
+  ignoreCount_ = o;
 }
 
 void Receiver::onPacket(const uint8_t* packet, size_t len) {
@@ -430,7 +452,7 @@ void Receiver::sendStatus(uint32_t artId, ArtStatus st) {
 
 void Receiver::handleArtBegin(const ArtBeginFrame& b) {
   abortArt(true);  // a new ART_BEGIN supersedes an unfinished transfer
-  if (ignored(b.artId)) ignoreValid_ = false;
+  unignore(b.artId);  // a (re)started id is live again
 
   ArtStatus reject = ArtStatus::Ok;
   const bool knownFormat = b.format == static_cast<uint8_t>(ArtFormat::Jpeg) ||

@@ -13,9 +13,14 @@ data class PlaybackWire(
 ) {
     fun toFrame(): ByteArray = PhoneFrames.playback(state, positionMs, rate, actions)
 
-    /** The ESP32's extrapolation of this frame [elapsedMs] after receiving it (§3.1). */
-    fun positionAfter(elapsedMs: Long): Long =
-        if (state == PlayState.PLAYING) positionMs + elapsedMs * rate / 1000 else positionMs
+    /**
+     * The ESP32's extrapolation of this frame [elapsedMs] after receiving it (§3.1): clamped to
+     * `[0, durationMs]` when the track's [durationMs] is known (> 0).
+     */
+    fun positionAfter(elapsedMs: Long, durationMs: Long = 0): Long {
+        val position = if (state == PlayState.PLAYING) positionMs + elapsedMs * rate / 1000 else positionMs
+        return if (durationMs > 0) position.coerceIn(0, durationMs) else position.coerceAtLeast(0)
+    }
 
     companion object {
         fun rateFor(playing: Boolean, speed: Float): Int =
@@ -30,13 +35,19 @@ object PlaybackSync {
 
     /**
      * True when the device's picture ([sent] at [sentAtMs]) differs from [current] (sampled at
-     * [nowMs]) in state, rate or actions, or its extrapolated position is off by more than
-     * [DRIFT_TOLERANCE_MS].
+     * [nowMs]) in state, rate or actions, or its extrapolated position (clamped to the track's
+     * [durationMs] like the device does) is off by more than [DRIFT_TOLERANCE_MS].
      */
-    fun needsUpdate(sent: PlaybackWire?, sentAtMs: Long, current: PlaybackWire, nowMs: Long): Boolean {
+    fun needsUpdate(
+        sent: PlaybackWire?,
+        sentAtMs: Long,
+        current: PlaybackWire,
+        nowMs: Long,
+        durationMs: Long = 0,
+    ): Boolean {
         if (sent == null) return true
         if (sent.state != current.state || sent.rate != current.rate || sent.actions != current.actions) return true
-        val expected = sent.positionAfter((nowMs - sentAtMs).coerceAtLeast(0))
+        val expected = sent.positionAfter((nowMs - sentAtMs).coerceAtLeast(0), durationMs)
         return abs(expected - current.positionMs) > DRIFT_TOLERANCE_MS
     }
 

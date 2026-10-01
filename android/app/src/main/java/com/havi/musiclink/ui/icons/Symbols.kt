@@ -175,7 +175,7 @@ object Symbols {
 
     /** `chevron.right` */
     val ChevronRight: ImageVector by lazy {
-        symbol("chevron.right") {
+        symbol("chevron.right", autoMirror = true) {
             stroke(
                 "M8.6,4.6 L16,12 L8.6,19.4",
                 width = 2.5f,
@@ -185,7 +185,7 @@ object Symbols {
 
     /** `chevron.left` */
     val ChevronLeft: ImageVector by lazy {
-        symbol("chevron.left") {
+        symbol("chevron.left", autoMirror = true) {
             stroke(
                 "M15.4,4.6 L8,12 L15.4,19.4",
                 width = 2.5f,
@@ -461,13 +461,20 @@ object Symbols {
     }
 }
 
-private fun symbol(name: String, viewport: Float = 24f, block: SymbolScope.() -> Unit): ImageVector {
+/** [autoMirror]: flip horizontally in right-to-left layouts (directional glyphs like chevrons). */
+private fun symbol(
+    name: String,
+    viewport: Float = 24f,
+    autoMirror: Boolean = false,
+    block: SymbolScope.() -> Unit,
+): ImageVector {
     val builder = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = viewport,
         viewportHeight = viewport,
+        autoMirror = autoMirror,
     )
     SymbolScope(builder).block()
     return builder.build()

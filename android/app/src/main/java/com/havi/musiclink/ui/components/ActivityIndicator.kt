@@ -22,11 +22,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.havi.musiclink.ui.theme.AppleTheme
 
-private const val SpokeCount = 12
+private const val SpokeCount = 8
 
 /**
- * UIActivityIndicatorView: 12 rounded spokes whose highlight steps around the circle
- * (stepwise, not a smooth rotation), with older spokes fading out.
+ * UIActivityIndicatorView (iOS 13+ style): 8 thick rounded spokes whose highlight steps around
+ * the circle (stepwise, not a smooth rotation), with older spokes fading out.
  */
 @Composable
 fun IOSActivityIndicator(
@@ -40,7 +40,7 @@ fun IOSActivityIndicator(
         initialValue = 0f,
         targetValue = SpokeCount.toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_000, easing = LinearEasing),
+            animation = tween(durationMillis = 800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "activityIndicatorPhase",
@@ -55,12 +55,12 @@ fun IOSActivityIndicator(
     ) {
         val head = phase.value.toInt() % SpokeCount
         val radius = this.size.minDimension / 2f
-        val spokeWidth = radius * 0.19f
-        val innerRadius = radius * 0.46f
+        val spokeWidth = radius * 0.27f
+        val innerRadius = radius * 0.42f
         val outerRadius = radius - spokeWidth / 2f
         for (index in 0 until SpokeCount) {
             val age = (head - index + SpokeCount) % SpokeCount
-            val opacity = 1f - (age.toFloat() / SpokeCount) * 0.82f
+            val opacity = 1f - (age.toFloat() / SpokeCount) * 0.78f
             rotate(degrees = index * (360f / SpokeCount)) {
                 drawLine(
                     color = color.copy(alpha = color.alpha * opacity),

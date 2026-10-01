@@ -50,6 +50,7 @@ import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.FilledCapsuleButton
 import com.havi.musiclink.ui.components.SymbolIcon
 import com.havi.musiclink.ui.icons.Symbols
+import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -136,6 +137,7 @@ fun WelcomeScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
             FilledCapsuleButton(
                 text = stringResource(R.string.onboarding_continue),
                 onClick = onContinue,
+                shape = AppleShapes.largeButton,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

@@ -1,5 +1,6 @@
 package com.havi.musiclink.core.protocol
 
+import com.havi.musiclink.core.model.DeviceInfo
 import kotlin.math.roundToInt
 
 /** Pure artwork rules from §3.1 / §5 (sizes, JPEG quality ladder, RGB565 packing). */
@@ -7,6 +8,21 @@ object ArtMath {
     const val AUTO_JPEG_START_QUALITY = 85
     const val MIN_JPEG_QUALITY = 40
     const val JPEG_QUALITY_STEP = 5
+
+    /** Sanity limits for what a device may ask for in INFO; beyond them we send no artwork. */
+    const val MAX_ART_DIMENSION = 1024
+    const val MAX_ART_BYTES = 1024 * 1024
+
+    /**
+     * True when the device wants artwork and its INFO is within sane limits (each side
+     * 1..[MAX_ART_DIMENSION], at most [MAX_ART_BYTES]); a corrupt INFO must not make us allocate
+     * huge bitmaps or buffers.
+     */
+    fun artworkSupported(info: DeviceInfo): Boolean =
+        info.wantsArtwork &&
+            info.artWidth in 1..MAX_ART_DIMENSION &&
+            info.artHeight in 1..MAX_ART_DIMENSION &&
+            info.maxArtBytes <= MAX_ART_BYTES
 
     /** ART_CHUNK header: type + artId + offset. */
     private const val CHUNK_HEADER_BYTES = 9

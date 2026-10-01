@@ -10,8 +10,12 @@
 // * Arduino loop task: MusicLink::loop() pops events, copies the matching `rx*` state
 //   into the loop-side snapshot (track/playback/art) under the mutex, releases it and
 //   only then invokes user callbacks. Accessors read the loop-side snapshot only.
-// * TX: every device->phone frame fits in one packet even at MTU 23; `txMutex`
-//   serialises "assign SEQ + notify" so packets from both tasks leave in SEQ order.
+// * TX: every device->phone frame fits in one packet even at MTU 23. `txMutex` guards
+//   the TX SEQ counter *and* the connection it belongs to (handle, subscription,
+//   generation), so "check connection + assign SEQ + notify" is atomic: a send prepared
+//   for an old connection can never consume SEQ 0 of the next one. ART_STATUS is sent at
+//   once from the BLE task; if the stack is out of buffers it is queued (tagged with the
+//   connection generation) and retried by loop(), in order. loop() itself never sleeps.
 // * Artwork: two buffers. The BLE task receives into whichever buffer the loop does not
 //   currently own; a completed image becomes `pendingIdx` and is handed to the loop
 //   (`loopOwnedIdx`) without copying. A new transfer can therefore arrive while the
@@ -34,7 +38,9 @@ namespace {
 
 constexpr size_t kEventCapacity = 32;
 constexpr size_t kLogLines = 16;
-constexpr uint32_t kSyncMinIntervalMs = 1000;
+constexpr size_t kPendingStatusCap = 8;
+constexpr uint32_t kSyncQuietMs = 1000;        // gaps this soon after a SYNC_REQUEST are ignored
+constexpr uint32_t kAdvRetryIntervalMs = 1000;
 constexpr size_t kMaxNameBytes = 29;  // 31-byte scan response - 2 bytes AD header
 constexpr uint16_t kNoConn = BLE_HS_CONN_HANDLE_NONE;
 constexpr int kMaxEventsPerLoop = 16;
@@ -45,6 +51,14 @@ struct Event {
   EvType type;
   uint32_t arg;
 };
+
+struct PendingStatus {
+  uint32_t gen;  // connection generation the status belongs to
+  uint32_t artId;
+  ArtStatus status;
+};
+
+enum class SendResult : uint8_t { Sent, Busy, Stale };  // Busy = stack out of buffers
 
 // A deferred log line: formatted by loop(), never on the (small) BLE task stack.
 // `fmt` consumes (const char* s, unsigned long a, unsigned long b) in that order.
@@ -80,6 +94,11 @@ uint8_t* allocArtBuffer(size_t n, bool preferPsram, bool* inPsram) {
   return p;
 }
 
+bool sameTrack(const MusicLinkTrack& a, const MusicLinkTrack& b) {
+  return a.id == b.id && a.durationMs == b.durationMs && strcmp(a.title, b.title) == 0 &&
+         strcmp(a.artist, b.artist) == 0 && strcmp(a.album, b.album) == 0 && strcmp(a.source, b.source) == 0;
+}
+
 const char* evName(EvType t) {
   switch (t) {
     case EvType::Connected: return "connected";
@@ -105,7 +124,8 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   MusicLink& owner;
   MusicLinkConfig cfg;
   char name[kMaxNameBytes + 1] = {};
-  char fwName[48] = {};
+  char fwName[kStringCapacity] = {};
+  bool started = false;
 
   NimBLEServer* server = nullptr;
   NimBLECharacteristic* rxChr = nullptr;
@@ -120,22 +140,48 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   int8_t receivingIdx = -1;
 
   // ---- guarded by txMutex ----
+  // NOTE: txMutex is a plain (non-recursive) FreeRTOS mutex and is held across
+  // NimBLECharacteristic::notify(). NimBLE may deliver NimBLECharacteristicCallbacks::
+  // onStatus() (BLE_GAP_EVENT_NOTIFY_TX) synchronously from inside notify() on the BLE
+  // task, so onStatus must never be overridden to take txMutex: that self-deadlocks.
   Packetizer txPacketizer;
+  uint16_t txConnHandle = kNoConn;
+  bool txSubscribed = false;
+  uint32_t txGen = 0;  // connection generation; +1 on every connect
 
-  // ---- lock-free, written by the BLE task ----
+  // ---- lock-free mirrors (authoritative copies live under txMutex) ----
   std::atomic<uint16_t> connHandle{kNoConn};
+  std::atomic<uint32_t> connGen{0};
   std::atomic<uint16_t> attMtu{kMinAttMtu};
   std::atomic<bool> subscribed{false};
-  std::atomic<bool> syncWanted{false};
   std::atomic<uint32_t> notifyFailures{0};
   std::atomic<uint32_t> commandsSent{0};
   std::atomic<uint32_t> syncRequestsSent{0};
+  // SYNC_REQUEST: at most one per burst of sequence gaps (spec §6)
+  std::atomic<bool> syncPending{false};  // a gap wants a SYNC_REQUEST the BLE task couldn't send
+  std::atomic<uint32_t> syncPendingGen{0};
+  std::atomic<bool> syncEverSent{false};
+  std::atomic<uint32_t> lastSyncMs{0};
+  // advertising restart (retried from loop() if NimBLE refuses)
+  std::atomic<bool> advRetry{false};
+  std::atomic<uint32_t> lastAdvAttemptMs{0};
 
   // ---- guarded by stateMutex ----
   Event ring[kEventCapacity];
   size_t ringHead = 0;
   size_t ringCount = 0;
   uint32_t eventOverflows = 0;
+  // Change counters: let loop() skip duplicate dispatches and replay transitions after an
+  // event-queue overflow (Resync).
+  uint32_t rxConnGen = 0;       // +1 per connect
+  uint32_t rxSessionGen = 0;    // +1 per SESSION_CLEAR
+  uint32_t rxArtClearGen = 0;   // +1 per ART_CLEAR
+  uint32_t rxArtClearTrack = 0;
+  uint32_t rxTrackVersion = 0;  // +1 per TRACK
+  uint32_t rxPlaybackVersion = 0;
+  PendingStatus pendingStatus[kPendingStatusCap];
+  size_t pendingStatusHead = 0;
+  size_t pendingStatusCount = 0;
   bool rxConnected = false;
   bool rxHasTrack = false;
   bool rxHasPlayback = false;
@@ -163,8 +209,9 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   MusicLinkTrack track;
   MusicLinkPlayback playback;
   MusicLinkArtwork art;
-  uint32_t lastSyncMs = 0;
-  bool syncEverSent = false;
+  MusicLinkTrack scratchTrack;  // keeps a 1 KB copy off the stack
+  uint32_t seenConnGen = 0, seenSessionGen = 0, seenArtClearGen = 0;
+  uint32_t seenTrackVersion = 0, seenPlaybackVersion = 0;
   bool dispatching = false;
 
   // -------------------------------------------------------------------------
@@ -245,25 +292,95 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     pendingIdx = -1;
   }
 
-  // Sends one device->phone frame. `fromLoop` allows short retries when the stack is
-  // out of buffers; the BLE task must never wait for buffers it would free itself.
-  bool sendFrame(const uint8_t* f, size_t n, bool fromLoop) {
+  // One device->phone frame, only if connection `gen` is still the current one and the
+  // phone subscribed to TX. Never waits for buffers (callable from any task).
+  SendResult trySend(const uint8_t* f, size_t n, uint32_t gen) {
+    if (txChr == nullptr) return SendResult::Stale;
+    Lock l(txMutex);
+    if (gen != txGen || txConnHandle == kNoConn || !txSubscribed) return SendResult::Stale;
+    const uint16_t h = txConnHandle;
+    const bool ok = txPacketizer.send(f, n, attMtu.load(), [&](const uint8_t* p, size_t len) { return txChr->notify(p, len, h); });
+    return ok ? SendResult::Sent : SendResult::Busy;
+  }
+
+  // For sketch-initiated sends (commands): waits up to ~15 ms for stack buffers.
+  bool sendFromLoop(const uint8_t* f, size_t n) {
+    const uint32_t gen = connGen.load();
     for (int attempt = 0;; ++attempt) {
-      const uint16_t h = connHandle.load();
-      if (h == kNoConn || !subscribed.load() || txChr == nullptr) return false;
-      bool ok;
-      {
-        Lock l(txMutex);
-        ok = txPacketizer.send(f, n, attMtu.load(),
-                               [&](const uint8_t* p, size_t len) { return txChr->notify(p, len, h); });
-      }
-      if (ok) return true;
-      if (!fromLoop || attempt >= 3) {
-        ++notifyFailures;
+      const SendResult r = trySend(f, n, gen);
+      if (r == SendResult::Sent) return true;
+      if (r == SendResult::Stale || attempt >= 3) {
+        if (r == SendResult::Busy) ++notifyFailures;
         return false;
       }
       vTaskDelay(pdMS_TO_TICKS(5));
     }
+  }
+
+  // ART_STATUS: send now, or queue (in order) for loop() if the stack is out of buffers.
+  void sendOrQueueStatus(uint32_t artId, ArtStatus st) {
+    const uint32_t gen = connGen.load();
+    bool queueIt;
+    {
+      Lock l(stateMutex);
+      queueIt = pendingStatusCount > 0;  // keep order behind earlier queued statuses
+    }
+    if (!queueIt) {
+      uint8_t f[kArtStatusFrameSize];
+      const size_t n = encodeArtStatus(f, sizeof f, artId, st);
+      const SendResult r = trySend(f, n, gen);
+      if (r == SendResult::Sent) hostLog("ART_STATUS %s for art #%lu", toString(st), artId);
+      if (r == SendResult::Stale) hostLog("ART_STATUS %s for art #%lu dropped (no subscriber)", toString(st), artId);
+      if (r != SendResult::Busy) return;
+      hostLog("ART_STATUS %s for art #%lu queued (BLE stack busy)", toString(st), artId);
+    }
+    Lock l(stateMutex);
+    if (pendingStatusCount == kPendingStatusCap) {  // drop the oldest
+      pendingStatusHead = (pendingStatusHead + 1) % kPendingStatusCap;
+      --pendingStatusCount;
+      ++notifyFailures;
+    }
+    pendingStatus[(pendingStatusHead + pendingStatusCount) % kPendingStatusCap] = {gen, artId, st};
+    ++pendingStatusCount;
+  }
+
+  // loop(): retries queued ART_STATUS frames and a deferred SYNC_REQUEST. Never sleeps.
+  // Lock order is always stateMutex -> txMutex (trySend); nothing takes them the other way.
+  void flushPendingTx() {
+    {
+      Lock l(stateMutex);  // held across peek/send/pop: the BLE task may clear the queue
+      while (pendingStatusCount > 0) {
+        const PendingStatus& ps = pendingStatus[pendingStatusHead];
+        uint8_t f[kArtStatusFrameSize];
+        const size_t n = encodeArtStatus(f, sizeof f, ps.artId, ps.status);
+        if (trySend(f, n, ps.gen) == SendResult::Busy) break;  // try again next loop()
+        pendingStatusHead = (pendingStatusHead + 1) % kPendingStatusCap;  // sent, or stale: drop
+        --pendingStatusCount;
+      }
+    }
+    if (syncPending.load()) {
+      const SendResult r = sendSyncRequest(syncPendingGen.load());
+      if (r != SendResult::Busy) syncPending = false;
+    }
+  }
+
+  SendResult sendSyncRequest(uint32_t gen) {
+    uint8_t f[kSyncRequestFrameSize];
+    const size_t n = encodeSyncRequest(f, sizeof f);
+    const SendResult r = trySend(f, n, gen);
+    if (r == SendResult::Sent) {
+      lastSyncMs = millis();
+      syncEverSent = true;
+      ++syncRequestsSent;
+    }
+    return r;
+  }
+
+  void startAdvertising() {
+    lastAdvAttemptMs = millis();
+    const bool ok = NimBLEDevice::startAdvertising();
+    advRetry = !ok;
+    if (!ok) hostLog("%sstartAdvertising() failed, retrying every %lu ms", "", kAdvRetryIntervalMs);
   }
 
   // -------------------------------------------------------------------------
@@ -277,19 +394,28 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     }
     receiver.reset();
     receivingIdx = -1;
+    attMtu = ci.getMTU();
+    uint32_t gen;
     {
       Lock l(txMutex);
+      gen = ++txGen;
+      txConnHandle = h;
+      txSubscribed = false;
       txPacketizer.reset();
     }
-    subscribed = false;
-    syncWanted = false;
-    attMtu = ci.getMTU();
+    connGen = gen;
     connHandle = h;
+    subscribed = false;
+    syncPending = false;
+    syncEverSent = false;
+    advRetry = false;  // NimBLE stops advertising when a central connects
     {
       Lock l(stateMutex);
       resetRxModelLocked();
+      pendingStatusCount = 0;
       rxConnected = true;
-      pushEventLocked(EvType::Connected);
+      ++rxConnGen;
+      pushEventLocked(EvType::Connected, rxConnGen);
     }
     s->setDataLen(h, 251);  // LE Data Length Extension: faster artwork (best effort)
     hostLog("%sphone connected (handle %lu, MTU %lu)", "", h, ci.getMTU());
@@ -297,19 +423,25 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
 
   void onDisconnect(NimBLEServer*, NimBLEConnInfo& ci, int reason) override {
     if (ci.getConnHandle() != connHandle.load()) return;
+    {
+      Lock l(txMutex);
+      txConnHandle = kNoConn;
+      txSubscribed = false;
+    }
     connHandle = kNoConn;
     subscribed = false;
-    syncWanted = false;
+    syncPending = false;
     receiver.reset();  // drops any transfer silently (we can't reply anyway)
     receivingIdx = -1;
     {
       Lock l(stateMutex);
       resetRxModelLocked();
+      pendingStatusCount = 0;
       rxConnected = false;
-      pushEventLocked(EvType::Disconnected);
+      pushEventLocked(EvType::Disconnected, rxConnGen);
     }
     hostLog("%sdisconnected (reason 0x%lx), advertising again", "", static_cast<uint32_t>(reason));
-    NimBLEDevice::startAdvertising();
+    startAdvertising();
   }
 
   void onMTUChange(uint16_t mtu, NimBLEConnInfo& ci) override {
@@ -340,8 +472,14 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   }
 
   void onSubscribe(NimBLECharacteristic* c, NimBLEConnInfo& ci, uint16_t subValue) override {
-    if (c != txChr || ci.getConnHandle() != connHandle.load()) return;
-    subscribed = (subValue & 0x0001) != 0;
+    if (c != txChr) return;
+    const bool on = (subValue & 0x0001) != 0;
+    {
+      Lock l(txMutex);
+      if (ci.getConnHandle() != txConnHandle) return;
+      txSubscribed = on;
+    }
+    subscribed = on;
     hostLog("TX notifications %s", subscribed ? "enabled" : "disabled");
   }
 
@@ -360,6 +498,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     Lock l(stateMutex);
     rxTrack = t;
     rxHasTrack = true;
+    ++rxTrackVersion;
     pushEventLocked(EvType::Track);
   }
 
@@ -368,24 +507,42 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     static_cast<PlaybackInfo&>(rxPlayback) = p;
     rxPlayback.receivedAtMs = millis();
     rxHasPlayback = true;
+    ++rxPlaybackVersion;
     pushEventLocked(EvType::Playback);
   }
 
   void onArtCleared(uint32_t trackId) override {
     Lock l(stateMutex);
     pendingIdx = -1;
+    ++rxArtClearGen;
+    rxArtClearTrack = trackId;
     pushEventLocked(EvType::ArtCleared, trackId);
   }
 
   void onSessionCleared() override {
     Lock l(stateMutex);
     resetRxModelLocked();
+    ++rxSessionGen;
     pushEventLocked(EvType::SessionCleared);
   }
 
+  // Spec §6: at most one SYNC_REQUEST per burst of gaps. Gaps within kSyncQuietMs of the
+  // previous SYNC_REQUEST are ignored (not deferred): that full sync re-sends everything.
   void onSequenceGap() override {
-    syncWanted = true;
-    hostLog("%sRX sequence gap -> will send SYNC_REQUEST");
+    const uint32_t now = millis();
+    if (syncPending.load() || (syncEverSent.load() && now - lastSyncMs.load() < kSyncQuietMs)) {
+      hostLog("%sRX sequence gap (SYNC_REQUEST already sent/pending, ignored)");
+      return;
+    }
+    const uint32_t gen = connGen.load();
+    const SendResult r = sendSyncRequest(gen);
+    if (r == SendResult::Busy) {  // stack out of buffers: loop() retries
+      syncPendingGen = gen;
+      syncPending = true;
+    }
+    hostLog(r == SendResult::Sent ? "%sRX sequence gap -> SYNC_REQUEST sent"
+                                  : (r == SendResult::Busy ? "%sRX sequence gap -> SYNC_REQUEST queued"
+                                                           : "%sRX sequence gap (no subscriber)"));
   }
 
   uint8_t* onArtBufferRequest(const ArtBeginFrame& b) override {
@@ -407,12 +564,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     pushEventLocked(EvType::ArtReady, b.artId);
   }
 
-  void onArtStatus(uint32_t artId, ArtStatus st) override {
-    uint8_t f[kArtStatusFrameSize];
-    const size_t n = encodeArtStatus(f, sizeof f, artId, st);
-    const bool ok = sendFrame(f, n, /*fromLoop=*/false);
-    hostLog("ART_STATUS %s for art #%lu (sent: %lu)", toString(st), artId, ok ? 1u : 0u);
-  }
+  void onArtStatus(uint32_t artId, ArtStatus st) override { sendOrQueueStatus(artId, st); }
 };
 
 // ===========================================================================
@@ -431,8 +583,8 @@ MusicLink::~MusicLink() {
 }
 
 bool MusicLink::begin(const MusicLinkConfig& config) {
-  if (impl_ != nullptr) return true;
-  if (g_instance != nullptr) return false;  // one instance per device
+  if (impl_ != nullptr) return impl_->started;  // a failed begin() stays failed
+  if (g_instance != nullptr) return false;       // one instance per device
   Impl* d = new Impl(*this);
   impl_ = d;
   g_instance = this;
@@ -451,10 +603,13 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
     esp_read_mac(mac, ESP_MAC_BT);
     snprintf(d->name, sizeof d->name, "MusicLink-%02X%02X", mac[4], mac[5]);
   }
-  if (config.firmwareName != nullptr) {
-    snprintf(d->fwName, sizeof d->fwName, "%s", config.firmwareName);
-  } else {
-    snprintf(d->fwName, sizeof d->fwName, "MusicLink ESP32 %s", MUSICLINK_VERSION);
+  {
+    char def[40];
+    snprintf(def, sizeof def, "MusicLink ESP32 %s", MUSICLINK_VERSION);
+    const char* fw = config.firmwareName != nullptr ? config.firmwareName : def;
+    const size_t n = utf8TruncatedLength(fw, kMaxStringBytes);  // never cut a code point
+    memcpy(d->fwName, fw, n);
+    d->fwName[n] = '\0';
   }
 
   // ---- artwork buffers ----
@@ -521,31 +676,26 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   scanData.setName(d->name, /*isComplete=*/true);
   adv->setAdvertisementData(advData);
   adv->setScanResponseData(scanData);
-  const bool advOk = NimBLEDevice::startAdvertising();
+  d->started = true;
+  d->startAdvertising();  // on failure loop() retries every second
 
   if (config.debug) {
-    Serial.printf("[MusicLink] %s v%s: advertising as \"%s\"%s\n", d->fwName, MUSICLINK_VERSION, d->name,
-                  advOk ? "" : " (advertising FAILED)");
+    Serial.printf("[MusicLink] %s: advertising as \"%s\"%s\n", d->fwName, d->name,
+                  d->advRetry.load() ? " (start FAILED, will retry)" : "");
     Serial.printf("[MusicLink] art: %s %ux%u, %u x %lu bytes in %s\n", toString(d->artFormat), config.artWidth,
                   config.artHeight, d->artBufCount, static_cast<unsigned long>(cap), d->artPsram ? "PSRAM" : "internal RAM");
   }
-  return advOk;
+  return true;
 }
 
 void MusicLink::loop() {
   Impl* d = impl_;
   if (d == nullptr || d->dispatching) return;  // not started / re-entered from a callback
   d->flushLogs();
-
-  if (d->syncWanted.load() && d->connHandle.load() != kNoConn && d->subscribed.load()) {
-    const uint32_t now = millis();
-    if (!d->syncEverSent || now - d->lastSyncMs >= kSyncMinIntervalMs) {
-      if (requestSync()) {
-        d->syncWanted = false;
-        d->lastSyncMs = now;
-        d->syncEverSent = true;
-      }
-    }
+  d->flushPendingTx();
+  if (d->advRetry.load() && d->connHandle.load() == kNoConn &&
+      millis() - d->lastAdvAttemptMs.load() >= kAdvRetryIntervalMs) {
+    d->startAdvertising();
   }
   dispatchEvents();
 }
@@ -569,16 +719,27 @@ void MusicLink::dispatchEvents() {
   };
   auto doConnection = [&](bool up) {
     resetSnapshot();
+    {
+      Lock l(d->stateMutex);  // a (re)connect makes older clears irrelevant
+      d->seenConnGen = d->rxConnGen;
+      d->seenSessionGen = d->rxSessionGen;
+      d->seenArtClearGen = d->rxArtClearGen;
+    }
     d->connected = up;
     if (d->cfg.debug) Serial.printf("[MusicLink] %s\n", up ? "connected" : "disconnected");
     if (connectionCb_) connectionCb_(up);
   };
   auto doTrack = [&]() {
+    MusicLinkTrack& t = d->scratchTrack;
     {
       Lock l(d->stateMutex);
-      if (!d->rxHasTrack) return false;
-      d->track = d->rxTrack;
+      // nothing new since the last dispatch (e.g. [Track, Playback, Track] in the queue)
+      if (!d->rxHasTrack || d->rxTrackVersion == d->seenTrackVersion) return false;
+      d->seenTrackVersion = d->rxTrackVersion;
+      t = d->rxTrack;
     }
+    if (d->hasTrack && sameTrack(t, d->track)) return false;  // identical re-send (full sync)
+    d->track = t;
     d->hasTrack = true;
     if (d->cfg.debug) {
       Serial.printf("[MusicLink] track #%08lx \"%s\" - \"%s\" (%s) %lu ms\n", static_cast<unsigned long>(d->track.id),
@@ -590,7 +751,8 @@ void MusicLink::dispatchEvents() {
   auto doPlayback = [&]() {
     {
       Lock l(d->stateMutex);
-      if (!d->rxHasPlayback) return false;
+      if (!d->rxHasPlayback || d->rxPlaybackVersion == d->seenPlaybackVersion) return false;
+      d->seenPlaybackVersion = d->rxPlaybackVersion;
       d->playback = d->rxPlayback;
     }
     if (d->cfg.debug) {
@@ -627,11 +789,19 @@ void MusicLink::dispatchEvents() {
     return true;
   };
   auto doArtCleared = [&](uint32_t trackId) {
+    {
+      Lock l(d->stateMutex);
+      d->seenArtClearGen = d->rxArtClearGen;
+    }
     releaseArt();
     if (d->cfg.debug) Serial.printf("[MusicLink] artwork cleared (track #%08lx)\n", static_cast<unsigned long>(trackId));
     if (artworkClearedCb_) artworkClearedCb_(trackId);
   };
   auto doSessionCleared = [&]() {
+    {
+      Lock l(d->stateMutex);
+      d->seenSessionGen = d->rxSessionGen;
+    }
     resetSnapshot();
     if (d->cfg.debug) Serial.println("[MusicLink] session cleared (no player)");
     if (sessionClearedCb_) sessionClearedCb_();
@@ -649,15 +819,25 @@ void MusicLink::dispatchEvents() {
       case EvType::ArtCleared: doArtCleared(e.arg); break;
       case EvType::SessionCleared: doSessionCleared(); break;
       case EvType::Resync: {
+        // The queue overflowed: replay what was missed from the change counters, in a
+        // sensible order (connection, session, art clear, then current state).
         if (d->cfg.debug) Serial.printf("[MusicLink] %s (event queue overflow)\n", evName(e.type));
         bool up;
+        uint32_t connGen, sessionGen, artClearGen, artClearTrack;
         {
           Lock l(d->stateMutex);
           up = d->rxConnected;
+          connGen = d->rxConnGen;
+          sessionGen = d->rxSessionGen;
+          artClearGen = d->rxArtClearGen;
+          artClearTrack = d->rxArtClearTrack;
         }
-        if (up != d->connected) doConnection(up);
+        if (d->connected && (!up || connGen != d->seenConnGen)) doConnection(false);  // missed a disconnect
+        if (up && !d->connected) doConnection(true);
         if (d->connected) {
-          if (!doTrack() && d->hasTrack) doSessionCleared();
+          if (sessionGen != d->seenSessionGen) doSessionCleared();
+          if (artClearGen != d->seenArtClearGen) doArtCleared(artClearTrack);
+          doTrack();
           doPlayback();
           doArtReady();
         }
@@ -673,7 +853,7 @@ bool MusicLink::sendCommand(MusicLinkCommand command, int32_t arg) {
   if (impl_ == nullptr) return false;
   uint8_t f[kCommandFrameSize];
   const size_t n = encodeCommand(f, sizeof f, command, arg);
-  const bool ok = impl_->sendFrame(f, n, /*fromLoop=*/true);
+  const bool ok = impl_->sendFromLoop(f, n);
   if (ok) ++impl_->commandsSent;
   if (impl_->cfg.debug) {
     Serial.printf("[MusicLink] command %s(%ld)%s\n", toString(command), static_cast<long>(arg), ok ? "" : " NOT sent");
@@ -692,11 +872,8 @@ bool MusicLink::seekTo(uint32_t positionMs) {
 
 bool MusicLink::requestSync() {
   if (impl_ == nullptr) return false;
-  uint8_t f[kSyncRequestFrameSize];
-  const size_t n = encodeSyncRequest(f, sizeof f);
-  const bool ok = impl_->sendFrame(f, n, /*fromLoop=*/true);
-  if (ok) ++impl_->syncRequestsSent;
-  if (impl_->cfg.debug && ok) Serial.println("[MusicLink] SYNC_REQUEST sent");
+  const bool ok = impl_->sendSyncRequest(impl_->connGen.load()) == SendResult::Sent;
+  if (impl_->cfg.debug) Serial.printf("[MusicLink] SYNC_REQUEST %s\n", ok ? "sent" : "NOT sent");
   return ok;
 }
 

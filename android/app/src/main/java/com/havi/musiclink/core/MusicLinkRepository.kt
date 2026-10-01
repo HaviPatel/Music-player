@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
@@ -75,7 +76,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         engine = engine,
         initialDevice = settingsStore.settings.value.savedDevice,
     )
-    private val scanner = BleScanner(mainScope, log, bluetooth, settingsStore.settings)
+    private val scanner = BleScanner(mainScope, log, bluetooth, settingsStore.settings) {
+        connectionManager.state.value is ConnectionState.Connected
+    }
     private val _permissions = MutableStateFlow(PermissionStatus())
 
     override val nowPlaying: StateFlow<NowPlaying?> = media.nowPlaying
@@ -129,11 +132,12 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun stopScan() = scanner.stop()
 
     override fun connect(device: BleDevice) {
-        scanner.stop()
+        scanner.stopNow()
         settingsStore.setUserDisconnected(false)
         settingsStore.update { it.copy(savedDevice = device) }
         log.i(TAG, "Connecting to ${device.displayName}")
         connectionManager.connect(device)
+        noteLinkStartedThisBoot()
         // Always poke the service here: it may be stopping after a previous disconnect.
         startForegroundService(force = true)
     }
@@ -167,10 +171,10 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     internal fun onNotificationListenerConnected() {
         recomputePermissions()
         media.start()
-        // At boot the system binds the listener on its own (often before BOOT_COMPLETED);
-        // only reconnect then if the user wants the link to start on boot.
-        val justBooted = SystemClock.elapsedRealtime() < BOOT_WINDOW_MS
-        if (!justBooted || settings.value.startOnBoot) autoStart("notification listener connected")
+        // The system binds the listener by itself after every boot (at the first unlock, which
+        // can be long after boot) and whenever it recreates our process. Restore the link then
+        // only if it should start on boot, or if it was already running during this boot.
+        if (settings.value.startOnBoot || linkStartedThisBoot()) autoStart("notification listener connected")
     }
 
     internal fun onNotificationListenerDisconnected() {
@@ -203,12 +207,28 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             log.i(TAG, "Reconnecting to ${device.displayName} ($reason)")
             connectionManager.connect(device)
         }
+        noteLinkStartedThisBoot()
         if (startService) startForegroundService()
     }
 
     internal fun logWarning(tag: String, message: String) = log.w(tag, message)
 
     // ---- internals -------------------------------------------------------------------------------
+
+    /** Settings.Global.BOOT_COUNT (API 24+), or -1 if the platform doesn't report it. */
+    private fun currentBootCount(): Int = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+
+    private fun noteLinkStartedThisBoot() {
+        val bootCount = currentBootCount()
+        if (bootCount >= 0 && bootCount != settingsStore.linkBootCount) settingsStore.setLinkBootCount(bootCount)
+    }
+
+    private fun linkStartedThisBoot(): Boolean {
+        val bootCount = currentBootCount()
+        // Without a boot counter, treat binds long after boot as process re-creations.
+        if (bootCount < 0) return SystemClock.elapsedRealtime() >= BOOT_WINDOW_MS
+        return settingsStore.linkBootCount == bootCount
+    }
 
     private fun startForegroundService(force: Boolean = false) {
         if (serviceRunning && !force) return
@@ -263,7 +283,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     companion object {
         private const val TAG = "Core"
 
-        /** Uptime below which a notification-listener bind is treated as part of booting. */
+        /** Fallback without BOOT_COUNT: uptime below which a listener bind counts as part of booting. */
         private const val BOOT_WINDOW_MS = 3 * 60_000L
 
         internal fun from(context: Context): MusicLinkRepository? =

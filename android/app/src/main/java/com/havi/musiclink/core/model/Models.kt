@@ -135,6 +135,8 @@ data class LogEntry(
     val level: Level,
     val tag: String,
     val message: String,
+    /** Monotonically increasing per process; stable key for lists. */
+    val id: Long = 0,
 ) {
     enum class Level { DEBUG, INFO, WARN, ERROR }
 }

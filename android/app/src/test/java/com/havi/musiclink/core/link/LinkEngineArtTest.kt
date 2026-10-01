@@ -277,6 +277,83 @@ class LinkEngineArtTest {
     }
 
     @Test
+    fun refusedArtworkStopsStreaming() = runTest {
+        nowPlaying.value = track("Blinding Lights", bitmap(image(200, seed = 7)))
+        val transport = GatedTransport(mtu = 23).apply { gated = true }
+        val frames = Frames(transport)
+        start(transport)
+        // HELLO + TRACK + PLAYBACK + ART_BEGIN + 2 of 20 chunks.
+        transport.allow(10)
+        runCurrent()
+        assertEquals(2, frames.take().count { it.type == FrameType.ART_CHUNK })
+
+        transport.artStatus(artId = 1, status = 2) // TOO_LARGE
+        runCurrent()
+        transport.allow(1_000)
+        runCurrent()
+        // Only the chunk that was already being written goes out; no more chunks, no ART_END.
+        val after = frames.take()
+        assertEquals(listOf(FrameType.ART_CHUNK), after.types())
+        assertEquals("TOO_LARGE", engine.stats.value.lastArtStatus)
+        assertNull(engine.stats.value.artTransferProgress)
+        stop(transport)
+    }
+
+    @Test
+    fun artworkIsResentWhenThePlayerComesBackAfterSessionClear() = runTest {
+        val art = bitmap(image(300, seed = 8))
+        nowPlaying.value = track("Blinding Lights", art)
+        val transport = GatedTransport(mtu = 247)
+        val frames = Frames(transport)
+        start(transport)
+        frames.take()
+        transport.artStatus(artId = 1, status = 0)
+        runCurrent()
+        assertEquals("OK", engine.stats.value.lastArtStatus)
+
+        nowPlaying.value = null // Apple Music closed: the device drops its artwork
+        runCurrent()
+        assertEquals(listOf(FrameType.SESSION_CLEAR), frames.take().types())
+
+        nowPlaying.value = track("Blinding Lights", art) // reopened on the same song
+        runCurrent()
+        val again = frames.take()
+        assertEquals(
+            listOf(FrameType.TRACK, FrameType.PLAYBACK, FrameType.ART_BEGIN, FrameType.ART_CHUNK, FrameType.ART_CHUNK, FrameType.ART_END),
+            again.types(),
+        )
+        assertEquals(2L, again[2].artId)
+        stop(transport)
+    }
+
+    @Test
+    fun encoderFailureFallsBackToArtClear() = runTest {
+        val failing = LinkEngine(CoreLog(), nowPlaying, settings, { _, _, _ -> throw IllegalStateException("boom") }) { _, _ -> }
+        nowPlaying.value = track("Blinding Lights", bitmap(image(100, seed = 9)))
+        val transport = GatedTransport(mtu = 247)
+        val frames = Frames(transport)
+        launch { failing.runSession(transport, LinkSetup(device, transport.mtu)) }
+        runCurrent()
+        assertEquals(
+            listOf(FrameType.HELLO, FrameType.TRACK, FrameType.PLAYBACK, FrameType.ART_CLEAR),
+            frames.take().types(),
+        )
+        stop(transport)
+    }
+
+    @Test
+    fun implausibleInfoMeansNoArtwork() = runTest {
+        nowPlaying.value = track("Blinding Lights", bitmap(image(100, seed = 10)))
+        val transport = GatedTransport(mtu = 247)
+        val frames = Frames(transport)
+        launch { engine.runSession(transport, LinkSetup(device.copy(artWidth = 4096), transport.mtu)) }
+        runCurrent()
+        assertEquals(listOf(FrameType.HELLO, FrameType.TRACK, FrameType.PLAYBACK), frames.take().types())
+        assertEquals(0, encodeCalls)
+        stop(transport)
+    }
+
+    @Test
     fun lateArtworkForTheSameTrackSendsOnlyArtwork() = runTest {
         nowPlaying.value = track("Blinding Lights", art = null)
         val transport = GatedTransport(mtu = 247)

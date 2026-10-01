@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -49,8 +50,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.havi.musiclink.ui.theme.AppleMotion
 import com.havi.musiclink.ui.theme.AppleTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 private const val LargeTitleItemKey = "musiclink:largeTitle"
+
+/** Large titles grow with the user's text size, but less than body text (they're already 34 sp). */
+private const val LargeTitleMaxFontScale = 1.3f
 
 /**
  * A UINavigationController page with an inset-grouped list.
@@ -81,13 +88,15 @@ fun LargeTitleScaffold(
     val bounce = remember { BounceOverscrollEffect() }
     var titleHeight by remember { mutableIntStateOf(0) }
 
-    val collapseFraction by remember(largeTitle) {
+    // Booleans derived from the scroll position: they only change at thresholds, so scrolling
+    // doesn't recompose this page every frame.
+    val inlineTitleShown by remember(largeTitle) {
         derivedStateOf {
             when {
-                !largeTitle -> 1f
-                listState.firstVisibleItemIndex > 0 -> 1f
-                titleHeight == 0 -> 0f
-                else -> (listState.firstVisibleItemScrollOffset / titleHeight.toFloat()).coerceIn(0f, 1f)
+                !largeTitle -> true
+                listState.firstVisibleItemIndex > 0 -> true
+                titleHeight == 0 -> false
+                else -> listState.firstVisibleItemScrollOffset >= titleHeight * 0.9f
             }
         }
     }
@@ -107,7 +116,7 @@ fun LargeTitleScaffold(
         label = "navigationBarBackground",
     )
     val inlineTitleAlpha = animateFloatAsState(
-        targetValue = if (!largeTitle || collapseFraction >= 0.9f) 1f else 0f,
+        targetValue = if (inlineTitleShown) 1f else 0f,
         animationSpec = tween(durationMillis = 200),
         label = "inlineTitle",
     )
@@ -121,12 +130,20 @@ fun LargeTitleScaffold(
                     val offset = listState.firstVisibleItemScrollOffset
                     if (offset in 1 until height) {
                         val delta = if (offset < height / 2) -offset else height - offset
-                        listState.animateScrollBy(delta.toFloat(), AppleMotion.smooth())
+                        try {
+                            listState.animateScrollBy(delta.toFloat(), AppleMotion.smooth())
+                        } catch (interrupted: CancellationException) {
+                            // A new touch interrupted the snap; keep collecting unless we were
+                            // cancelled ourselves.
+                            currentCoroutineContext().ensureActive()
+                        }
                     }
                 }
             }
         }
     }
+
+    ReportTabBarScrollEdge(listState)
 
     Box(modifier.fillMaxSize()) {
         Box(
@@ -173,6 +190,26 @@ fun LargeTitleScaffold(
     }
 }
 
+/** Tells the tab bar (if any) whether this page's content continues beneath it. */
+@Composable
+private fun ReportTabBarScrollEdge(listState: LazyListState) {
+    val edge = LocalTabBarScrollEdge.current ?: return
+    val token = remember { Any() }
+    val beneath by remember(listState) {
+        derivedStateOf {
+            // Before the first layout there's no information yet: keep the material.
+            listState.layoutInfo.totalItemsCount == 0 || listState.canScrollForward
+        }
+    }
+    DisposableEffect(edge, token, beneath) {
+        edge.report(token, beneath)
+        onDispose { }
+    }
+    DisposableEffect(edge, token) {
+        onDispose { edge.release(token) }
+    }
+}
+
 @Composable
 private fun LargeTitle(
     title: String,
@@ -181,33 +218,35 @@ private fun LargeTitle(
     onHeightChanged: (Int) -> Unit,
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    AppleText(
-        text = title,
-        style = AppleTheme.typography.largeTitle,
-        maxLines = 1,
-        modifier = Modifier
-            .fillMaxWidth()
-            .onSizeChanged { onHeightChanged(it.height) }
-            .drawWithContent {
-                // The part scrolled above the bar's bottom edge is hidden, as in UIKit.
-                val hidden = if (listState.firstVisibleItemIndex == 0) {
-                    listState.firstVisibleItemScrollOffset.toFloat()
-                } else {
-                    size.height
+    CappedFontScale(maxScale = LargeTitleMaxFontScale) {
+        AppleText(
+            text = title,
+            style = AppleTheme.typography.largeTitle,
+            maxLines = 1,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { onHeightChanged(it.height) }
+                .drawWithContent {
+                    // The part scrolled above the bar's bottom edge is hidden, as in UIKit.
+                    val hidden = if (listState.firstVisibleItemIndex == 0) {
+                        listState.firstVisibleItemScrollOffset.toFloat()
+                    } else {
+                        size.height
+                    }
+                    clipRect(top = hidden.coerceAtMost(size.height)) { this@drawWithContent.drawContent() }
                 }
-                clipRect(top = hidden.coerceAtMost(size.height)) { this@drawWithContent.drawContent() }
-            }
-            .graphicsLayer {
-                // Pulling down grows the title slightly, anchored at its leading edge.
-                val pull = bounce.overscrollOffset.y.coerceAtLeast(0f)
-                val scale = 1f + (pull / 900f).coerceAtMost(0.12f)
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0.5f)
-            }
-            .semantics { heading() }
-            .padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 8.dp),
-    )
+                .graphicsLayer {
+                    // Pulling down grows the title slightly, anchored at its leading edge.
+                    val pull = bounce.overscrollOffset.y.coerceAtLeast(0f)
+                    val scale = 1f + (pull / 900f).coerceAtMost(0.12f)
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0.5f)
+                }
+                .semantics { heading() }
+                .padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 8.dp),
+        )
+    }
 }
 
 @Composable
@@ -227,7 +266,8 @@ private fun NavigationBarOverlay(
     Box(
         Modifier
             .fillMaxWidth()
-            .height(statusBarTop + NavigationBarHeight),
+            .height(statusBarTop + NavigationBarHeight)
+            .interceptTouches(),
     ) {
         if (barAlpha.value > 0f) {
             Box(
@@ -248,46 +288,48 @@ private fun NavigationBarOverlay(
                 )
             }
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = statusBarTop)
-                .height(NavigationBarHeight)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-        ) {
-            if (onBack != null) {
-                BarBackButton(
-                    title = backTitle.orEmpty(),
-                    onClick = onBack,
+        CappedFontScale {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = statusBarTop)
+                    .height(NavigationBarHeight)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
+                if (onBack != null) {
+                    BarBackButton(
+                        title = backTitle.orEmpty(),
+                        onClick = onBack,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 6.dp),
+                    )
+                }
+                AppleText(
+                    text = title,
+                    style = AppleTheme.typography.headline,
+                    maxLines = 1,
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 6.dp),
+                        .align(Alignment.Center)
+                        .padding(horizontal = 100.dp)
+                        .graphicsLayer { alpha = inlineTitleAlpha.value }
+                        .then(
+                            if (inlineTitleIsHeading) {
+                                Modifier.semantics { heading() }
+                            } else {
+                                Modifier.clearAndSetSemantics { }
+                            },
+                        ),
                 )
-            }
-            AppleText(
-                text = title,
-                style = AppleTheme.typography.headline,
-                maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 100.dp)
-                    .graphicsLayer { alpha = inlineTitleAlpha.value }
-                    .then(
-                        if (inlineTitleIsHeading) {
-                            Modifier.semantics { heading() }
-                        } else {
-                            Modifier.clearAndSetSemantics { }
-                        },
-                    ),
-            )
-            if (trailing != null) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = trailing,
-                )
+                if (trailing != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = trailing,
+                    )
+                }
             }
         }
     }

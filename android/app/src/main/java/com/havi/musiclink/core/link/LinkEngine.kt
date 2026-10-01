@@ -28,6 +28,7 @@ import com.havi.musiclink.core.protocol.PlaybackSync
 import com.havi.musiclink.core.protocol.PlaybackWire
 import com.havi.musiclink.core.protocol.Protocol
 import com.havi.musiclink.core.protocol.TrackIds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -37,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -106,6 +108,9 @@ internal class LinkEngine(
         private val scope: CoroutineScope,
     ) {
         private val info = setup.info
+
+        /** False for devices that want no artwork, or whose INFO asks for implausible sizes. */
+        private val artworkEnabled = ArtMath.artworkSupported(info)
         private val maxPacketSize = Protocol.maxPacketSize(setup.mtu)
         private val chunkSize = ArtMath.chunkDataSize(setup.mtu)
         private val writer = PacketWriter()
@@ -136,6 +141,13 @@ internal class LinkEngine(
 
         fun start() {
             log.i(TAG, "Session started (MTU ${maxPacketSize + Protocol.ATT_HEADER_BYTES}, ${chunkSize} B art chunks)")
+            if (info.wantsArtwork && !artworkEnabled) {
+                log.w(
+                    TAG,
+                    "Device asks for ${info.artWidth}×${info.artHeight} artwork up to ${info.maxArtBytes} B, " +
+                        "beyond ${ArtMath.MAX_ART_DIMENSION} px / ${ArtMath.MAX_ART_BYTES} B: sending no artwork",
+                )
+            }
             scheduler.queueHello(PhoneFrames.hello())
             fullSync(forgetDeliveredArt = true)
 
@@ -179,6 +191,9 @@ internal class LinkEngine(
                     lastTrackFrame = null
                     lastTrackId = null
                     lastPlayback = null
+                    // The device drops its artwork on SESSION_CLEAR (§3.1, §5): nothing is delivered anymore.
+                    lastOk = null
+                    clearedTrackId = null
                     dropArt()
                     scheduler.queueSessionClear(PhoneFrames.sessionClear())
                     wake()
@@ -199,7 +214,7 @@ internal class LinkEngine(
                 lastTrackFrame = trackFrame
                 scheduler.queueTrack(trackFrame)
                 scheduler.queuePlayback()
-            } else if (PlaybackSync.needsUpdate(lastPlayback, lastPlaybackAt, wire(np, now), now)) {
+            } else if (PlaybackSync.needsUpdate(lastPlayback, lastPlaybackAt, wire(np, now), now, np.durationMs)) {
                 scheduler.queuePlayback()
             }
             updateArt()
@@ -211,7 +226,7 @@ internal class LinkEngine(
             val np = current ?: return
             val trackId = lastTrackId ?: return
             // A device without a display (or that asked for no artwork) never gets ART_* frames.
-            if (!info.wantsArtwork) return
+            if (!artworkEnabled) return
             val s = settings.value
             val source = np.artwork
             val input = ArtInput(trackId, source, s.sendArtwork, s.artQuality)
@@ -225,7 +240,15 @@ internal class LinkEngine(
                 return
             }
             encodeJob = scope.launch {
-                val encoded = artEncoder.encode(source, info, s.artQuality)
+                val encoded = try {
+                    artEncoder.encode(source, info, s.artQuality)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    log.e(TAG, "Couldn't encode the artwork; sending placeholder", e)
+                    if (artInput === input) sendArtClear(trackId)
+                    return@launch
+                }
                 if (artInput !== input) return@launch // superseded while encoding
                 when {
                     encoded == null -> {
@@ -426,6 +449,8 @@ internal class LinkEngine(
                 }
                 else -> {
                     inFlight = null
+                    // §5: stop streaming an image the device refused (TOO_LARGE, NO_MEMORY, …).
+                    if (scheduler.activeTransfer === flight.transfer) scheduler.cancelArt()
                     log.w(TAG, "Device refused artwork #${message.artId}: $label")
                     _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
                 }
@@ -450,10 +475,14 @@ internal class LinkEngine(
             }
         }
 
+        /** Reads RSSI every 5 s, but only while someone (the UI's diagnostics) observes [stats]. */
         private suspend fun pollRssi() {
-            while (true) {
-                transport.readRssi()?.let { rssi -> _stats.update { it.copy(rssi = rssi) } }
-                delay(RSSI_INTERVAL_MS)
+            _stats.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { observed ->
+                if (!observed) return@collectLatest
+                while (true) {
+                    transport.readRssi()?.let { rssi -> _stats.update { it.copy(rssi = rssi) } }
+                    delay(RSSI_INTERVAL_MS)
+                }
             }
         }
     }

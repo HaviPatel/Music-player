@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -38,6 +39,10 @@ private val KnobStretch = 7.dp
 /**
  * UISwitch: 51 × 31 dp green track, white knob with a soft shadow. The knob slides on a spring
  * and stretches while pressed, exactly like iOS. The touch target is 44 dp tall.
+ *
+ * With [onCheckedChange] = null the switch is a pure visual with no semantics: a [SwitchRow]
+ * owns the toggle (so TalkBack announces "Title, switch, on") and passes its
+ * [interactionSource] here so pressing anywhere on the row still stretches the knob.
  */
 @Composable
 fun IOSSwitch(
@@ -46,10 +51,12 @@ fun IOSSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onColor: Color = AppleTheme.colors.systemGreen,
+    interactionSource: MutableInteractionSource? = null,
 ) {
     val colors = AppleTheme.colors
     val haptics = LocalAppHaptics.current
-    val interaction = remember { MutableInteractionSource() }
+    val ownInteraction = remember { MutableInteractionSource() }
+    val interaction = interactionSource ?: ownInteraction
     val pressed by interaction.collectIsPressedAsState()
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
@@ -76,7 +83,7 @@ fun IOSSwitch(
             },
         )
     } else {
-        Modifier
+        Modifier.clearAndSetSemantics { }
     }
 
     Box(

@@ -92,7 +92,8 @@ fun SignalBars(
 
 /**
  * Capsule status chip (dot / spinner + label), e.g. the device chip on Now Playing.
- * Tappable when [onClick] is provided; resizes smoothly when its label changes.
+ * Tappable when [onClick] is provided — the visual stays 30 dp tall but the touch target is
+ * at least 44 dp. Resizes smoothly when its label changes.
  */
 @Composable
 fun StatusPill(
@@ -106,38 +107,41 @@ fun StatusPill(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val scale = animatePressScale(interaction)
-    val clickable = if (onClick != null) {
-        Modifier.clickable(
-            interactionSource = interaction,
-            indication = null,
-            onClickLabel = onClickLabel,
-            role = Role.Button,
-            onClick = onClick,
-        )
+    val touchTarget = if (onClick != null) {
+        Modifier
+            .heightIn(min = 44.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = onClickLabel,
+                role = Role.Button,
+                onClick = onClick,
+            )
     } else {
         Modifier
     }
-    Row(
-        modifier
-            .heightIn(min = 30.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clip(AppleShapes.capsule)
-            .background(containerColor)
-            .then(clickable)
-            .animateContentSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading?.invoke()
-        AppleText(
-            text = text,
-            style = AppleTheme.typography.footnote.copy(fontWeight = FontWeight.SemiBold),
-            color = contentColor,
-            maxLines = 1,
-        )
+    Box(modifier.then(touchTarget), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier
+                .heightIn(min = 30.dp)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
+                .clip(AppleShapes.capsule)
+                .background(containerColor)
+                .animateContentSize()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            leading?.invoke()
+            AppleText(
+                text = text,
+                style = AppleTheme.typography.footnote.copy(fontWeight = FontWeight.SemiBold),
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
     }
 }

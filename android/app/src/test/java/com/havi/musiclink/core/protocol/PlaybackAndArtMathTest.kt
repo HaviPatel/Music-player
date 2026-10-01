@@ -1,5 +1,7 @@
 package com.havi.musiclink.core.protocol
 
+import com.havi.musiclink.core.model.ArtFormat
+import com.havi.musiclink.core.model.DeviceInfo
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +38,32 @@ class PlaybackAndArtMathTest {
         val paused = PlaybackWire(PlayState.PAUSED, 5_000, 0, 0)
         assertEquals(5_000, paused.positionAfter(60_000))
         assertFalse(PlaybackSync.needsUpdate(paused, 0, paused, 60_000))
+    }
+
+    @Test
+    fun extrapolationIsClampedToTheDuration() {
+        // Sent at 199 s of a 200 s track; 10 s later the device shows 200 s, not 209 s.
+        val nearEnd = PlaybackWire(PlayState.PLAYING, 199_000, 1000, 0)
+        assertEquals(209_000, nearEnd.positionAfter(10_000))
+        assertEquals(200_000, nearEnd.positionAfter(10_000, durationMs = 200_000))
+        // The player reports the (clamped) end position: no false drift, no extra PLAYBACK.
+        val atEnd = nearEnd.copy(positionMs = 200_000)
+        assertFalse(PlaybackSync.needsUpdate(nearEnd, 0, atEnd, 10_000, durationMs = 200_000))
+        assertTrue(PlaybackSync.needsUpdate(nearEnd, 0, atEnd, 10_000))
+        // Unknown duration (0): no upper clamp.
+        assertEquals(209_000, nearEnd.positionAfter(10_000, durationMs = 0))
+    }
+
+    @Test
+    fun artworkLimitsFromInfo() {
+        val ok = DeviceInfo(1, ArtFormat.JPEG, 240, 240, 32_768, true, true, 0, "x")
+        assertTrue(ArtMath.artworkSupported(ok))
+        assertTrue(ArtMath.artworkSupported(ok.copy(artWidth = 1024, artHeight = 1024, maxArtBytes = 1024 * 1024)))
+        assertFalse(ArtMath.artworkSupported(ok.copy(artWidth = 1025)))
+        assertFalse(ArtMath.artworkSupported(ok.copy(artHeight = 65_535)))
+        assertFalse(ArtMath.artworkSupported(ok.copy(maxArtBytes = 1024 * 1024 + 1)))
+        assertFalse(ArtMath.artworkSupported(ok.copy(artFormat = ArtFormat.NONE)))
+        assertFalse(ArtMath.artworkSupported(ok.copy(artWidth = 0)))
     }
 
     @Test

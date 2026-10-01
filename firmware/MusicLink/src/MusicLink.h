@@ -112,10 +112,13 @@ class MusicLink {
   MusicLink& operator=(const MusicLink&) = delete;
 
   // Starts BLE and advertising. Call once from setup(). Only one MusicLink instance
-  // may be started. Returns false if BLE could not be initialised.
+  // may be started. Returns false if BLE could not be initialised (a failed begin() stays
+  // failed; calling it again returns false). If NimBLE refuses to start advertising,
+  // loop() retries every second.
   bool begin(const MusicLinkConfig& config = MusicLinkConfig());
-  // Dispatches queued events to your callbacks and sends pending SYNC_REQUESTs. Call
-  // it often from loop() (every few ms is ideal; it never blocks).
+  // Dispatches queued events to your callbacks, retries ART_STATUS / SYNC_REQUEST frames
+  // the BLE stack had no buffer for, and restarts advertising if needed. Call it often
+  // from loop() (every few ms is ideal). It never sleeps; only your callbacks take time.
   void loop();
 
   // ---- callbacks (all invoked from loop()) ----
@@ -133,6 +136,7 @@ class MusicLink {
   void onSessionCleared(SessionClearedCallback cb) { sessionClearedCb_ = std::move(cb); }
 
   // ---- commands (return false when not connected / phone not subscribed) ----
+  // If the BLE stack is momentarily out of buffers these wait up to ~15 ms and retry.
   bool play();
   bool pause();
   bool togglePlayPause();

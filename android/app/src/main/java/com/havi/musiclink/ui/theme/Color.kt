@@ -51,6 +51,12 @@ data class AppleColors(
     val systemGray6: Color,
     /** Apple Music's signature pink-red. */
     val accent: Color,
+    /**
+     * The app's tint (UIView.tintColor): every non-destructive interactive text or glyph —
+     * buttons, back button, action rows, checkmarks, alert buttons, ⓘ. Like Apple Music, it's
+     * the accent rather than system blue.
+     */
+    val tint: Color,
     // Component colors
     /** UISwitch track when off. */
     val switchTrackOff: Color,
@@ -102,6 +108,7 @@ val LightAppleColors = AppleColors(
     systemGray5 = Color(0xFFE5E5EA),
     systemGray6 = Color(0xFFF2F2F7),
     accent = Color(0xFFFA2D48),
+    tint = Color(0xFFFA2D48),
     switchTrackOff = Color(0xFFE9E9EA),
     rowHighlight = Color(0xFFD1D1D6),
     barMaterial = Color(0xC7F9F9F9),
@@ -145,6 +152,7 @@ val DarkAppleColors = AppleColors(
     systemGray5 = Color(0xFF2C2C2E),
     systemGray6 = Color(0xFF1C1C1E),
     accent = Color(0xFFFC3C44),
+    tint = Color(0xFFFC3C44),
     switchTrackOff = Color(0xFF39393D),
     rowHighlight = Color(0xFF3A3A3C),
     barMaterial = Color(0xBF161616),

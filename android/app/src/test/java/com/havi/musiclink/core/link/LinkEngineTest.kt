@@ -22,6 +22,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -47,7 +48,12 @@ class LinkEngineTest {
             packets += packet
         }
 
-        override suspend fun readRssi(): Int = -61
+        var rssiReads = 0
+
+        override suspend fun readRssi(): Int {
+            rssiReads++
+            return -61
+        }
 
         override fun setHighThroughput(enabled: Boolean) = Unit
 
@@ -134,7 +140,17 @@ class LinkEngineTest {
         )
         assertEquals(23, engine.stats.value.mtu)
         assertEquals("2M", engine.stats.value.phy)
+        // RSSI is only polled while someone (the diagnostics screen) observes the stats.
+        assertNull(engine.stats.value.rssi)
+        assertEquals(0, transport.rssiReads)
+        val observer = launch { engine.stats.collect { } }
+        runCurrent()
         assertEquals(-61, engine.stats.value.rssi)
+        assertEquals(1, transport.rssiReads)
+        observer.cancel()
+        runCurrent()
+        advanceTimeBy(60_000)
+        assertEquals(1, transport.rssiReads)
 
         transport.down.complete("Disconnected (connection timeout)")
         runCurrent()
@@ -234,6 +250,36 @@ class LinkEngineTest {
         val transport = FakeTransport(mtu = 23)
         startSession(transport, jpegDevice)
         assertEquals(listOf(hello, sessionClear), FrameLog(transport).take())
+        transport.down.complete("bye")
+        runCurrent()
+    }
+
+    @Test
+    fun nulCharactersAreStrippedFromStringsAndTrackId() = runTest {
+        nowPlaying.value = track(title = "Blinding\u0000 Lights").copy(artist = "The\u0000 Weeknd")
+        val transport = FakeTransport(mtu = 247)
+        startSession(transport, noArtDevice)
+        // Byte-identical to the golden TRACK of "Blinding Lights" / "The Weeknd".
+        assertEquals(listOf(hello, trackFrame, playbackPlaying), FrameLog(transport).take())
+        transport.down.complete("bye")
+        runCurrent()
+    }
+
+    @Test
+    fun playerReopenedOnTheSameArtlessTrackGetsArtClearAgain() = runTest {
+        val transport = FakeTransport(mtu = 185)
+        val frames = FrameLog(transport)
+        startSession(transport, jpegDevice)
+        assertEquals(listOf(hello, trackFrame, playbackPlaying, artClear), frames.take())
+
+        nowPlaying.value = null
+        runCurrent()
+        assertEquals(listOf(sessionClear), frames.take())
+
+        // The device dropped everything on SESSION_CLEAR: the placeholder must be sent again.
+        nowPlaying.value = track()
+        runCurrent()
+        assertEquals(listOf(trackFrame, playbackPlaying, artClear), frames.take())
         transport.down.complete("bye")
         runCurrent()
     }

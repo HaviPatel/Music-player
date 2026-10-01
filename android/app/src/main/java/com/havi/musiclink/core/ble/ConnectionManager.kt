@@ -2,6 +2,7 @@ package com.havi.musiclink.core.ble
 
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
+import android.os.SystemClock
 import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.link.LinkEngine
 import com.havi.musiclink.core.model.AppSettings
@@ -46,8 +47,8 @@ internal class ConnectionManager(
     private sealed interface Outcome {
         val reason: String
 
-        /** The link was up and went down. */
-        data class Ended(override val reason: String) : Outcome
+        /** The link was up for [upMillis] and went down. */
+        data class Ended(override val reason: String, val upMillis: Long) : Outcome
 
         /** Couldn't establish the link; worth retrying. */
         data class Failed(override val reason: String) : Outcome
@@ -56,6 +57,8 @@ internal class ConnectionManager(
         data class Permanent(override val reason: String) : Outcome
     }
 
+    /** Guards target / [_active] / [_state] transitions made outside the link thread. */
+    private val lock = Any()
     private val target = MutableStateFlow<Target?>(null)
     private val _state = MutableStateFlow(
         if (initialDevice == null) ConnectionState.Idle else ConnectionState.Disconnected(initialDevice),
@@ -77,7 +80,18 @@ internal class ConnectionManager(
 
     init {
         scope.launch {
-            target.collectLatest { t -> if (t != null) maintain(t) }
+            target.collectLatest { t ->
+                if (t == null) return@collectLatest
+                try {
+                    maintain(t)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Never let one bad session kill the loop for good.
+                    log.e(TAG, "Connection loop failed", e)
+                    finish(t, "Internal error")
+                }
+            }
         }
     }
 
@@ -86,11 +100,13 @@ internal class ConnectionManager(
      * retries now), except when that device is already connected.
      */
     fun connect(device: BleDevice) {
-        val current = target.value
-        val sameDevice = current != null && current.device.address == device.address
-        if (sameDevice && _state.value is ConnectionState.Connected) return
-        target.value = Target(device)
-        _active.value = true
+        synchronized(lock) {
+            val current = target.value
+            val sameDevice = current != null && current.device.address == device.address
+            if (sameDevice && _state.value is ConnectionState.Connected) return
+            target.value = Target(device)
+            _active.value = true
+        }
     }
 
     /**
@@ -98,8 +114,10 @@ internal class ConnectionManager(
      * [device] with [reason], or [ConnectionState.Idle] when [device] is null (forgotten).
      */
     fun stop(device: BleDevice?, reason: String?) {
-        target.value = null
-        _active.value = false
+        synchronized(lock) {
+            target.value = null
+            _active.value = false
+        }
         // Queued behind whatever the (now cancelled) loop is doing on the single-threaded scope,
         // so no late write from it can overwrite this.
         scope.launch {
@@ -115,21 +133,18 @@ internal class ConnectionManager(
 
     private suspend fun maintain(t: Target) {
         val device = t.device
-        var attempt = 1
-        var failures = 0
+        val policy = ReconnectPolicy(STABLE_LINK_MS, AUTO_CONNECT_AFTER_FAILURES, MAX_BACKOFF_MS)
         while (true) {
             if (!bluetooth.adapterOn.value) {
-                publish(t, ConnectionState.Connecting(device, attempt))
+                publish(t, ConnectionState.Connecting(device, policy.attempt))
                 log.i(TAG, "Waiting for Bluetooth to turn on")
                 bluetooth.adapterOn.first { it }
-                attempt = 1
-                failures = 0
+                policy.reset()
                 delay(ADAPTER_SETTLE_MS)
             }
 
-            publish(t, ConnectionState.Connecting(device, attempt))
-            val useAutoConnect = failures >= AUTO_CONNECT_AFTER_FAILURES
-            val outcome = connectOnce(t, useAutoConnect)
+            publish(t, ConnectionState.Connecting(device, policy.attempt))
+            val outcome = connectOnce(t, policy.useAutoConnect)
             when (outcome) {
                 is Outcome.Permanent -> {
                     log.e(TAG, "${device.displayName}: ${outcome.reason}")
@@ -137,14 +152,13 @@ internal class ConnectionManager(
                     return
                 }
                 is Outcome.Ended -> {
-                    log.i(TAG, "Link to ${device.displayName} ended: ${outcome.reason}")
-                    attempt = 1
-                    failures = 0
+                    val upSeconds = outcome.upMillis / 1000
+                    log.i(TAG, "Link to ${device.displayName} ended after $upSeconds s: ${outcome.reason}")
+                    policy.onLinkEnded(outcome.upMillis)
                 }
                 is Outcome.Failed -> {
-                    log.w(TAG, "Attempt $attempt to reach ${device.displayName} failed: ${outcome.reason}")
-                    attempt++
-                    failures++
+                    log.w(TAG, "Attempt ${policy.attempt} to reach ${device.displayName} failed: ${outcome.reason}")
+                    policy.onConnectFailed()
                 }
             }
 
@@ -153,16 +167,15 @@ internal class ConnectionManager(
                     finish(t, "Connection lost")
                     return
                 }
-                if (failures >= MANUAL_MAX_ATTEMPTS) {
+                if (policy.failures >= MANUAL_MAX_ATTEMPTS) {
                     finish(t, outcome.reason)
                     return
                 }
             }
 
-            val waitMs = backoffMs(failures)
-            publish(t, ConnectionState.Connecting(device, attempt))
+            publish(t, ConnectionState.Connecting(device, policy.attempt))
             // Wake early if Bluetooth goes off meanwhile: the top of the loop then waits for it.
-            withTimeoutOrNull(waitMs) { bluetooth.adapterOn.first { !it } }
+            withTimeoutOrNull(policy.backoffMs()) { bluetooth.adapterOn.first { !it } }
         }
     }
 
@@ -180,7 +193,7 @@ internal class ConnectionManager(
         if (useAutoConnect) log.i(TAG, "Waiting for ${t.device.displayName} to come into range")
 
         val client = GattClient(context, remote, bluetooth, log)
-        var linkUp = false
+        var linkUpAt = 0L
         return try {
             coroutineScope {
                 // Turning Bluetooth off doesn't reliably produce a disconnect callback.
@@ -191,10 +204,11 @@ internal class ConnectionManager(
                 try {
                     val timeout = if (useAutoConnect) AUTO_CONNECT_TIMEOUT_MS else DIRECT_CONNECT_TIMEOUT_MS
                     val setup = client.connect(useAutoConnect, timeout)
-                    linkUp = true
+                    linkUpAt = SystemClock.elapsedRealtime()
                     publish(t, ConnectionState.Connected(t.device, setup.info, setup.mtu))
                     log.i(TAG, "Connected to ${t.device.displayName} (MTU ${setup.mtu})")
-                    Outcome.Ended(engine.runSession(client, setup))
+                    val reason = engine.runSession(client, setup)
+                    Outcome.Ended(reason, SystemClock.elapsedRealtime() - linkUpAt)
                 } finally {
                     watchdog.cancel()
                 }
@@ -203,9 +217,14 @@ internal class ConnectionManager(
             throw e
         } catch (e: PermanentLinkException) {
             Outcome.Permanent(e.message ?: "Connection refused")
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             val reason = e.message ?: e.javaClass.simpleName
-            if (linkUp) Outcome.Ended(reason) else Outcome.Failed(reason)
+            if (e !is GattException) log.e(TAG, "Unexpected error on the link", e)
+            if (linkUpAt != 0L) {
+                Outcome.Ended(reason, SystemClock.elapsedRealtime() - linkUpAt)
+            } else {
+                Outcome.Failed(reason)
+            }
         } finally {
             client.close()
         }
@@ -216,18 +235,17 @@ internal class ConnectionManager(
         if (target.value === t) _state.value = state
     }
 
+    /** Gives up on [t], unless a newer connect() already replaced it. */
     private fun finish(t: Target, reason: String) {
-        if (target.value !== t) return
-        target.value = null
-        _active.value = false
-        _state.value = ConnectionState.Disconnected(t.device, reason)
+        synchronized(lock) {
+            if (!target.compareAndSet(t, null)) return
+            _active.value = false
+            _state.value = ConnectionState.Disconnected(t.device, reason)
+        }
     }
 
     private fun withAdapter(state: ConnectionState, adapterOn: Boolean): ConnectionState =
         if (!adapterOn && state !is ConnectionState.Idle) ConnectionState.BluetoothOff else state
-
-    private fun backoffMs(failures: Int): Long =
-        (1_000L shl (failures - 1).coerceIn(0, 5)).coerceAtMost(MAX_BACKOFF_MS)
 
     private companion object {
         const val TAG = "Link"
@@ -236,6 +254,9 @@ internal class ConnectionManager(
         const val AUTO_CONNECT_AFTER_FAILURES = 3
         const val MANUAL_MAX_ATTEMPTS = 3
         const val MAX_BACKOFF_MS = 30_000L
+
+        /** A link shorter than this counts as a failed attempt for the backoff. */
+        const val STABLE_LINK_MS = 30_000L
         const val ADAPTER_SETTLE_MS = 750L
     }
 }
