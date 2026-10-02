@@ -23,6 +23,8 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - **Display:** red 2.8" ILI9341 TFT, 240×320. Works only with **TFT_eSPI + the standard
   `ILI9341_DRIVER`** and TFT_eSPI's rotations. `ILI9341_2_DRIVER` leaves it white; LovyanGFX's
   default `Panel_ILI9341` shows it mirrored with leftover content — don't use LovyanGFX for it.
+  Wiring (known-good TFT_eSPI pins): MISO 25, MOSI 27, SCLK 26, CS 13, DC 14,
+  RST −1 (display RESET tied to the board's EN/RST), no backlight pin (LED tied to 3V3).
 - **IMU:** sold as MPU6050 but is an MPU6500 (WHO_AM_I = 0x70); the Adafruit MPU6050 library
   rejects it — use raw I2C or a library that accepts 0x70.
 - **Servos:** SG90-size and Feetech FS5103R, all continuous-rotation (speed only, no angle).
