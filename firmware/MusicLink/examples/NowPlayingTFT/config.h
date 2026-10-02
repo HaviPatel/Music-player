@@ -18,10 +18,7 @@
 //   LED                3V3                  (no backlight GPIO; see TFT_BACKLIGHT_PIN)
 //
 // These are not the ESP32's dedicated (IO-MUX) SPI pins, so SPI is routed through the GPIO
-// matrix. The clock is 27 MHz (-DSPI_FREQUENCY=27000000), the safe choice for that and
-// for jumper wires. 40 MHz (-DSPI_FREQUENCY=40000000) usually works for writing to the
-// screen (this sketch never reads from it) and is ~30% faster; go back to 27 MHz if you
-// see noise or shifted pixels.
+// matrix. The clock is 10 MHz (-DSPI_FREQUENCY=10000000), matching the known-working setup.
 //
 // IMPORTANT: after you change build_opt.h, Arduino does not notice that the TFT_eSPI
 // library must be recompiled. Force a full rebuild once, e.g. switch Tools > Core Debug
@@ -44,7 +41,7 @@
 // 30 s of "Waiting for phone" / "Not Playing" and lights up again on any event.
 // ---------------------------------------------------------------------------
 #ifndef TFT_BACKLIGHT_PIN
-#define TFT_BACKLIGHT_PIN -1
+#define TFT_BACKLIGHT_PIN 33
 #endif
 #ifndef BACKLIGHT_FULL
 #define BACKLIGHT_FULL 255  // 0..255

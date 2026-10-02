@@ -104,11 +104,11 @@ class NowPlayingTFTUI {
     durationMs_ = t.durationMs;
     setLineText(0, t.title[0] ? t.title : "Unknown title");
     setLineText(1, t.artist);
-    setLineText(2, t.album);
+    setLineText(2, "");
     if (screen_ != Screen::NowPlaying) return;
     if (newTrack) {
       if (artShown_ && artTrackId_ != trackId_) artStaleSince_ = millis();  // keep old art briefly
-      barFill_ = -1;  // full progress redraw
+      barFill_ = -1;
       shownSecond_[0] = shownSecond_[1] = -2;
     }
     renderLines(true);
@@ -291,6 +291,7 @@ class NowPlayingTFTUI {
     const int bottom = 5 + titleH + bodyH + 7 + L.barH + 5 + L.timeH + (controls ? 40 : 3) + m;
     int art = H_ - m - bottom;
     if (art > W_ - 2 * m) art = W_ - 2 * m;
+    if (art > W_ - 2 * m) art = W_ - 2 * m;
     L.art = art;
     L.artX = (W_ - art) / 2;
     L.artY = m;
@@ -305,6 +306,8 @@ class NowPlayingTFTUI {
     L.lineH[0] = titleH;
     L.lineY[1] = L.lineY[0] + titleH;
     L.lineH[1] = bodyH;
+    L.lineY[2] = L.lineY[1] + bodyH;
+    L.lineH[2] = bodyH;
     L.barX = L.textX;
     L.barW = L.textW;
     L.barY = L.lineY[1] + bodyH + 7;
@@ -436,10 +439,9 @@ class NowPlayingTFTUI {
       const int inset = ui.cornerInsetAt(row, s);
       if (inset == 0) continue;
       uint16_t* px = d->pPixels + j * d->iWidth;
-      const uint16_t bg = ui.bgAt(ui.L_.artY + row);
       for (int i = 0; i < d->iWidth; ++i) {
         const int col = ui.decodeOx_ + d->x + i;
-        if (col < inset || col >= s - inset) px[i] = bg;
+        if (col < inset || col >= s - inset) px[i] = ui.bgAt(ui.L_.artY + row);
       }
     }
     // The viewport is the image rectangle: MCU padding at the right/bottom edge is clipped.
@@ -678,7 +680,7 @@ class NowPlayingTFTUI {
   }
 
   void drawProgress(bool full) {
-    if (screen_ != Screen::NowPlaying) return;
+    if (screen_ != Screen::NowPlaying) return; 
     const int fill = static_cast<int>(progress() * L_.barW + 0.5f);
     const uint16_t trackC = tint(L_.barY, nptui::kWhite, 0.22f);
     const uint16_t fillC = tint(L_.barY, nptui::kWhite, 0.85f);
