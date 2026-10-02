@@ -118,15 +118,19 @@ jobs:
           - target: esp32
             fqbn: esp32:esp32:esp32
             presets: 0
+            tft_fqbns: esp32:esp32:nodemcu-32s esp32:esp32:esp32
           - target: esp32s3
             fqbn: esp32:esp32:esp32s3
             presets: 1
+            tft_fqbns: ""
           - target: esp32c3
             fqbn: esp32:esp32:esp32c3
             presets: 0
+            tft_fqbns: ""
           - target: esp32c6
             fqbn: esp32:esp32:esp32c6
             presets: 0
+            tft_fqbns: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,5 +147,6 @@ jobs:
       - name: Compile examples
         env:
           FQBNS: ${{ matrix.fqbn }}
+          TFT_FQBNS: ${{ matrix.tft_fqbns }}
           MUSICLINK_CHECK_PRESETS: ${{ matrix.presets }}
         run: bash firmware/scripts/ci-build.sh

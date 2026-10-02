@@ -18,6 +18,8 @@ The wire protocol is specified in [`docs/PROTOCOL.md`](../docs/PROTOCOL.md).
 * **`MusicLink/`** — an Arduino library (display-agnostic) + examples
   * `examples/SerialMonitor` — no extra hardware; prints everything, BOOT-button and serial controls
   * `examples/NowPlayingDisplay` — Apple-Music-style now-playing screen on an SPI TFT (LovyanGFX)
+  * `examples/NowPlayingTFT` — the same screen with **TFT_eSPI** + Inter fonts, set up for a
+    **NodeMCU-32S + red 2.8″ ILI9341**: [jump to its section](#nodemcu-32s--28-ili9341-nowplayingtft)
 * **`test/run_tests.sh`** — host unit tests of the protocol layer against `docs/protocol-vectors.json`
 * **`scripts/ci-build.sh`** — installs the pinned toolchain and compiles every example for every target
 
@@ -37,7 +39,8 @@ right: 240×240 ST7789, 240×320 ST7789, 320×240 ILI9341, 240×240 round GC9A01
 | ESP32-C3 | `esp32:esp32:esp32c3` | GPIO9 | |
 | ESP32-C6 | `esp32:esp32:esp32c6` | GPIO9 | bonus target, compiled in CI |
 
-ESP32-S2 has no Bluetooth and is not supported. Other chips (C5, H2, …) stop with an `#error`
+Built against arduino-esp32 **3.3.12**; the library, SerialMonitor and NowPlayingTFT also
+compile on **2.0.17**. ESP32-S2 has no Bluetooth and is not supported. Other chips (C5, H2, …) stop with an `#error`
 asking for their pins/BOOT button instead of silently using ESP32 pins. Everything fits the **default partition
 scheme** (no Tools → Partition Scheme change needed); see [build sizes](#build-sizes).
 
@@ -47,7 +50,9 @@ Pinned versions (what CI builds against):
 |---|---|
 | arduino-esp32 core | **3.3.12** |
 | NimBLE-Arduino (h2zero) | **2.5.1** |
-| LovyanGFX (lovyan03) — display example only | **1.2.31** |
+| LovyanGFX (lovyan03) — NowPlayingDisplay only | **1.2.31** |
+| TFT_eSPI (Bodmer) — NowPlayingTFT only | **2.5.43** |
+| JPEGDEC (bitbank2 / Larry Bank) — NowPlayingTFT only | **1.8.4** |
 | arduino-cli | 1.5.1 (any 1.x works) |
 
 ---
@@ -197,6 +202,96 @@ screen and comes back on any connection, track, playback or button event
 
 ---
 
+## NodeMCU-32S + 2.8″ ILI9341: NowPlayingTFT
+
+`examples/NowPlayingTFT` is the now-playing screen for a classic ESP32 (NodeMCU-32S, no
+PSRAM) with a red 2.8″ ILI9341 (240×320) driven by **TFT_eSPI** (`ILI9341_DRIVER`, TFT_eSPI's
+own rotations). Same look and behaviour as NowPlayingDisplay, with anti-aliased
+[Inter](https://rsms.me/inter/) text: cover on top, title / artist, progress, ◀◀ ▶ ▶▶.
+
+![NowPlayingTFT, portrait 240×320](MusicLink/extras/preview/tft-preview.png)
+
+*Host render of the real UI code with the real fonts (see [`tools/ui-preview`](tools/ui-preview)).*
+
+### Arduino IDE (Windows) — just press Upload
+
+1. *Boards Manager*: **esp32 by Espressif Systems** 3.3.x (built and tested against 3.3.12;
+   2.0.17 also compiles).
+2. *Library Manager*: **NimBLE-Arduino** (h2zero) 2.5.1 or newer 2.x, **TFT_eSPI** (Bodmer)
+   **2.5.43**, **JPEGDEC** (Larry Bank / bitbank2) **1.8.4**.
+3. Copy `firmware/MusicLink` to `Documents\Arduino\libraries\MusicLink`, restart the IDE.
+4. *File → Examples → MusicLink → NowPlayingTFT*.
+5. *Tools → Board → esp32 → **NodeMCU-32S***, pick the COM port, leave the other options at
+   their defaults (Partition Scheme: Default), **Upload**.
+6. Optional: *Serial Monitor* at 115200 shows the TFT settings, free memory and cover decode times.
+
+You don't edit TFT_eSPI's `User_Setup.h` (whatever is in it is ignored for this sketch): the
+sketch's **`build_opt.h`** holds the driver and pins. arduino-esp32 (2.0.x and 3.x) passes the
+`-D` flags in that file to every file of the build, the TFT_eSPI library included.
+
+### Wiring (your known-working TFT_eSPI pins)
+
+| ILI9341 pin | NodeMCU-32S | `build_opt.h` |
+|---|---|---|
+| VCC | 3V3 | |
+| GND | GND | |
+| CS | GPIO13 | `-DTFT_CS=13` |
+| RESET | EN (board reset) | `-DTFT_RST=-1` → TFT_eSPI uses a software reset |
+| DC / RS | GPIO14 | `-DTFT_DC=14` |
+| SDI (MOSI) | GPIO27 | `-DTFT_MOSI=27` |
+| SCK | GPIO26 | `-DTFT_SCLK=26` |
+| SDO (MISO) | GPIO25 | `-DTFT_MISO=25` (only for reading pixels; the sketch never does) |
+| LED | 3V3 | no backlight GPIO (no dimming) |
+| — | BOOT button (GPIO0) | short = play/pause, long = next, double = previous |
+
+* These aren't the ESP32's dedicated SPI pins, so SPI runs through the GPIO matrix:
+  **27 MHz** (`-DSPI_FREQUENCY=27000000`). 40 MHz usually works for writing to the screen
+  and is ~30% faster; go back to 27 MHz if you see noise.
+* Extra buttons (`BUTTON_PREV_PIN` / `BUTTON_PLAY_PIN` / `BUTTON_NEXT_PIN` in `config.h`,
+  −1 = none) go between a GPIO and GND. Avoid 12–14 and 25–27 (display) and 6–11 (flash);
+  16, 17, 21, 22, 32, 33 are free.
+* If you ever wire LED to a GPIO, set `TFT_BACKLIGHT_PIN` in `config.h`: the screen then
+  dims after 30 s on *Waiting for phone…* / *Not Playing*.
+* Landscape (320×240, cover left): `#define DISPLAY_ROTATION 1` (or 3) in `config.h`.
+
+**After editing `build_opt.h`**, force a full rebuild once (e.g. change *Tools → Core Debug
+Level* and change it back later): Arduino doesn't notice that file changed and would keep
+the old TFT_eSPI build. The sketch compares TFT_eSPI's compiled settings (`getSetup()`) with
+`build_opt.h` at start-up and shows **Rebuild needed** instead of a broken picture.
+
+### How it's built
+
+| Part | Choice | Why |
+|---|---|---|
+| Display | TFT_eSPI 2.5.43 | compiles cleanly on arduino-esp32 3.3.12 and 2.0.17, no patches needed |
+| Config | `build_opt.h` | works on both cores, Windows too; a sketch-folder `tft_setup.h` is only seen by core 3.x |
+| Cover | JPEGDEC 1.8.4 | ~2× faster than tjpgd, no SD/SPIFFS baggage; decodes strip by strip straight into the cover area with the rounded corners applied before each strip is sent (no tearing or square-corner flash, no 65 KB full-frame buffer) |
+| Text | Inter SemiBold 20 / Regular 16 / Medium 14 (tabular digits) as TFT_eSPI smooth fonts | 170 KB of flash; generated by [`tools/vlw-fonts/make_inter_vlw.py`](tools/vlw-fonts/make_inter_vlw.py) (`pip install freetype-py`) |
+
+Text coverage: ASCII, Latin-1, **Latin Extended-A** (ő ł ž č ś ğ ş …), Romanian ș ț, Greek,
+Cyrillic, typographic quotes / dashes / … / € / ™ / ♪. Everything else (Hangul, CJK, Hebrew,
+Arabic, Thai, emoji) shows as `?` — one per character or emoji. Inter is © The Inter Project
+Authors, SIL Open Font License 1.1 (`Inter-OFL.txt` next to the sketch).
+
+### Memory (no PSRAM)
+
+| What | RAM |
+|---|---|
+| Artwork buffers (MusicLink, 2 × 32 KB, allocated at start) | 64 KB |
+| MusicLink state (reassembly, track copies, queues) | ~8 KB |
+| Text sprites (title 208×27, artist/album 208×21, clock 64×14) | 21 KB |
+| Font metrics kept in RAM (bitmaps stay in flash) | 12 KB |
+| JPEGDEC decoder, only while a cover is decoded | 17.5 KB |
+| Font metrics for the waiting screen, only while it is drawn | 6 KB |
+| **Total from this sketch** | **~105 KB, peak ~123 KB** |
+
+NimBLE + the BT controller take roughly 40–60 KB on top of the ~39 KB of static data, so a
+classic ESP32 should keep roughly 80–100 KB free with a cover on screen. The sketch prints
+`[mem] free heap … largest block … lowest ever …` at boot, on connect and on disconnect, so
+you can check the real numbers.
+
+---
+
 ## Library API
 
 ```cpp
@@ -285,6 +380,11 @@ Debug logging from the BLE task stores arguments only; `loop()` formats and prin
 | NowPlayingDisplay — flash | 1,090,699 (83 %) | 1,027,975 (78 %) | 1,094,140 (83 %) | 1,206,462 (92 %) |
 | NowPlayingDisplay — RAM | 41,104 (12 %) | 37,416 (11 %) | 27,460 (8 %) | 27,764 (8 %) |
 
+NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 860,724 (65 %) flash / 39,564 RAM;
+`esp32:esp32:esp32` 860,708 (65 %) / 39,564; with backlight PWM + landscape 869,879 (66 %).
+On arduino-esp32 **2.0.17** (`nodemcu-32s`): NowPlayingTFT 870,169 (66 %), SerialMonitor
+620,041 (47 %) — the library and that example also build there (C++11).
+
 Other display presets (CI): 240×320 / 320×240 / round on ESP32-C3 ≈ 1,094,000 (83 %);
 T-Display-S3 on ESP32-S3 1,038,223 (79 %). At runtime the library additionally allocates
 two artwork buffers (2 × `maxArtBytes`, PSRAM if present) and the display example ~18–25 KB of
@@ -309,12 +409,16 @@ firmware/scripts/ci-build.sh        # install toolchain + compile all examples f
   UNSUPPORTED_FORMAT / ABORTED paths), plus position extrapolation.
 * `ci-build.sh` pins the versions above; overrides: `ARDUINO_CLI`, `ARDUINO_CLI_CONFIG`,
   `MUSICLINK_CI_DIR`, `ARDUINO_DATA_DIR`, `ARDUINO_DOWNLOADS_DIR`, `ARDUINO_USER_DIR`,
-  `ESP32_CORE_VERSION`, `NIMBLE_VERSION`, `LOVYANGFX_VERSION`, `FQBNS`,
-  `MUSICLINK_CHECK_PRESETS` (also compile every display preset; default 1), `JOBS`.
+  `ESP32_CORE_VERSION`, `NIMBLE_VERSION`, `LOVYANGFX_VERSION`, `TFT_ESPI_VERSION`,
+  `JPEGDEC_VERSION`, `FQBNS`, `TFT_FQBNS` (NowPlayingTFT boards: `nodemcu-32s`, `esp32`),
+  `MUSICLINK_CHECK_PRESETS` (also compile every display preset, and NowPlayingTFT with a
+  backlight pin in landscape; default 1), `JOBS`.
   It works where `downloads.arduino.cc` is unreachable: the core is then installed from a
   local copy of the Espressif index without the upload-only `arduino:dfu-util` dependency,
   and Arduino's `ctags` is built from its GitHub source.
 * GitHub Actions: run it after `arduino/setup-arduino-cli@v2` on `ubuntu-latest`.
+* UI previews without hardware: `tools/ui-preview/render.sh` (LovyanGFX example) and
+  `tools/ui-preview/render_tft.sh` (TFT_eSPI example) render every screen to PNG.
 
 ---
 

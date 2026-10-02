@@ -15,9 +15,14 @@
 #   ESP32_CORE_VERSION        arduino-esp32 core                       (default: 3.3.12)
 #   NIMBLE_VERSION            NimBLE-Arduino git tag                   (default: 2.5.1)
 #   LOVYANGFX_VERSION         LovyanGFX git tag                        (default: 1.2.31)
+#   TFT_ESPI_VERSION          TFT_eSPI version (git tag V<version>)     (default: 2.5.43)
+#   JPEGDEC_VERSION           JPEGDEC git tag                          (default: 1.8.4)
 #   FQBNS                     space-separated boards
 #                             (default: esp32:esp32:esp32 esp32:esp32:esp32s3 esp32:esp32:esp32c3 esp32:esp32:esp32c6)
-#   MUSICLINK_CHECK_PRESETS   1 = also build NowPlayingDisplay with every DISPLAY_PRESET (default: 1)
+#   TFT_FQBNS                 boards for NowPlayingTFT (classic ESP32 only)
+#                             (default: esp32:esp32:nodemcu-32s esp32:esp32:esp32)
+#   MUSICLINK_CHECK_PRESETS   1 = also build NowPlayingDisplay with every DISPLAY_PRESET and
+#                             NowPlayingTFT with a backlight pin + landscape (default: 1)
 #   JOBS                      parallel compile jobs per build (default: 0 = all cores)
 #
 # Offline fallback: if the main Arduino package index (downloads.arduino.cc) is not
@@ -38,7 +43,10 @@ USER_DIR="${ARDUINO_USER_DIR:-$CI_DIR/sketchbook}"
 ESP32_CORE_VERSION="${ESP32_CORE_VERSION:-3.3.12}"
 NIMBLE_VERSION="${NIMBLE_VERSION:-2.5.1}"
 LOVYANGFX_VERSION="${LOVYANGFX_VERSION:-1.2.31}"
+TFT_ESPI_VERSION="${TFT_ESPI_VERSION:-2.5.43}"
+JPEGDEC_VERSION="${JPEGDEC_VERSION:-1.8.4}"
 FQBNS="${FQBNS:-esp32:esp32:esp32 esp32:esp32:esp32s3 esp32:esp32:esp32c3 esp32:esp32:esp32c6}"
+TFT_FQBNS="${TFT_FQBNS-esp32:esp32:nodemcu-32s esp32:esp32:esp32}"  # set to "" to skip
 CHECK_PRESETS="${MUSICLINK_CHECK_PRESETS:-1}"
 JOBS="${JOBS:-0}"
 ESP32_INDEX_URL="https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json"
@@ -139,10 +147,10 @@ core_installed || die "esp32:esp32@$ESP32_CORE_VERSION is not installed"
 # ---------------------------------------------------------------------------
 # Libraries (pinned git tags; github.com only)
 # ---------------------------------------------------------------------------
-install_lib() {  # name repo tag
-  local name="$1" repo="$2" tag="$3" dir="$USER_DIR/libraries/$1"
-  if [[ -f "$dir/library.properties" ]] && grep -q "^version=$tag\$" "$dir/library.properties"; then
-    echo "$name $tag already installed"
+install_lib() {  # name repo tag [version as in library.properties, default = tag]
+  local name="$1" repo="$2" tag="$3" version="${4:-$3}" dir="$USER_DIR/libraries/$1"
+  if [[ -f "$dir/library.properties" ]] && grep -q "^version=$version\$" "$dir/library.properties"; then
+    echo "$name $version already installed"
     return
   fi
   rm -rf "$dir"
@@ -153,6 +161,8 @@ install_lib() {  # name repo tag
 log "libraries"
 install_lib NimBLE-Arduino h2zero/NimBLE-Arduino "$NIMBLE_VERSION"
 install_lib LovyanGFX lovyan03/LovyanGFX "$LOVYANGFX_VERSION"
+install_lib TFT_eSPI Bodmer/TFT_eSPI "V$TFT_ESPI_VERSION" "$TFT_ESPI_VERSION"
+install_lib JPEGDEC bitbank2/JPEGDEC "$JPEGDEC_VERSION"
 
 # ---------------------------------------------------------------------------
 # Compile
@@ -186,8 +196,16 @@ compile() {  # label sketch fqbn [extra arduino-cli args...]
 
 for fqbn in $FQBNS; do
   for ex in "$LIB_DIR"/examples/*/; do
+    [[ "$(basename "$ex")" == "NowPlayingTFT" ]] && continue  # classic-ESP32 pins, built below
     compile "$(basename "$ex")" "$ex" "$fqbn"
   done
+done
+
+# NowPlayingTFT: TFT_eSPI configured by the sketch's build_opt.h (NodeMCU-32S + ILI9341 pins).
+# arduino-cli doesn't track build_opt.h, so never reuse an old build of this sketch.
+rm -rf "$CI_DIR"/build/NowPlayingTFT*
+for fqbn in $TFT_FQBNS; do
+  compile NowPlayingTFT "$LIB_DIR/examples/NowPlayingTFT" "$fqbn"
 done
 
 if [[ "$CHECK_PRESETS" == "1" ]]; then
@@ -199,6 +217,9 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
   done
   compile "NowPlayingDisplay-preset5" "$NP" esp32:esp32:esp32s3 \
     --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
+  # NowPlayingTFT with backlight PWM (pin 22) and landscape: the code paths off by default.
+  compile "NowPlayingTFT-backlight-landscape" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
+    --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=22 -DDISPLAY_ROTATION=1"
 fi
 
 log "summary (default partition scheme: 1,310,720 bytes app / 327,680 bytes DRAM)"
