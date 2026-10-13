@@ -18,8 +18,9 @@ The wire protocol is specified in [`docs/PROTOCOL.md`](../docs/PROTOCOL.md).
 * **`MusicLink/`** — an Arduino library (display-agnostic) + examples
   * `examples/SerialMonitor` — no extra hardware; prints everything, BOOT-button and serial controls
   * `examples/NowPlayingDisplay` — Apple-Music-style now-playing screen on an SPI TFT (LovyanGFX)
-  * `examples/NowPlayingTFT` — the same screen with **TFT_eSPI** + Inter fonts, set up for a
-    **NodeMCU-32S + red 2.8″ ILI9341**: [jump to its section](#nodemcu-32s--28-ili9341-nowplayingtft)
+  * `examples/NowPlayingTFT` — a minimalist screen (big cover, title, artist, pause shrink
+    animation) with **TFT_eSPI** + Inter fonts, set up for a **NodeMCU-32S + red 2.8″
+    ILI9341**: [jump to its section](#nodemcu-32s--28-ili9341-nowplayingtft)
 * **`test/run_tests.sh`** — host unit tests of the protocol layer against `docs/protocol-vectors.json`
 * **`scripts/ci-build.sh`** — installs the pinned toolchain and compiles every example for every target
 
@@ -204,91 +205,95 @@ screen and comes back on any connection, track, playback or button event
 
 ## NodeMCU-32S + 2.8″ ILI9341: NowPlayingTFT
 
-`examples/NowPlayingTFT` is the now-playing screen for a classic ESP32 (NodeMCU-32S, no
-PSRAM) with a red 2.8″ ILI9341 (240×320) driven by **TFT_eSPI** (`ILI9341_DRIVER`, TFT_eSPI's
-own rotations). Same look and behaviour as NowPlayingDisplay, with anti-aliased
-[Inter](https://rsms.me/inter/) text: cover on top, title / artist, progress, ◀◀ ▶ ▶▶.
+`examples/NowPlayingTFT` is a minimalist now-playing screen for a classic ESP32 (NodeMCU-32S,
+no PSRAM) with a red 2.8″ ILI9341 (240×320, portrait) driven by **TFT_eSPI**: a big rounded
+cover with a soft shadow, the song title and the artist in [Inter](https://rsms.me/inter/),
+on a dark tint of the cover's colour. Pausing shrinks the cover to 80 %, playing springs it
+back (like Apple Music). *Waiting for phone…* and *Not Playing* use the same layout.
 
-![NowPlayingTFT, portrait 240×320](MusicLink/extras/preview/tft-preview.png)
+![NowPlayingTFT: playing, paused, waiting (240×320)](MusicLink/extras/preview/tft-preview.png)
 
 *Host render of the real UI code with the real fonts (see [`tools/ui-preview`](tools/ui-preview)).*
 
-### Arduino IDE (Windows) — just press Upload
+### Arduino IDE (Windows)
 
-1. *Boards Manager*: **esp32 by Espressif Systems** 3.3.x (built and tested against 3.3.12;
-   2.0.17 also compiles).
-2. *Library Manager*: **NimBLE-Arduino** (h2zero) 2.5.1 or newer 2.x, **TFT_eSPI** (Bodmer)
-   **2.5.43**, **JPEGDEC** (Larry Bank / bitbank2) **1.8.4**.
+1. *Boards Manager*: **esp32 by Espressif Systems** 3.3.x (built against 3.3.12; 2.0.17 also
+   compiles).
+2. *Library Manager*: **NimBLE-Arduino** 2.x, **TFT_eSPI** (Bodmer) **2.5.43**, **JPEGDEC**
+   (bitbank2) **1.8.4**.
 3. Copy `firmware/MusicLink` to `Documents\Arduino\libraries\MusicLink`, restart the IDE.
-4. *File → Examples → MusicLink → NowPlayingTFT*.
-5. *Tools → Board → esp32 → **NodeMCU-32S***, pick the COM port, leave the other options at
-   their defaults (Partition Scheme: Default), **Upload**.
-6. Optional: *Serial Monitor* at 115200 shows the TFT settings, free memory and cover decode times.
+4. *File → Examples → MusicLink → NowPlayingTFT*, *Tools → Board → **NodeMCU-32S***, **Upload**.
 
-You don't edit TFT_eSPI's `User_Setup.h` (whatever is in it is ignored for this sketch): the
-sketch's **`build_opt.h`** holds the driver and pins. arduino-esp32 (2.0.x and 3.x) passes the
-`-D` flags in that file to every file of the build, the TFT_eSPI library included.
+The driver and pins are in the sketch's **`build_opt.h`** (TFT_eSPI's `User_Setup.h` is
+ignored): `ILI9341_2_DRIVER`, `TFT_INVERSION_ON`, 10 MHz SPI. **After editing `build_opt.h`**,
+force a full rebuild once (change *Tools → Core Debug Level*): Arduino doesn't track that file.
+The sketch compares TFT_eSPI's compiled settings with it and shows **Rebuild needed** otherwise.
 
-### Wiring (your known-working TFT_eSPI pins)
+### Wiring
 
-| ILI9341 pin | NodeMCU-32S | `build_opt.h` |
+| ILI9341 | NodeMCU-32S | |
 |---|---|---|
-| VCC | 3V3 | |
-| GND | GND | |
-| CS | GPIO13 | `-DTFT_CS=13` |
-| RESET | EN (board reset) | `-DTFT_RST=-1` → TFT_eSPI uses a software reset |
-| DC / RS | GPIO14 | `-DTFT_DC=14` |
-| SDI (MOSI) | GPIO27 | `-DTFT_MOSI=27` |
-| SCK | GPIO26 | `-DTFT_SCLK=26` |
-| SDO (MISO) | GPIO25 | `-DTFT_MISO=25` (only for reading pixels; the sketch never does) |
-| LED | 3V3 | no backlight GPIO (no dimming) |
-| — | BOOT button (GPIO0) | short = play/pause, long = next, double = previous |
+| VCC / GND | 3V3 / GND | |
+| CS / DC | GPIO13 / GPIO14 | `build_opt.h` |
+| RESET | EN | `-DTFT_RST=-1` (software reset) |
+| SDI (MOSI) / SCK / SDO (MISO) | GPIO27 / GPIO26 / GPIO25 | `build_opt.h` |
+| LED | GPIO33 | `TFT_BACKLIGHT_PIN` (PWM, 12 kHz) |
+| — | BOOT (GPIO0) | short = play/pause, long = next, double = previous |
 
-* These aren't the ESP32's dedicated SPI pins, so SPI runs through the GPIO matrix:
-  **27 MHz** (`-DSPI_FREQUENCY=27000000`). 40 MHz usually works for writing to the screen
-  and is ~30% faster; go back to 27 MHz if you see noise.
-* Extra buttons (`BUTTON_PREV_PIN` / `BUTTON_PLAY_PIN` / `BUTTON_NEXT_PIN` in `config.h`,
-  −1 = none) go between a GPIO and GND. Avoid 12–14 and 25–27 (display) and 6–11 (flash);
-  16, 17, 21, 22, 32, 33 are free.
-* If you ever wire LED to a GPIO, set `TFT_BACKLIGHT_PIN` in `config.h`: the screen then
-  dims after 30 s on *Waiting for phone…* / *Not Playing*.
-* Landscape (320×240, cover left): `#define DISPLAY_ROTATION 1` (or 3) in `config.h`.
+SPI runs through the GPIO matrix at **10 MHz** (safe with long jumper wires). With short wires
+try 20–27 MHz in `build_opt.h`: the pause animation goes from ~8 to ~20 frames/s. Extra
+buttons: `BUTTON_*_PIN` in `config.h` (avoid 12–14, 25–27, 33, 6–11). Landscape:
+`DISPLAY_ROTATION 1`.
 
-**After editing `build_opt.h`**, force a full rebuild once (e.g. change *Tools → Core Debug
-Level* and change it back later): Arduino doesn't notice that file changed and would keep
-the old TFT_eSPI build. The sketch compares TFT_eSPI's compiled settings (`getSetup()`) with
-`build_opt.h` at start-up and shows **Rebuild needed** instead of a broken picture.
+### Picture tuning
+
+* **Panel (`PANEL_TUNING`)**: TFT_eSPI's `ILI9341_2` init, which this panel needs, loads low
+  drive voltages and a gamma table with a zeroed bright end (washed out, clipped whites).
+  After `init()` + `setRotation()` the sketch re-sends the standard ILI9341 values
+  (PWCTR1 0x23, PWCTR2 0x10, VMCTR1 3E 28, VMCTR2 86, GAMMASET 01, E0/E1 gamma) — preset
+  **1**, the default. **0** keeps TFT_eSPI's values; **2** ("deep blacks") lowers the gamma
+  voltages of the dark half (V61/V62/V43, derived from the datasheet's gamma formulas, see
+  `Tuning.h`).
+* **Software (`CONTRAST` 1.10, `BLACK_LEVEL` 0.03, `GAMMA` 1.05, `SATURATION` 1.10)**: every
+  cover and background pixel is decoded at 8 bits per channel (JPEGDEC RGB8888), tone-mapped
+  and ordered-dithered to RGB565, so gradients don't band.
+* **Backlight**: `BACKLIGHT_LEVEL` 170/255, dims to `BACKLIGHT_DIM` after
+  `BACKLIGHT_DIM_AFTER_S` (30 s) of waiting / not playing / paused.
+* **Live, over Serial** (115200 baud): `b <0-255>` brightness, `p <0|1|2>` panel preset,
+  `c` / `k` / `g` / `s <x>` contrast / black level / gamma / saturation, `t` test pattern
+  (grey steps + ramp, R/G/B ramps, colour bars, the current cover), `save` (kept in flash and
+  printed as `#define` lines for `config.h`; editing `config.h` later overrides the saved
+  values), `reset`, `mem`, `help`. Each change redraws immediately.
 
 ### How it's built
 
-| Part | Choice | Why |
-|---|---|---|
-| Display | TFT_eSPI 2.5.43 | compiles cleanly on arduino-esp32 3.3.12 and 2.0.17, no patches needed |
-| Config | `build_opt.h` | works on both cores, Windows too; a sketch-folder `tft_setup.h` is only seen by core 3.x |
-| Cover | JPEGDEC 1.8.4 | ~2× faster than tjpgd, no SD/SPIFFS baggage; decodes strip by strip straight into the cover area with the rounded corners applied before each strip is sent (no tearing or square-corner flash, no 65 KB full-frame buffer) |
-| Text | Inter SemiBold 20 / Regular 16 / Medium 14 (tabular digits) as TFT_eSPI smooth fonts | 170 KB of flash; generated by [`tools/vlw-fonts/make_inter_vlw.py`](tools/vlw-fonts/make_inter_vlw.py) (`pip install freetype-py`) |
+| Part | Choice |
+|---|---|
+| Display | TFT_eSPI 2.5.43 via `build_opt.h` (works on cores 2.0.x and 3.x, Windows too) |
+| Cover | JPEGDEC 1.8.4, RGB8888 strips → bilinear resampler → tone curve + 4×4 Bayer dither → rows on screen with anti-aliased corners over the shadow |
+| Pause animation | a 176×176 RGB565 copy of the cover (62 KB) made during the normal decode; in-between frames are bilinear-scaled from it, the final paused frame *is* the copy, the final playing frame is decoded again at full size (sharp). Time-based easing (320 ms ease-out, 420 ms spring), one frame per `loop()`, only the cover + shadow rectangle is sent. Without the copy (low RAM) every frame is decoded from the JPEG |
+| Text | Inter SemiBold 20 / Regular 16 as smooth fonts (168 KB flash, [`make_inter_vlw.py`](tools/vlw-fonts/make_inter_vlw.py)); sprites with a dithered background, marquee for long titles |
 
-Text coverage: ASCII, Latin-1, **Latin Extended-A** (ő ł ž č ś ğ ş …), Romanian ș ț, Greek,
-Cyrillic, typographic quotes / dashes / … / € / ™ / ♪. Everything else (Hangul, CJK, Hebrew,
-Arabic, Thai, emoji) shows as `?` — one per character or emoji. Inter is © The Inter Project
-Authors, SIL Open Font License 1.1 (`Inter-OFL.txt` next to the sketch).
+Text coverage: ASCII, Latin-1, Latin Extended-A, Romanian, Greek, Cyrillic, typographic
+punctuation, € ™ ♪; anything else shows as `?`. Inter: SIL Open Font License 1.1
+(`Inter-OFL.txt`).
 
 ### Memory (no PSRAM)
 
 | What | RAM |
 |---|---|
-| Artwork buffers (MusicLink, 2 × 32 KB, allocated at start) | 64 KB |
-| MusicLink state (reassembly, track copies, queues) | ~8 KB |
-| Text sprites (title 208×27, artist/album 208×21, clock 64×14) | 21 KB |
-| Font metrics kept in RAM (bitmaps stay in flash) | 12 KB |
-| JPEGDEC decoder, only while a cover is decoded | 17.5 KB |
-| Font metrics for the waiting screen, only while it is drawn | 6 KB |
-| **Total from this sketch** | **~105 KB, peak ~123 KB** |
+| Artwork buffers (MusicLink, 2 × 24 KB) | 48 KB |
+| Paused-size cover copy (176×176 RGB565) | 62 KB |
+| JPEGDEC object + strip buffer (17 × 220 × RGB888) | 29 KB |
+| Text sprites (220×27 + 220×21) + font metrics | 33 KB |
+| MusicLink state | ~8 KB |
+| **Total from this sketch** | **~180 KB** (all allocated at start: no peaks later) |
 
-NimBLE + the BT controller take roughly 40–60 KB on top of the ~39 KB of static data, so a
-classic ESP32 should keep roughly 80–100 KB free with a cover on screen. The sketch prints
-`[mem] free heap … largest block … lowest ever …` at boot, on connect and on disconnect, so
-you can check the real numbers.
+The cover buffers are allocated before BLE starts (they need one big block each). If less
+than 150 KB is left for BLE + artwork at that point, or less than 40 KB after BLE has started,
+the sketch gives the cover copy back (the animation then decodes every frame: slower, same
+look). The Serial log prints `[mem] free heap … largest block … lowest ever …`
+at boot, after the UI, when ready, on connect / disconnect and after each cover.
 
 ---
 
@@ -380,9 +385,9 @@ Debug logging from the BLE task stores arguments only; `loop()` formats and prin
 | NowPlayingDisplay — flash | 1,090,699 (83 %) | 1,027,975 (78 %) | 1,094,140 (83 %) | 1,206,462 (92 %) |
 | NowPlayingDisplay — RAM | 41,104 (12 %) | 37,416 (11 %) | 27,460 (8 %) | 27,764 (8 %) |
 
-NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 860,724 (65 %) flash / 39,564 RAM;
-`esp32:esp32:esp32` 860,708 (65 %) / 39,564; with backlight PWM + landscape 869,879 (66 %).
-On arduino-esp32 **2.0.17** (`nodemcu-32s`): NowPlayingTFT 870,169 (66 %), SerialMonitor
+NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 881,827 (67 %) flash / 44,368 RAM;
+`esp32:esp32:esp32` 881,811 (67 %) / 44,368; landscape / no backlight / progress / preset 2
+872,720 (66 %). On arduino-esp32 **2.0.17** (`nodemcu-32s`): NowPlayingTFT 883,249 (67 %), SerialMonitor
 620,041 (47 %) — the library and that example also build there (C++11).
 
 Other display presets (CI): 240×320 / 320×240 / round on ESP32-C3 ≈ 1,094,000 (83 %);
@@ -411,8 +416,8 @@ firmware/scripts/ci-build.sh        # install toolchain + compile all examples f
   `MUSICLINK_CI_DIR`, `ARDUINO_DATA_DIR`, `ARDUINO_DOWNLOADS_DIR`, `ARDUINO_USER_DIR`,
   `ESP32_CORE_VERSION`, `NIMBLE_VERSION`, `LOVYANGFX_VERSION`, `TFT_ESPI_VERSION`,
   `JPEGDEC_VERSION`, `FQBNS`, `TFT_FQBNS` (NowPlayingTFT boards: `nodemcu-32s`, `esp32`),
-  `MUSICLINK_CHECK_PRESETS` (also compile every display preset, and NowPlayingTFT with a
-  backlight pin in landscape; default 1), `JOBS`.
+  `MUSICLINK_CHECK_PRESETS` (also compile every display preset, and NowPlayingTFT without a
+  backlight pin, in landscape, with the progress line and panel preset 2; default 1), `JOBS`.
   It works where `downloads.arduino.cc` is unreachable: the core is then installed from a
   local copy of the Espressif index without the upload-only `arduino:dfu-util` dependency,
   and Arduino's `ctags` is built from its GitHub source.

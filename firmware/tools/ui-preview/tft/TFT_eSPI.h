@@ -66,14 +66,18 @@ class TFT_eSPI {
     y += _vpY;
     if (_vpW && (x < _vpX || x >= _vpX + _vpW || y < _vpY || y >= _vpY + _vpH)) return;
     if (x < 0 || y < 0 || x >= _w || y >= _h) return;
-    _fb[y * _w + x] = static_cast<uint16_t>(c);
+    _fb[y * _w + x] = _storeSwapped ? swap16(static_cast<uint16_t>(c)) : static_cast<uint16_t>(c);
   }
   uint16_t readPixel(int32_t x, int32_t y) const {
     x += _vpX;
     y += _vpY;
     if (x < 0 || y < 0 || x >= _w || y >= _h) return 0;
-    return _fb[y * _w + x];
+    return _storeSwapped ? swap16(_fb[y * _w + x]) : _fb[y * _w + x];
   }
+  // panel commands (no-ops on the PC)
+  void writecommand(uint8_t) {}
+  void writedata(uint8_t) {}
+  void invertDisplay(bool) {}
   void drawFastHLine(int32_t x, int32_t y, int32_t w, uint32_t c) {
     for (int32_t i = 0; i < w; ++i) drawPixel(x + i, y, c);
   }
@@ -237,6 +241,9 @@ class TFT_eSPI {
     uint32_t bitmap;
   };
 
+  static uint16_t swap16(uint16_t v) { return static_cast<uint16_t>((v >> 8) | (v << 8)); }
+  bool _storeSwapped = false;  // sprites keep their pixels byte-swapped, as TFT_eSprite does
+
   void resize(int16_t w, int16_t h) {
     _w = w;
     _h = h;
@@ -325,13 +332,18 @@ class TFT_eSPI {
 
 class TFT_eSprite : public TFT_eSPI {
  public:
-  explicit TFT_eSprite(TFT_eSPI* parent) : TFT_eSPI(0, 0), _parent(parent) {}
+  explicit TFT_eSprite(TFT_eSPI* parent) : TFT_eSPI(0, 0), _parent(parent) { _storeSwapped = true; }
   void setColorDepth(int) {}
   void* createSprite(int16_t w, int16_t h) {
     resize(w, h);
     return _fb.data();
   }
-  void pushSprite(int32_t x, int32_t y) { _parent->pushImage(x, y, _w, _h, _fb.data()); }
+  void* getPointer() { return _fb.data(); }
+  void pushSprite(int32_t x, int32_t y) {
+    std::vector<uint16_t> native(_fb.size());
+    for (size_t i = 0; i < _fb.size(); ++i) native[i] = swap16(_fb[i]);
+    _parent->pushImage(x, y, _w, _h, native.data());
+  }
 
  protected:
   bool readBackBlend() const override { return true; }

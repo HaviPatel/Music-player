@@ -22,7 +22,7 @@
 #   TFT_FQBNS                 boards for NowPlayingTFT (classic ESP32 only)
 #                             (default: esp32:esp32:nodemcu-32s esp32:esp32:esp32)
 #   MUSICLINK_CHECK_PRESETS   1 = also build NowPlayingDisplay with every DISPLAY_PRESET and
-#                             NowPlayingTFT with a backlight pin + landscape (default: 1)
+#                             NowPlayingTFT without backlight, landscape, progress (default: 1)
 #   JOBS                      parallel compile jobs per build (default: 0 = all cores)
 #
 # Offline fallback: if the main Arduino package index (downloads.arduino.cc) is not
@@ -217,9 +217,10 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
   done
   compile "NowPlayingDisplay-preset5" "$NP" esp32:esp32:esp32s3 \
     --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
-  # NowPlayingTFT with backlight PWM (pin 22) and landscape: the code paths off by default.
-  compile "NowPlayingTFT-backlight-landscape" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
-    --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=22 -DDISPLAY_ROTATION=1"
+  # NowPlayingTFT's other code paths (the default build covers the backlight on GPIO 33):
+  # no backlight pin, landscape, progress hairline, "deep blacks" panel preset.
+  compile "NowPlayingTFT-landscape-variant" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
+    --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DPANEL_TUNING=2"
 fi
 
 log "summary (default partition scheme: 1,310,720 bytes app / 327,680 bytes DRAM)"

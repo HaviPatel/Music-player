@@ -45,14 +45,12 @@ TEXT_SET = (
     + [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2020, 0x2022, 0x2026,
        0x2030, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2212, 0x266A]
 )
-# Clock: digits, ':', '-', '−' with tabular (fixed-width) digits so the time doesn't wobble.
-TIME_SET = rng(0x30, 0x3A) + [0x2D]
-
 FONTS = [
     # C name, TTF, pixel size, code points, prefer tabular figures
     ("InterSemiBold20", "inter_semibold.ttf", 20, TEXT_SET, False),
     ("InterRegular16", "inter_regular.ttf", 16, TEXT_SET, False),
-    ("InterMedium14Time", "inter_medium.ttf", 14, TIME_SET, True),
+    # For a clock (not used by NowPlayingTFT v2, which shows no times): tabular digits don't wobble.
+    # ("InterMedium14Time", "inter_medium.ttf", 14, rng(0x30, 0x3A) + [0x2D], True),
 ]
 
 TABULAR = {0x30 + i: n + b".tf" for i, n in enumerate(

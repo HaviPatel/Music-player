@@ -1,12 +1,13 @@
 // Host preview of the NowPlayingTFT example: renders the real NowPlayingTFTUI (with the real
-// Inter VLW fonts and JPEGDEC) into the TFT_eSPI stand-in (tft/TFT_eSPI.h), dumps PPMs.
-// Built and driven by render_tft.sh (development aid only).
+// Inter VLW fonts, JPEGDEC and the config.h colour defaults) into the TFT_eSPI stand-in
+// (tft/TFT_eSPI.h), dumps PPMs. Built and driven by render_tft.sh (development aid only).
 //
-//   render_tft W H outprefix artdir     (artdir "-" = only print the art size)
+//   render_tft W H outprefix artdir [progress]     (artdir "-" = only print the art size)
 #include <string>
 #include <vector>
 
 #include "NowPlayingTFTUI.h"
+#include "config.h"
 
 uint32_t g_fakeMillis = 1000;
 
@@ -45,24 +46,34 @@ static void setTrack(MusicLinkTrack& t, uint32_t id, uint32_t dur, const char* t
   snprintf(t.source, sizeof t.source, "Apple Music");
 }
 
+// Runs update() in `step` ms steps for `ms` milliseconds (animations, marquee).
+static void run(NowPlayingTFTUI& ui, uint32_t ms, uint32_t step, uint32_t pos, uint32_t dur) {
+  for (uint32_t t = 0; t < ms; t += step) {
+    g_fakeMillis += step;
+    ui.update(pos + t, dur);
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 5) {
-    fprintf(stderr, "usage: %s W H outprefix artdir|-\n", argv[0]);
+    fprintf(stderr, "usage: %s W H outprefix artdir|- [progress]\n", argv[0]);
     return 2;
   }
   TFT_eSPI tft(static_cast<int16_t>(atoi(argv[1])), static_cast<int16_t>(atoi(argv[2])));
   const std::string out = argv[3], artDir = argv[4];
   NowPlayingTFTUI ui(tft);
-  const uint16_t art = ui.begin();
+  const uint16_t art = ui.begin(argc > 5 ? true : SHOW_PROGRESS != 0);
+  const nptui::Tone tone = {CONTRAST, BLACK_LEVEL, GAMMA, SATURATION};
+  ui.setTone(tone, false);
   printf("%dx%d art=%u\n", tft.width(), tft.height(), art);
   if (artDir == "-") return 0;
 
   ui.setDeviceName("MusicLink-3F2A");
   ui.showWaiting();
+  run(ui, 1400, 50, 0, 0);
   dump(tft, out + "_1waiting.ppm");
-  ui.showConnected();
-  dump(tft, out + "_2connected.ppm");
 
+  ui.showConnected();
   MusicLinkTrack t;
   setTrack(t, 0x51319466, 200040, "Blinding Lights (Extended Version) - Remastered 2024", "The Weeknd", "After Hours");
   ui.setTrack(t);
@@ -75,51 +86,54 @@ int main(int argc, char** argv) {
   a.format = MusicLinkArtFormat::JPEG;
   a.trackId = t.id;
   ui.setArtwork(a);
-  for (int i = 0; i < 40; ++i) {  // let the marquee move (2.5 s pause + ~40 px)
-    g_fakeMillis += 100;
-    ui.update(61500 + (g_fakeMillis - 1000), 200040);
-  }
-  for (int i = 0; i < 40; ++i) {
-    g_fakeMillis += 34;
-    ui.update(61500 + (g_fakeMillis - 1000), 200040);
-  }
-  dump(tft, out + "_3playing.ppm");
+  run(ui, 3600, 40, 61500, 200040);  // marquee: 2.5 s rest, then scrolling
+  dump(tft, out + "_2playing.ppm");
 
-  setTrack(t, 0x1234, 245000, "Caf\xc3\xa9 del Mar \xe2\x80\x94 \xc3\x85ngstr\xc3\xb6m",
-           "Beyonc\xc3\xa9 & Ros\xc3\xa9", "\xc3\x9c" "ber Alles");
+  ui.setPlaying(false);  // shrink
+  run(ui, 120, 120, 65000, 200040);
+  dump(tft, out + "_3shrinking.ppm");
+  run(ui, 600, 100, 65000, 200040);
+  dump(tft, out + "_4paused.ppm");
+
+  ui.setPlaying(true);  // spring back
+  run(ui, 200, 200, 65000, 200040);
+  dump(tft, out + "_5growing.ppm");
+  run(ui, 600, 100, 65000, 200040);
+
+  setTrack(t, 0x1234, 245000, "Caf\xc3\xa9 del Mar \xe2\x80\x94 \xc3\x85ngstr\xc3\xb6m", "Beyonc\xc3\xa9 & Ros\xc3\xa9",
+           "\xc3\x9c" "ber Alles");
   ui.setTrack(t);
-  ui.setPlaying(false);
   auto teal = readFile(artDir + "/teal_" + std::to_string(art) + ".jpg");
   a.data = teal.data();
   a.length = teal.size();
   a.trackId = t.id;
   ui.setArtwork(a);
-  g_fakeMillis += 100;
-  ui.update(30000, 245000);
-  dump(tft, out + "_4paused.ppm");
+  run(ui, 200, 100, 30000, 245000);
+  dump(tft, out + "_6teal.ppm");
 
   setTrack(t, 0x777, 0, "Symphony No. 9 \xe2\x80\x93 Largo", "Anton\xc3\xadn Dvo\xc5\x99\xc3\xa1k",
            "\xc5\x81\xc3\xb3" "d\xc5\xba Philharmonic");
   ui.setTrack(t);
-  ui.setPlaying(true);
   ui.clearArtwork(0x777);
-  g_fakeMillis += 100;
-  ui.update(12000, 0);
-  dump(tft, out + "_5noart.ppm");
+  run(ui, 200, 100, 12000, 0);
+  dump(tft, out + "_7noart.ppm");
 
-  setTrack(t, 0x999, 180000, "\xd0\x9a\xd0\xb8\xd0\xbd\xd0\xbe \xe2\x80\x94 \xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd0\xb0 "
-           "\xd0\xba\xd1\x80\xd0\xbe\xd0\xb2\xd0\xb8", "\xec\x95\x84\xec\x9d\xb4\xec\x9c\xa0 \xf0\x9f\x8e\xb5 Coldplay", "Parachutes");
+  setTrack(t, 0x999, 180000, "\xd0\x9a\xd0\xb8\xd0\xbd\xd0\xbe \xe2\x80\x94 \xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd0\xb0",
+           "\xec\x95\x84\xec\x9d\xb4\xec\x9c\xa0 \xf0\x9f\x8e\xb5 Coldplay", "Parachutes");
   ui.setTrack(t);
   auto yellow = readFile(artDir + "/yellow_" + std::to_string(art) + ".jpg");
   a.data = yellow.data();
   a.length = yellow.size();
   a.trackId = t.id;
   ui.setArtwork(a);
-  g_fakeMillis += 100;
-  ui.update(150000, 180000);
-  dump(tft, out + "_6yellow.ppm");
+  ui.setPlaying(false);
+  run(ui, 800, 100, 150000, 180000);
+  dump(tft, out + "_8yellowpaused.ppm");
 
   ui.showIdle();
-  dump(tft, out + "_7idle.ppm");
+  dump(tft, out + "_9idle.ppm");
+
+  ui.showTestPattern(true, "b170 p1 c1.10 k0.03 g1.05 s1.10");
+  dump(tft, out + "_10test.ppm");
   return 0;
 }
