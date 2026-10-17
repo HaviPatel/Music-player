@@ -13,8 +13,10 @@ import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
+import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaActions
 import com.havi.musiclink.core.model.MediaCommand
 import com.havi.musiclink.core.model.NowPlaying
@@ -39,6 +41,8 @@ class FakeMusicLink(
     stats: LinkStats = sampleStats(),
     logs: List<LogEntry> = sampleLogs(),
     permissions: PermissionStatus = AllGranted,
+    display: DisplaySettings? = DisplaySettings(),
+    lyrics: LyricsStatus = LyricsStatus.SYNCED,
 ) : MusicLinkFacade {
 
     private val nowPlayingState = MutableStateFlow(nowPlaying)
@@ -48,6 +52,8 @@ class FakeMusicLink(
     private val statsState = MutableStateFlow(stats)
     private val logsState = MutableStateFlow(logs)
     private val permissionsState = MutableStateFlow(permissions)
+    private val displayState = MutableStateFlow(display)
+    private val lyricsState = MutableStateFlow(lyrics)
 
     override val nowPlaying: StateFlow<NowPlaying?> = nowPlayingState.asStateFlow()
     override val connection: StateFlow<ConnectionState> = connectionState.asStateFlow()
@@ -56,6 +62,8 @@ class FakeMusicLink(
     override val stats: StateFlow<LinkStats> = statsState.asStateFlow()
     override val logs: StateFlow<List<LogEntry>> = logsState.asStateFlow()
     override val permissions: StateFlow<PermissionStatus> = permissionsState.asStateFlow()
+    override val display: StateFlow<DisplaySettings?> = displayState.asStateFlow()
+    override val lyrics: StateFlow<LyricsStatus> = lyricsState.asStateFlow()
 
     override fun refreshPermissions() = Unit
 
@@ -75,11 +83,13 @@ class FakeMusicLink(
     override fun disconnect() {
         val device = settingsState.value.savedDevice ?: return
         connectionState.value = ConnectionState.Disconnected(device)
+        displayState.value = null
     }
 
     override fun forgetDevice() {
         settingsState.update { it.copy(savedDevice = null) }
         connectionState.value = ConnectionState.Idle
+        displayState.value = null
     }
 
     override fun sendMediaCommand(command: MediaCommand) {
@@ -114,6 +124,10 @@ class FakeMusicLink(
         logsState.value = emptyList()
     }
 
+    override fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) {
+        displayState.update { current -> current?.let(transform) }
+    }
+
     companion object {
         val SampleDevice = BleDevice(address = "24:6F:28:1A:2B:3C", name = "MusicLink-2B3C")
 
@@ -126,7 +140,10 @@ class FakeMusicLink(
             hasDisplay = true,
             hasControls = true,
             jpegQuality = 0,
-            firmwareName = "MusicLink ESP32 1.0",
+            firmwareName = "MusicLink ESP32 1.1",
+            supportsDisplaySettings = true,
+            supportsLyrics = true,
+            maxLyricsBytes = 6_144,
         )
 
         val AllGranted = PermissionStatus(

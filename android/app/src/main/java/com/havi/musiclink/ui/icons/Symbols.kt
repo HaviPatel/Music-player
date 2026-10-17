@@ -432,6 +432,49 @@ object Symbols {
         }
     }
 
+    /** `sun.max.fill` */
+    val SunMaxFill: ImageVector by lazy {
+        symbol("sun.max.fill") {
+            fill("M7.7,12 A4.3,4.3 0 1 1 16.3,12 A4.3,4.3 0 1 1 7.7,12 Z")
+            stroke(
+                "M19.3,12 L21.6,12 M17.16,17.16 L18.79,18.79 M12,19.3 L12,21.6 M6.84,17.16 L5.21,18.79 " +
+                    "M4.7,12 L2.4,12 M6.84,6.84 L5.21,5.21 M12,4.7 L12,2.4 M17.16,6.84 L18.79,5.21",
+                width = 2f,
+            )
+        }
+    }
+
+    /** `sun.min.fill` */
+    val SunMinFill: ImageVector by lazy {
+        symbol("sun.min.fill") {
+            fill("M8.6,12 A3.4,3.4 0 1 1 15.4,12 A3.4,3.4 0 1 1 8.6,12 Z")
+            stroke(
+                "M18.2,12 L18.9,12 M16.38,16.38 L16.88,16.88 M12,18.2 L12,18.9 M7.62,16.38 L7.12,16.88 " +
+                    "M5.8,12 L5.1,12 M7.62,7.62 L7.12,7.12 M12,5.8 L12,5.1 M16.38,7.62 L16.88,7.12",
+                width = 2f,
+            )
+        }
+    }
+
+    /** `display` */
+    val Display: ImageVector by lazy {
+        symbol("display") {
+            stroke("M5,4 H19 A2,2 0 0 1 21,6 V14 A2,2 0 0 1 19,16 H5 A2,2 0 0 1 3,14 V6 A2,2 0 0 1 5,4 Z", width = 1.9f)
+            stroke("M12,16 L12,20 M8.5,20 L15.5,20", width = 1.9f)
+        }
+    }
+
+    /** `quote.bubble.fill`-style lyrics glyph: speech bubble with text lines. */
+    val LyricsBubble: ImageVector by lazy {
+        symbol("text.bubble.fill") {
+            fill(
+                "M6,3.5 H18 A3,3 0 0 1 21,6.5 V14 A3,3 0 0 1 18,17 H11 L6.8,20.4 Q6,21 6,20 V17 " +
+                    "A3,3 0 0 1 3,14 V6.5 A3,3 0 0 1 6,3.5 Z M7,8 V9.6 H17 V8 Z M7,11.2 V12.8 H14 V11.2 Z",
+                evenOdd = true,
+            )
+        }
+    }
+
     /**
      * The Music Link app-icon glyph (eighth note broadcasting radio waves) on the 108 × 108
      * adaptive-icon grid; matches `res/drawable/ic_launcher_foreground.xml`.
