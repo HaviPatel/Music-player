@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.0.0"
+#define MUSICLINK_VERSION "1.1.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 0
+#define MUSICLINK_VERSION_MINOR 1
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -63,6 +63,23 @@ struct MusicLinkArtwork {
   bool valid() const { return data != nullptr && length > 0; }
 };
 
+// v1.1 display settings (PROTOCOL.md §9.2): brightness, contrast/blackLevel/gamma/saturation
+// (x1000), rotation 0-3, mode (0 now playing, 1 lyrics), flags (musiclink::kDisplay* bits).
+using MusicLinkDisplaySettings = musiclink::DisplaySettings;
+using MusicLinkDisplayMode = musiclink::DisplayMode;
+
+// v1.1 lyrics (§9.3) for the current track. The lines themselves are read with
+// MusicLink::lyricsLine() / lyricsLineAt().
+struct MusicLinkLyricsInfo {
+  using State = musiclink::LyricsStore::State;  // None, Loading, Ready, NoLyrics
+  State state = State::None;
+  uint32_t trackId = 0;
+  bool synced = false;     // lines have start times
+  uint16_t lineCount = 0;  // lines stored so far
+  uint16_t announced = 0;  // lines the phone announced
+  uint32_t version = 0;    // changes whenever the lyrics change
+};
+
 struct MusicLinkConfig {
   // Advertised name (max 29 bytes). nullptr/"" -> "MusicLink-XXXX" (last 2 MAC bytes).
   const char* deviceName = nullptr;
@@ -80,6 +97,12 @@ struct MusicLinkConfig {
   bool debug = false;        // log protocol events to Serial (from loop())
   const char* firmwareName = nullptr;  // INFO string; nullptr -> "MusicLink ESP32 <version>"
   bool usePsram = true;      // prefer PSRAM for artwork buffers when available
+  // v1.1: lyrics text budget in bytes (one fixed pool + ~6 bytes per line for 400 lines,
+  // allocated in begin()). 0 = no lyrics (INFO bit 3 off).
+  uint16_t maxLyricsBytes = 8192;
+  // v1.1: the sketch applies SET_DISPLAY (onDisplaySettings) and reports what is in effect
+  // with reportDisplay(). Sets INFO bit 2.
+  bool displaySettings = false;
 };
 
 struct MusicLinkStats {
@@ -105,6 +128,9 @@ class MusicLink {
   using ArtworkCallback = std::function<void(const MusicLinkArtwork& art)>;
   using ArtworkClearedCallback = std::function<void(uint32_t trackId)>;
   using SessionClearedCallback = std::function<void()>;
+  using DisplaySettingsCallback = std::function<void(const MusicLinkDisplaySettings& wanted)>;
+  using LyricsCallback = std::function<void(const MusicLinkLyricsInfo& lyrics)>;
+  using LyricsClearedCallback = std::function<void()>;
 
   MusicLink();
   ~MusicLink();
@@ -134,6 +160,26 @@ class MusicLink {
   void onArtworkCleared(ArtworkClearedCallback cb) { artworkClearedCb_ = std::move(cb); }
   // No player session on the phone (music app closed): show an idle screen.
   void onSessionCleared(SessionClearedCallback cb) { sessionClearedCb_ = std::move(cb); }
+  // v1.1: the phone wants these display settings (already clamped to the §9.2 ranges).
+  // Apply them, then call reportDisplay() with what is actually in effect. Without a
+  // callback the library reports the clamped values back as-is.
+  void onDisplaySettings(DisplaySettingsCallback cb) { displayCb_ = std::move(cb); }
+  // v1.1: lyrics arrived / grew / were declared absent (LYRICS_NONE) for a track.
+  void onLyricsChanged(LyricsCallback cb) { lyricsCb_ = std::move(cb); }
+  // v1.1: lyrics dropped (TRACK for another track, session cleared, disconnect).
+  void onLyricsCleared(LyricsClearedCallback cb) { lyricsClearedCb_ = std::move(cb); }
+
+  // ---- v1.1 display settings / lyrics ----
+  // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and
+  // whenever this is called with a change (the device is the source of truth, §9.2).
+  void reportDisplay(const MusicLinkDisplaySettings& inEffect);
+  MusicLinkLyricsInfo lyricsInfo() const;
+  // Line to highlight at a (live) position: last line with startMs <= positionMs, -1 before
+  // the first line or for unsynced lyrics. Safe across seeks.
+  int lyricsLineAt(uint32_t positionMs) const;
+  // Copies line `index` (NUL-terminated, "" = instrumental gap). False if out of range.
+  bool lyricsLine(int index, char* buf, size_t cap, uint32_t* startMs = nullptr) const;
+  uint32_t lyricsMemoryBytes() const;  // RAM taken by the lyrics store
 
   // ---- commands (return false when not connected / phone not subscribed) ----
   // If the BLE stack is momentarily out of buffers these wait up to ~15 ms and retry.
@@ -180,4 +226,7 @@ class MusicLink {
   ArtworkCallback artworkCb_;
   ArtworkClearedCallback artworkClearedCb_;
   SessionClearedCallback sessionClearedCb_;
+  DisplaySettingsCallback displayCb_;
+  LyricsCallback lyricsCb_;
+  LyricsClearedCallback lyricsClearedCb_;
 };

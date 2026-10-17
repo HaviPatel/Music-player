@@ -45,7 +45,18 @@ constexpr size_t kMaxNameBytes = 29;  // 31-byte scan response - 2 bytes AD head
 constexpr uint16_t kNoConn = BLE_HS_CONN_HANDLE_NONE;
 constexpr int kMaxEventsPerLoop = 16;
 
-enum class EvType : uint8_t { Connected, Disconnected, Track, Playback, ArtReady, ArtCleared, SessionCleared, Resync };
+enum class EvType : uint8_t {
+  Connected,
+  Disconnected,
+  Track,
+  Playback,
+  ArtReady,
+  ArtCleared,
+  SessionCleared,
+  Resync,
+  DisplaySet,  // v1.1 SET_DISPLAY
+  Lyrics,      // v1.1 lyrics store changed
+};
 
 struct Event {
   EvType type;
@@ -109,6 +120,8 @@ const char* evName(EvType t) {
     case EvType::ArtCleared: return "art-cleared";
     case EvType::SessionCleared: return "session-cleared";
     case EvType::Resync: return "resync";
+    case EvType::DisplaySet: return "set-display";
+    case EvType::Lyrics: return "lyrics";
   }
   return "?";
 }
@@ -187,6 +200,14 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   bool rxHasPlayback = false;
   MusicLinkTrack rxTrack;
   MusicLinkPlayback rxPlayback;
+  // v1.1
+  LyricsStore lyrics;           // written by the BLE task, read by loop() (both under the mutex)
+  DisplaySettings rxDisplay;    // last SET_DISPLAY
+  uint32_t rxDisplayVersion = 0;
+  DisplaySettings reported;     // what reportDisplay() said is in effect
+  bool haveReported = false;
+  bool helloSeen = false;       // DISPLAY_STATE goes out after HELLO (§9.2)
+  bool displayDirty = false;    // DISPLAY_STATE still to send
   int8_t pendingIdx = -1;    // completed image waiting for loop()
   int8_t loopOwnedIdx = -1;  // image handed to the sketch
   ArtBeginFrame pendingMeta;
@@ -212,6 +233,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   MusicLinkTrack scratchTrack;  // keeps a 1 KB copy off the stack
   uint32_t seenConnGen = 0, seenSessionGen = 0, seenArtClearGen = 0;
   uint32_t seenTrackVersion = 0, seenPlaybackVersion = 0;
+  uint32_t seenDisplayVersion = 0, seenLyricsVersion = 0;
   bool dispatching = false;
 
   // -------------------------------------------------------------------------
@@ -290,6 +312,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     rxTrack.clear();
     rxPlayback = MusicLinkPlayback();
     pendingIdx = -1;
+    if (lyrics.clear()) pushEventLocked(EvType::Lyrics);
   }
 
   // One device->phone frame, only if connection `gen` is still the current one and the
@@ -362,6 +385,16 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
       const SendResult r = sendSyncRequest(syncPendingGen.load());
       if (r != SendResult::Busy) syncPending = false;
     }
+    // v1.1 DISPLAY_STATE: after HELLO and after every reportDisplay() change. Kept pending
+    // while the phone hasn't subscribed yet or the stack is out of buffers.
+    {
+      Lock l(stateMutex);
+      if (displayDirty && helloSeen && haveReported) {
+        uint8_t f[kDisplayStateFrameSize];
+        const size_t n = encodeDisplayState(f, sizeof f, reported);
+        if (trySend(f, n, connGen.load()) == SendResult::Sent) displayDirty = false;
+      }
+    }
   }
 
   SendResult sendSyncRequest(uint32_t gen) {
@@ -413,6 +446,8 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
       Lock l(stateMutex);
       resetRxModelLocked();
       pendingStatusCount = 0;
+      helloSeen = false;
+      displayDirty = false;
       rxConnected = true;
       ++rxConnGen;
       pushEventLocked(EvType::Connected, rxConnGen);
@@ -492,10 +527,17 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     } else {
       hostLog("%sHELLO v%lu", "", h.protocolVersion);
     }
+    Lock l(stateMutex);
+    helloSeen = true;
+    displayDirty = true;  // loop() sends DISPLAY_STATE (if the sketch reported settings)
   }
 
   void onTrack(const TrackInfo& t) override {
     Lock l(stateMutex);
+    // §9.3: TRACK for a different track clears the lyrics until new ones arrive.
+    if (lyrics.state() != LyricsStore::State::None && lyrics.trackId() != t.id && lyrics.clear()) {
+      pushEventLocked(EvType::Lyrics);
+    }
     rxTrack = t;
     rxHasTrack = true;
     ++rxTrackVersion;
@@ -565,6 +607,28 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   }
 
   void onArtStatus(uint32_t artId, ArtStatus st) override { sendOrQueueStatus(artId, st); }
+
+  void onSetDisplay(const DisplaySettings& ds) override {
+    Lock l(stateMutex);
+    rxDisplay = ds;
+    rxDisplay.clamp();
+    ++rxDisplayVersion;
+    pushEventLocked(EvType::DisplaySet);
+  }
+  void onLyricsBegin(const LyricsBeginFrame& b) override {
+    Lock l(stateMutex);
+    if (!lyrics.ready()) return;
+    if (lyrics.begin(b)) pushEventLocked(EvType::Lyrics);
+  }
+  void onLyricsLines(const LyricsLinesFrame& f) override {
+    Lock l(stateMutex);
+    if (lyrics.addLines(f)) pushEventLocked(EvType::Lyrics);
+  }
+  void onLyricsNone(uint32_t trackId) override {
+    Lock l(stateMutex);
+    if (!lyrics.ready()) return;
+    if (lyrics.setNone(trackId)) pushEventLocked(EvType::Lyrics);
+  }
 };
 
 // ===========================================================================
@@ -639,6 +703,12 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   d->artCapacity = cap;
   d->receiver.configureArt(d->artFormat, cap);
 
+  // ---- v1.1 lyrics store (fixed pools, allocated once) ----
+  if (config.maxLyricsBytes > 0 && !d->lyrics.init(config.maxLyricsBytes)) {
+    Serial.printf("[MusicLink] could not allocate the %u-byte lyrics store; lyrics disabled\n",
+                  static_cast<unsigned>(config.maxLyricsBytes));
+  }
+
   // ---- BLE ----
   if (!NimBLEDevice::init(d->name)) return false;
   NimBLEDevice::setMTU(kPreferredAttMtu);
@@ -660,7 +730,10 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   info.artHeight = config.artHeight;
   info.maxArtBytes = cap;
   info.features = static_cast<uint8_t>((config.hasDisplay ? kFeatureDisplay : 0) |
-                                       (config.hasControls ? kFeatureControls : 0));
+                                       (config.hasControls ? kFeatureControls : 0) |
+                                       (config.displaySettings ? kFeatureDisplaySettings : 0) |
+                                       (d->lyrics.ready() ? kFeatureLyrics : 0));
+  info.maxLyricsBytes = d->lyrics.ready() ? d->lyrics.maxBytes() : 0;
   info.jpegQuality = config.jpegQuality > 100 ? 100 : config.jpegQuality;
   info.firmwareName = d->fwName;
   uint8_t infoBuf[kMaxInfoSize];
@@ -797,6 +870,38 @@ void MusicLink::dispatchEvents() {
     if (d->cfg.debug) Serial.printf("[MusicLink] artwork cleared (track #%08lx)\n", static_cast<unsigned long>(trackId));
     if (artworkClearedCb_) artworkClearedCb_(trackId);
   };
+  auto doDisplaySet = [&]() {
+    DisplaySettings ds;
+    {
+      Lock l(d->stateMutex);
+      if (d->rxDisplayVersion == d->seenDisplayVersion) return;
+      d->seenDisplayVersion = d->rxDisplayVersion;
+      ds = d->rxDisplay;
+    }
+    if (d->cfg.debug) {
+      Serial.printf("[MusicLink] SET_DISPLAY brightness %u, rotation %u, mode %u, flags 0x%02x\n", ds.brightness,
+                    ds.rotation, ds.mode, ds.flags);
+    }
+    if (displayCb_) {
+      displayCb_(ds);
+    } else {
+      reportDisplay(ds);
+    }
+  };
+  auto doLyrics = [&]() {
+    MusicLinkLyricsInfo li = lyricsInfo();
+    if (li.version == d->seenLyricsVersion) return;
+    d->seenLyricsVersion = li.version;
+    if (d->cfg.debug) {
+      Serial.printf("[MusicLink] lyrics state %u, %u/%u lines, track #%08lx\n", static_cast<unsigned>(li.state),
+                    li.lineCount, li.announced, static_cast<unsigned long>(li.trackId));
+    }
+    if (li.state == MusicLinkLyricsInfo::State::None) {
+      if (lyricsClearedCb_) lyricsClearedCb_();
+    } else if (lyricsCb_) {
+      lyricsCb_(li);
+    }
+  };
   auto doSessionCleared = [&]() {
     {
       Lock l(d->stateMutex);
@@ -818,6 +923,8 @@ void MusicLink::dispatchEvents() {
       case EvType::ArtReady: doArtReady(); break;
       case EvType::ArtCleared: doArtCleared(e.arg); break;
       case EvType::SessionCleared: doSessionCleared(); break;
+      case EvType::DisplaySet: doDisplaySet(); break;
+      case EvType::Lyrics: doLyrics(); break;
       case EvType::Resync: {
         // The queue overflowed: replay what was missed from the change counters, in a
         // sensible order (connection, session, art clear, then current state).
@@ -840,7 +947,9 @@ void MusicLink::dispatchEvents() {
           doTrack();
           doPlayback();
           doArtReady();
+          doDisplaySet();
         }
+        doLyrics();
         break;
       }
     }
@@ -868,6 +977,56 @@ bool MusicLink::next() { return sendCommand(MusicLinkCommand::Next); }
 bool MusicLink::previous() { return sendCommand(MusicLinkCommand::Previous); }
 bool MusicLink::seekTo(uint32_t positionMs) {
   return sendCommand(MusicLinkCommand::SeekTo, positionMs > 0x7FFFFFFFu ? 0x7FFFFFFF : static_cast<int32_t>(positionMs));
+}
+
+// ---- v1.1 display settings / lyrics ----
+void MusicLink::reportDisplay(const MusicLinkDisplaySettings& inEffect) {
+  if (impl_ == nullptr) return;
+  Lock l(impl_->stateMutex);
+  if (impl_->haveReported && impl_->reported == inEffect) return;
+  impl_->reported = inEffect;
+  impl_->haveReported = true;
+  impl_->displayDirty = true;  // loop() sends it (once the phone said HELLO)
+}
+
+MusicLinkLyricsInfo MusicLink::lyricsInfo() const {
+  MusicLinkLyricsInfo li;
+  if (impl_ == nullptr) return li;
+  Lock l(impl_->stateMutex);
+  const LyricsStore& st = impl_->lyrics;
+  li.state = st.state();
+  li.trackId = st.trackId();
+  li.synced = st.synced();
+  li.lineCount = st.lineCount();
+  li.announced = st.announced();
+  li.version = st.version();
+  return li;
+}
+
+int MusicLink::lyricsLineAt(uint32_t positionMs) const {
+  if (impl_ == nullptr) return -1;
+  Lock l(impl_->stateMutex);
+  return impl_->lyrics.lineAt(positionMs);
+}
+
+bool MusicLink::lyricsLine(int index, char* buf, size_t cap, uint32_t* startMs) const {
+  if (impl_ == nullptr || buf == nullptr || cap == 0) return false;
+  Lock l(impl_->stateMutex);
+  const LyricsStore& st = impl_->lyrics;
+  if (index < 0 || index >= static_cast<int>(st.lineCount())) {
+    buf[0] = '\0';
+    return false;
+  }
+  const char* t = st.text(static_cast<uint16_t>(index));
+  const size_t n = utf8TruncatedLength(t, cap - 1);
+  memcpy(buf, t, n);
+  buf[n] = '\0';
+  if (startMs != nullptr) *startMs = st.startMs(static_cast<uint16_t>(index));
+  return true;
+}
+
+uint32_t MusicLink::lyricsMemoryBytes() const {
+  return impl_ != nullptr ? static_cast<uint32_t>(impl_->lyrics.memoryBytes()) : 0;
 }
 
 bool MusicLink::requestSync() {

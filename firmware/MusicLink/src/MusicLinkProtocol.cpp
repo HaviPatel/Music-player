@@ -1,6 +1,7 @@
 // MusicLinkProtocol.cpp — portable protocol implementation (see MusicLinkProtocol.h).
 #include "MusicLinkProtocol.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 namespace musiclink {
@@ -254,6 +255,222 @@ bool parseArtClear(const uint8_t* f, size_t len, uint32_t& trackId) {
 bool parseSessionClear(const uint8_t* f, size_t len) { return isType(f, len, FrameType::SessionClear); }
 
 // ---------------------------------------------------------------------------
+// v1.1 §9.2 display settings
+// ---------------------------------------------------------------------------
+namespace {
+template <typename T>
+T clampTo(T v, T lo, T hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+}  // namespace
+
+void DisplaySettings::clamp() {
+  contrast = clampTo<uint16_t>(contrast, 500, 2000);
+  blackLevel = clampTo<uint16_t>(blackLevel, 0, 300);
+  gamma = clampTo<uint16_t>(gamma, 500, 2000);
+  saturation = clampTo<uint16_t>(saturation, 0, 2000);
+  rotation = clampTo<uint8_t>(rotation, 0, 3);
+  mode = clampTo<uint8_t>(mode, 0, 1);
+  flags &= static_cast<uint8_t>(kDisplayLandscapeLyrics | kDisplayShowProgress);
+}
+
+bool DisplaySettings::operator==(const DisplaySettings& o) const {
+  return brightness == o.brightness && contrast == o.contrast && blackLevel == o.blackLevel && gamma == o.gamma &&
+         saturation == o.saturation && rotation == o.rotation && mode == o.mode && flags == o.flags;
+}
+
+bool parseSetDisplay(const uint8_t* f, size_t len, DisplaySettings& out) {
+  if (!isType(f, len, FrameType::SetDisplay) || len < kDisplayStateFrameSize) return false;
+  out.brightness = f[1];
+  out.contrast = rd16(f + 2);
+  out.blackLevel = rd16(f + 4);
+  out.gamma = rd16(f + 6);
+  out.saturation = rd16(f + 8);
+  out.rotation = f[10];
+  out.mode = f[11];
+  out.flags = f[12];
+  return true;
+}
+
+size_t encodeDisplayState(uint8_t* out, size_t cap, const DisplaySettings& s) {
+  if (out == nullptr || cap < kDisplayStateFrameSize) return 0;
+  out[0] = static_cast<uint8_t>(FrameType::DisplayState);
+  out[1] = s.brightness;
+  wr16(out + 2, s.contrast);
+  wr16(out + 4, s.blackLevel);
+  wr16(out + 6, s.gamma);
+  wr16(out + 8, s.saturation);
+  out[10] = s.rotation;
+  out[11] = s.mode;
+  out[12] = s.flags;
+  return kDisplayStateFrameSize;
+}
+
+// ---------------------------------------------------------------------------
+// v1.1 §9.3 lyrics
+// ---------------------------------------------------------------------------
+bool parseLyricsBegin(const uint8_t* f, size_t len, LyricsBeginFrame& out) {
+  if (!isType(f, len, FrameType::LyricsBegin) || len < 8) return false;
+  out.trackId = rd32(f + 1);
+  out.lineCount = rd16(f + 5);
+  out.flags = f[7];
+  return true;
+}
+
+bool parseLyricsLines(const uint8_t* f, size_t len, LyricsLinesFrame& out) {
+  if (!isType(f, len, FrameType::LyricsLines) || len < 8) return false;
+  const uint8_t count = f[7];
+  size_t pos = 8;
+  for (uint8_t i = 0; i < count; ++i) {
+    if (len - pos < 4) return false;
+    pos += 4;
+    if (!skipStr(f, len, pos)) return false;
+  }
+  out.trackId = rd32(f + 1);
+  out.firstIndex = rd16(f + 5);
+  out.count = count;
+  out.lines = f + 8;
+  out.linesLength = pos - 8;  // trailing bytes after the last line are ignored
+  return true;
+}
+
+bool parseLyricsNone(const uint8_t* f, size_t len, uint32_t& trackId) {
+  if (!isType(f, len, FrameType::LyricsNone) || len < 5) return false;
+  trackId = rd32(f + 1);
+  return true;
+}
+
+bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen) {
+  if (f.lines == nullptr || pos + 5 > f.linesLength) return false;
+  const uint8_t* p = f.lines + pos;
+  const uint8_t n = p[4];
+  if (pos + 5 + n > f.linesLength) return false;
+  startMs = rd32(p);
+  text = reinterpret_cast<const char*>(p + 5);
+  textLen = n;
+  pos += 5 + n;
+  return true;
+}
+
+LyricsStore::~LyricsStore() {
+  free(text_);
+  free(starts_);
+  free(offsets_);
+}
+
+bool LyricsStore::init(uint16_t maxBytes, uint16_t maxLines) {
+  if (text_ != nullptr || maxBytes == 0 || maxLines == 0) return text_ != nullptr;
+  poolBytes_ = static_cast<size_t>(maxBytes) + maxLines;  // + one NUL per line
+  text_ = static_cast<char*>(malloc(poolBytes_));
+  starts_ = static_cast<uint32_t*>(malloc(sizeof(uint32_t) * maxLines));
+  offsets_ = static_cast<uint16_t*>(malloc(sizeof(uint16_t) * maxLines));
+  if (text_ == nullptr || starts_ == nullptr || offsets_ == nullptr || poolBytes_ > 0xFFFF) {
+    free(text_);
+    free(starts_);
+    free(offsets_);
+    text_ = nullptr;
+    starts_ = nullptr;
+    offsets_ = nullptr;
+    poolBytes_ = 0;
+    return false;
+  }
+  maxBytes_ = maxBytes;
+  maxLines_ = maxLines;
+  return true;
+}
+
+size_t LyricsStore::memoryBytes() const {
+  return text_ == nullptr ? 0 : poolBytes_ + (sizeof(uint32_t) + sizeof(uint16_t)) * maxLines_;
+}
+
+bool LyricsStore::reset(State st, uint32_t trackId) {
+  const bool changed = state_ != st || trackId_ != trackId || count_ != 0;
+  state_ = st;
+  trackId_ = trackId;
+  count_ = 0;
+  announced_ = 0;
+  used_ = 0;
+  textBytes_ = 0;
+  synced_ = false;
+  if (changed) ++version_;
+  return changed;
+}
+
+bool LyricsStore::clear() { return reset(State::None, 0); }
+
+bool LyricsStore::begin(const LyricsBeginFrame& b) {
+  reset(State::Loading, b.trackId);
+  synced_ = (b.flags & kLyricsSynced) != 0;
+  announced_ = b.lineCount;
+  if (announced_ == 0) state_ = State::Ready;
+  ++version_;
+  return true;
+}
+
+bool LyricsStore::addLines(const LyricsLinesFrame& f) {
+  if (state_ != State::Loading || f.trackId != trackId_ || text_ == nullptr) return false;
+  bool changed = false;
+  size_t pos = 0;
+  uint32_t start = 0;
+  const char* txt = nullptr;
+  uint8_t n = 0;
+  uint16_t index = f.firstIndex;
+  while (nextLyricsLine(f, pos, start, txt, n)) {
+    const uint16_t i = index++;
+    if (i != count_) continue;  // lines must arrive in order; repeats / gaps are skipped
+    if (count_ >= maxLines_ || count_ >= announced_) break;
+    size_t len = n;
+    if (len > kMaxLyricsLineBytes) len = kMaxLyricsLineBytes;  // phone already truncates (§9.4)
+    while (len > 0 && len < n && (static_cast<uint8_t>(txt[len]) & 0xC0u) == 0x80u) --len;  // code point
+    if (textBytes_ + len > maxBytes_ || used_ + len + 1 > poolBytes_) {
+      announced_ = count_;  // over budget: keep what fits, the rest is dropped
+      break;
+    }
+    memcpy(text_ + used_, txt, len);
+    for (size_t k = 0; k < len; ++k)
+      if (text_[used_ + k] == '\0') text_[used_ + k] = ' ';  // never U+0000 (§3), be safe
+    text_[used_ + len] = '\0';
+    offsets_[count_] = static_cast<uint16_t>(used_);
+    starts_[count_] = start;
+    used_ += len + 1;
+    textBytes_ += len;
+    ++count_;
+    changed = true;
+  }
+  if (count_ >= announced_ && state_ == State::Loading) {
+    state_ = State::Ready;
+    changed = true;
+  }
+  if (changed) ++version_;
+  return changed;
+}
+
+bool LyricsStore::setNone(uint32_t trackId) {
+  const bool changed = reset(State::NoLyrics, trackId);
+  return changed;
+}
+
+const char* LyricsStore::text(uint16_t i) const { return i < count_ ? text_ + offsets_[i] : ""; }
+
+uint32_t LyricsStore::startMs(uint16_t i) const { return i < count_ ? starts_[i] : kLyricsUnsynced; }
+
+int LyricsStore::lineAt(uint32_t positionMs) const {
+  if (!synced_ || count_ == 0) return -1;
+  // last i with starts_[i] <= positionMs (unsynced entries count as "later")
+  int lo = 0, hi = static_cast<int>(count_) - 1, best = -1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    if (starts_[mid] != kLyricsUnsynced && starts_[mid] <= positionMs) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
 // Encoders
 // ---------------------------------------------------------------------------
 size_t encodeCommand(uint8_t* out, size_t cap, Command cmd, int32_t arg) {
@@ -281,7 +498,7 @@ size_t encodeSyncRequest(uint8_t* out, size_t cap) {
 size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   const char* name = info.firmwareName != nullptr ? info.firmwareName : "";
   const size_t n = utf8TruncatedLength(name, kMaxStringBytes);
-  const size_t total = 12 + 1 + n;
+  const size_t total = 12 + 1 + n + (info.maxLyricsBytes > 0 ? 2 : 0);
   if (out == nullptr || cap < total) return 0;
   out[0] = info.protocolVersion;
   out[1] = static_cast<uint8_t>(info.artFormat);
@@ -292,6 +509,7 @@ size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   out[11] = info.jpegQuality;
   out[12] = static_cast<uint8_t>(n);
   memcpy(out + 13, name, n);
+  if (info.maxLyricsBytes > 0) wr16(out + 13 + n, info.maxLyricsBytes);
   return total;
 }
 
@@ -460,6 +678,26 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
       abortArt(true);
       listener_.onSessionCleared();
       break;
+    case FrameType::SetDisplay: {
+      DisplaySettings ds;
+      if ((ok = parseSetDisplay(f, len, ds))) listener_.onSetDisplay(ds);
+      break;
+    }
+    case FrameType::LyricsBegin: {
+      LyricsBeginFrame b;
+      if ((ok = parseLyricsBegin(f, len, b))) listener_.onLyricsBegin(b);
+      break;
+    }
+    case FrameType::LyricsLines: {
+      LyricsLinesFrame l;
+      if ((ok = parseLyricsLines(f, len, l))) listener_.onLyricsLines(l);
+      break;
+    }
+    case FrameType::LyricsNone: {
+      uint32_t tid = 0;
+      if ((ok = parseLyricsNone(f, len, tid))) listener_.onLyricsNone(tid);
+      break;
+    }
     default:
       ++stats_.unknownFrames;  // unknown (or device->phone) type: ignore (§3)
       break;

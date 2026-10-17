@@ -1,4 +1,4 @@
-// MusicLinkProtocol.h — portable implementation of the MusicLink BLE protocol v1.
+// MusicLinkProtocol.h — portable implementation of the MusicLink BLE protocol v1 (+ v1.1 §9).
 //
 // This file and MusicLinkProtocol.cpp contain NO Arduino / ESP-IDF / NimBLE code and
 // compile on any C++17 host. They implement everything in docs/PROTOCOL.md that does
@@ -9,6 +9,7 @@
 //   * frame parsers (phone -> device) and encoders (device -> phone, INFO)  §3, §4
 //   * the artwork transfer state machine (ART_BEGIN/CHUNK/END)  §5
 //   * position extrapolation                                    §3.1
+//   * display settings (SET_DISPLAY / DISPLAY_STATE) and lyrics (LYRICS_*), v1.1  §9
 //
 // The BLE glue (MusicLink.h/.cpp) feeds GATT writes into musiclink::Receiver and sends
 // whatever it is told to send. Host unit tests (firmware/test) exercise this layer
@@ -53,9 +54,14 @@ enum class FrameType : uint8_t {
   ArtEnd = 0x22,
   ArtClear = 0x23,
   SessionClear = 0x30,
+  SetDisplay = 0x40,   // v1.1 §9.2
+  LyricsBegin = 0x50,  // v1.1 §9.3
+  LyricsLines = 0x51,
+  LyricsNone = 0x52,
   Command = 0x80,
   ArtStatus = 0x81,
   SyncRequest = 0x82,
+  DisplayState = 0x83,  // v1.1 §9.2
 };
 
 enum class PlayState : uint8_t { Stopped = 0, Playing = 1, Paused = 2, Buffering = 3 };
@@ -83,7 +89,12 @@ enum class ArtStatus : uint8_t {
 enum class ArtFormat : uint8_t { None = 0, Jpeg = 1, Rgb565 = 2 };
 
 // INFO.features bits.
-enum FeatureBits : uint8_t { kFeatureDisplay = 1u << 0, kFeatureControls = 1u << 1 };
+enum FeatureBits : uint8_t {
+  kFeatureDisplay = 1u << 0,
+  kFeatureControls = 1u << 1,
+  kFeatureDisplaySettings = 1u << 2,  // v1.1: SET_DISPLAY / DISPLAY_STATE
+  kFeatureLyrics = 1u << 3,           // v1.1: LYRICS_* (INFO carries maxLyricsBytes)
+};
 
 const char* toString(PlayState s);
 const char* toString(ArtStatus s);
@@ -172,13 +183,133 @@ bool parseArtClear(const uint8_t* frame, size_t len, uint32_t& trackId);
 bool parseSessionClear(const uint8_t* frame, size_t len);
 
 // ---------------------------------------------------------------------------
+// v1.1 §9.2 display settings
+// ---------------------------------------------------------------------------
+enum class DisplayMode : uint8_t { NowPlaying = 0, Lyrics = 1 };
+enum DisplayFlagBits : uint8_t {
+  kDisplayLandscapeLyrics = 1u << 0,  // lyrics beside the cover in landscape now-playing
+  kDisplayShowProgress = 1u << 1,
+};
+constexpr size_t kDisplaySettingsSize = 12;
+
+struct DisplaySettings {
+  uint8_t brightness = 170;     // backlight 0..255
+  uint16_t contrast = 1000;     // x1000, 500..2000
+  uint16_t blackLevel = 0;      // x1000, 0..300
+  uint16_t gamma = 1000;        // x1000, 500..2000
+  uint16_t saturation = 1000;   // x1000, 0..2000
+  uint8_t rotation = 0;         // 0 portrait, 1 landscape, 2 portrait flipped, 3 landscape flipped
+  uint8_t mode = 0;             // DisplayMode
+  uint8_t flags = 0;            // DisplayFlagBits
+
+  // Brings every field into its range (§9.2: the device clamps).
+  void clamp();
+  bool operator==(const DisplaySettings& o) const;
+  bool operator!=(const DisplaySettings& o) const { return !(*this == o); }
+};
+
+// SET_DISPLAY (phone -> device). Out-of-range values are returned as received; call clamp().
+bool parseSetDisplay(const uint8_t* frame, size_t len, DisplaySettings& out);
+constexpr size_t kDisplayStateFrameSize = 1 + kDisplaySettingsSize;
+size_t encodeDisplayState(uint8_t* out, size_t cap, const DisplaySettings& s);
+
+// ---------------------------------------------------------------------------
+// v1.1 §9.3 lyrics
+// ---------------------------------------------------------------------------
+constexpr uint32_t kLyricsUnsynced = 0xFFFFFFFFu;  // startMs of an unsynced line
+constexpr size_t kMaxLyricsLineBytes = 120;
+constexpr uint16_t kMaxLyricsLines = 400;
+enum LyricsFlagBits : uint8_t { kLyricsSynced = 1u << 0 };
+
+struct LyricsBeginFrame {
+  uint32_t trackId = 0;
+  uint16_t lineCount = 0;
+  uint8_t flags = 0;  // LyricsFlagBits
+};
+
+// LYRICS_LINES: the lines stay in the frame; walk them with nextLyricsLine().
+struct LyricsLinesFrame {
+  uint32_t trackId = 0;
+  uint16_t firstIndex = 0;
+  uint8_t count = 0;
+  const uint8_t* lines = nullptr;  // count x (startMs u32, text str), validated
+  size_t linesLength = 0;
+};
+
+bool parseLyricsBegin(const uint8_t* frame, size_t len, LyricsBeginFrame& out);
+// Fails unless all `count` lines are present and well-formed.
+bool parseLyricsLines(const uint8_t* frame, size_t len, LyricsLinesFrame& out);
+bool parseLyricsNone(const uint8_t* frame, size_t len, uint32_t& trackId);
+// Iterates the lines of a parsed LYRICS_LINES frame: start with pos = 0. `text` is NOT
+// NUL-terminated (textLen bytes).
+bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen);
+
+// Fixed-size lyrics storage for one track (no allocation after init()). Text is kept
+// NUL-terminated in one pool; lines beyond the byte or line budget are dropped.
+class LyricsStore {
+ public:
+  enum class State : uint8_t {
+    None,     // nothing known for the current track yet
+    Loading,  // LYRICS_BEGIN seen, lines still arriving
+    Ready,    // all announced lines received
+    NoLyrics, // LYRICS_NONE
+  };
+
+  LyricsStore() = default;
+  ~LyricsStore();
+  LyricsStore(const LyricsStore&) = delete;
+  LyricsStore& operator=(const LyricsStore&) = delete;
+
+  // Allocates the pools once: maxBytes of text (+ one NUL per line) and maxLines entries.
+  bool init(uint16_t maxBytes, uint16_t maxLines = kMaxLyricsLines);
+  bool ready() const { return text_ != nullptr; }
+  uint16_t maxBytes() const { return maxBytes_; }
+  size_t memoryBytes() const;
+
+  // All of these return true if the stored lyrics changed.
+  bool clear();                                // e.g. TRACK for another track
+  bool begin(const LyricsBeginFrame& b);       // replaces everything
+  bool addLines(const LyricsLinesFrame& f);    // ignored for another trackId
+  bool setNone(uint32_t trackId);
+
+  State state() const { return state_; }
+  uint32_t trackId() const { return trackId_; }
+  bool synced() const { return synced_; }
+  uint16_t lineCount() const { return count_; }       // lines stored (in order, from 0)
+  uint16_t announced() const { return announced_; }   // LYRICS_BEGIN lineCount
+  uint32_t version() const { return version_; }        // +1 on every change
+  const char* text(uint16_t i) const;                  // "" for an instrumental gap
+  uint32_t startMs(uint16_t i) const;                  // kLyricsUnsynced for unsynced lyrics
+  // Index of the line to highlight at positionMs: the last line whose startMs <=
+  // positionMs (binary search, so seeks work both ways), -1 before the first line or when
+  // there are no synced lines.
+  int lineAt(uint32_t positionMs) const;
+
+ private:
+  bool reset(State st, uint32_t trackId);
+
+  char* text_ = nullptr;
+  uint32_t* starts_ = nullptr;
+  uint16_t* offsets_ = nullptr;
+  uint16_t maxBytes_ = 0, maxLines_ = 0;
+  size_t poolBytes_ = 0;
+  size_t used_ = 0;  // pool bytes used (text + NULs)
+  size_t textBytes_ = 0;  // text bytes only (budget = maxBytes_)
+  uint16_t count_ = 0, announced_ = 0;
+  uint32_t trackId_ = 0;
+  bool synced_ = false;
+  State state_ = State::None;
+  uint32_t version_ = 0;
+};
+
+// ---------------------------------------------------------------------------
 // Frames (device -> phone) and INFO. Each returns the encoded length, or 0 if `cap`
 // is too small.
 // ---------------------------------------------------------------------------
 constexpr size_t kCommandFrameSize = 6;
 constexpr size_t kArtStatusFrameSize = 6;
 constexpr size_t kSyncRequestFrameSize = 1;
-constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes;
+constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2;
 
 size_t encodeCommand(uint8_t* out, size_t cap, Command cmd, int32_t arg = 0);
 size_t encodeArtStatus(uint8_t* out, size_t cap, uint32_t artId, ArtStatus status);
@@ -193,6 +324,7 @@ struct DeviceInfo {
   uint8_t features = 0;     // FeatureBits
   uint8_t jpegQuality = 0;  // 1..100, 0 = phone decides
   const char* firmwareName = "MusicLink ESP32";  // truncated to 255 bytes on a code point
+  uint16_t maxLyricsBytes = 0;  // v1.1: appended after the name when > 0 (§9.1)
 };
 size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info);
 
@@ -300,6 +432,12 @@ class ReceiverListener {
   virtual void onArtComplete(const ArtBeginFrame& /*begin*/, const uint8_t* /*data*/) {}
   // Send ART_STATUS(artId, status) to the phone.
   virtual void onArtStatus(uint32_t /*artId*/, ArtStatus /*status*/) {}
+
+  // v1.1 §9: settings as received (not clamped yet) and the lyrics frames.
+  virtual void onSetDisplay(const DisplaySettings&) {}
+  virtual void onLyricsBegin(const LyricsBeginFrame&) {}
+  virtual void onLyricsLines(const LyricsLinesFrame&) {}
+  virtual void onLyricsNone(uint32_t /*trackId*/) {}
 };
 
 class Receiver {

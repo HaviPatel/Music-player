@@ -253,6 +253,30 @@ struct Recorder : ReceiverListener {
     artData.assign(data, data + b.size);
     events.push_back("art_complete");
   }
+  DisplaySettings display;
+  LyricsBeginFrame lyricsBegin;
+  std::vector<std::pair<uint32_t, std::string>> lyricLines;
+  uint32_t lyricsNoneTrack = 0;
+  void onSetDisplay(const DisplaySettings& d) override {
+    display = d;
+    events.push_back("set_display");
+  }
+  void onLyricsBegin(const LyricsBeginFrame& b) override {
+    lyricsBegin = b;
+    events.push_back("lyrics_begin");
+  }
+  void onLyricsLines(const LyricsLinesFrame& f) override {
+    size_t pos = 0;
+    uint32_t start = 0;
+    const char* t = nullptr;
+    uint8_t n = 0;
+    while (nextLyricsLine(f, pos, start, t, n)) lyricLines.emplace_back(start, std::string(t, n));
+    events.push_back("lyrics_lines");
+  }
+  void onLyricsNone(uint32_t tid) override {
+    lyricsNoneTrack = tid;
+    events.push_back("lyrics_none");
+  }
   void onArtStatus(uint32_t id, ArtStatus st) override {
     statuses.emplace_back(id, st);
     events.push_back(std::string("status:") + toString(st));
@@ -1050,6 +1074,220 @@ TEST(position_extrapolation) {
   // a paused position beyond the duration is still clamped
   pb.positionMs = 300000;
   CHECK_EQ(extrapolatePositionMs(pb, 0, 0, 200040), 200040u);
+}
+
+
+// ---------------------------------------------------------------------------
+// v1.1 §9: display settings, lyrics, INFO additions
+// ---------------------------------------------------------------------------
+TEST(v11_set_display_and_display_state) {
+  const Bytes f = frameVec("set_display");
+  DisplaySettings d;
+  CHECK(parseSetDisplay(f.data(), f.size(), d));
+  CHECK_EQ(d.brightness, 170);
+  CHECK_EQ(d.contrast, 1100);
+  CHECK_EQ(d.blackLevel, 30);
+  CHECK_EQ(d.gamma, 1050);
+  CHECK_EQ(d.saturation, 1100);
+  CHECK_EQ(d.rotation, 1);
+  CHECK_EQ(d.mode, 1);
+  CHECK_EQ(d.flags, kDisplayLandscapeLyrics);
+  // DISPLAY_STATE vector: same tone values, portrait, now-playing, progress on.
+  d.rotation = 0;
+  d.mode = 0;
+  d.flags = kDisplayShowProgress;
+  uint8_t buf[kDisplayStateFrameSize];
+  const size_t n = encodeDisplayState(buf, sizeof buf, d);
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("display_state"));
+  CHECK_EQ(encodeDisplayState(buf, n - 1, d), 0u);
+  // short frame rejected, trailing bytes ignored, wrong type rejected
+  DisplaySettings untouched;
+  CHECK(!parseSetDisplay(f.data(), f.size() - 1, untouched));
+  CHECK_EQ(untouched.contrast, 1000);
+  Bytes longer = f;
+  longer.push_back(0x99);
+  CHECK(parseSetDisplay(longer.data(), longer.size(), untouched));
+  const Bytes ds = frameVec("display_state");
+  CHECK(!parseSetDisplay(ds.data(), ds.size(), untouched));
+}
+
+TEST(v11_display_settings_clamp) {
+  DisplaySettings d;
+  d.brightness = 255;
+  d.contrast = 100;
+  d.blackLevel = 999;
+  d.gamma = 5000;
+  d.saturation = 3000;
+  d.rotation = 7;
+  d.mode = 9;
+  d.flags = 0xFF;
+  d.clamp();
+  CHECK_EQ(d.brightness, 255);
+  CHECK_EQ(d.contrast, 500);
+  CHECK_EQ(d.blackLevel, 300);
+  CHECK_EQ(d.gamma, 2000);
+  CHECK_EQ(d.saturation, 2000);
+  CHECK_EQ(d.rotation, 3);
+  CHECK_EQ(d.mode, 1);
+  CHECK_EQ(d.flags, kDisplayLandscapeLyrics | kDisplayShowProgress);
+  DisplaySettings e = d;
+  CHECK(e == d);
+  e.flags = 0;
+  CHECK(e != d);
+}
+
+TEST(v11_lyrics_frames) {
+  const uint32_t tid = VU32("track_id.id");
+  LyricsBeginFrame b;
+  const Bytes fb = frameVec("lyrics_begin");
+  CHECK(parseLyricsBegin(fb.data(), fb.size(), b));
+  CHECK_EQ(b.trackId, tid);
+  CHECK_EQ(b.lineCount, 3);
+  CHECK_EQ(b.flags, kLyricsSynced);
+
+  const Bytes fl = frameVec("lyrics_lines");
+  LyricsLinesFrame l;
+  CHECK(parseLyricsLines(fl.data(), fl.size(), l));
+  CHECK_EQ(l.trackId, tid);
+  CHECK_EQ(l.firstIndex, 0);
+  CHECK_EQ(l.count, 3);
+  size_t pos = 0;
+  uint32_t start = 0;
+  const char* t = nullptr;
+  uint8_t n = 0;
+  std::vector<std::pair<uint32_t, std::string>> lines;
+  while (nextLyricsLine(l, pos, start, t, n)) lines.emplace_back(start, std::string(t, n));
+  CHECK_EQ(lines.size(), 3u);
+  if (lines.size() == 3) {
+    CHECK_EQ(lines[0].first, 12000u);
+    CHECK_STR(lines[0].second.c_str(), "I've been tryna call");
+    CHECK_EQ(lines[1].first, 15500u);
+    CHECK_STR(lines[1].second.c_str(), "");  // instrumental gap
+    CHECK_EQ(lines[2].first, 17250u);
+    CHECK_STR(lines[2].second.c_str(), "Caf\xc3\xa9 \xe2\x98\x95 \xe6\x97\xa5\xe6\x9c\xac");
+  }
+  // a truncated line list is malformed; trailing bytes are fine
+  LyricsLinesFrame bad;
+  CHECK(!parseLyricsLines(fl.data(), fl.size() - 1, bad));
+  Bytes longer = fl;
+  longer.push_back(0x00);
+  CHECK(parseLyricsLines(longer.data(), longer.size(), bad));
+
+  const Bytes fu = frameVec("lyrics_lines_unsynced");
+  CHECK(parseLyricsLines(fu.data(), fu.size(), l));
+  pos = 0;
+  CHECK(nextLyricsLine(l, pos, start, t, n));
+  CHECK_EQ(start, kLyricsUnsynced);
+  CHECK_STR(std::string(t, n).c_str(), "Plain line");
+
+  uint32_t none = 0;
+  const Bytes fn = frameVec("lyrics_none");
+  CHECK(parseLyricsNone(fn.data(), fn.size(), none));
+  CHECK_EQ(none, tid);
+  CHECK(!parseLyricsNone(fn.data(), 4, none));
+}
+
+TEST(v11_receiver_dispatches_new_frames) {
+  Recorder rec;
+  Receiver rx(rec);
+  rx.configureArt(ArtFormat::Jpeg, 32768);
+  feedFrames(rx, {frameVec("set_display"), frameVec("lyrics_begin"), frameVec("lyrics_lines"), frameVec("lyrics_none"),
+                  frameVec("display_state")});  // DISPLAY_STATE is device->phone: ignored
+  CHECK(rec.events.size() == 4u);
+  if (rec.events.size() == 4u) {
+    CHECK_STR(rec.events[0].c_str(), "set_display");
+    CHECK_STR(rec.events[1].c_str(), "lyrics_begin");
+    CHECK_STR(rec.events[2].c_str(), "lyrics_lines");
+    CHECK_STR(rec.events[3].c_str(), "lyrics_none");
+  }
+  CHECK_EQ(rec.display.gamma, 1050);
+  CHECK_EQ(rec.lyricLines.size(), 3u);
+  CHECK_EQ(rx.stats().unknownFrames, 1u);
+}
+
+TEST(v11_info_with_lyrics) {
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics;
+  info.jpegQuality = 0;
+  info.firmwareName = "MusicLink C3 1.1";
+  info.maxLyricsBytes = 8192;
+  uint8_t buf[kMaxInfoSize];
+  const size_t n = encodeInfo(buf, sizeof buf, info);
+  CHECK_BYTES(Bytes(buf, buf + n), VB("info_example_v11"));
+  CHECK_EQ(encodeInfo(buf, n - 1, info), 0u);
+}
+
+TEST(v11_lyrics_store) {
+  const uint32_t tid = VU32("track_id.id");
+  LyricsStore st;
+  CHECK(st.init(64, 8));
+  CHECK(st.state() == LyricsStore::State::None);
+  CHECK_EQ(st.lineAt(1000), -1);
+  LyricsBeginFrame b;
+  const Bytes fb = frameVec("lyrics_begin");
+  CHECK(parseLyricsBegin(fb.data(), fb.size(), b));
+  CHECK(st.begin(b));
+  CHECK(st.state() == LyricsStore::State::Loading);
+  LyricsLinesFrame l;
+  const Bytes fl = frameVec("lyrics_lines");
+  CHECK(parseLyricsLines(fl.data(), fl.size(), l));
+  // lines for another track are ignored
+  LyricsLinesFrame other = l;
+  other.trackId = tid + 1;
+  CHECK(!st.addLines(other));
+  CHECK(st.addLines(l));
+  CHECK(st.state() == LyricsStore::State::Ready);
+  CHECK_EQ(st.lineCount(), 3);
+  CHECK(st.synced());
+  CHECK_STR(st.text(0), "I've been tryna call");
+  CHECK_STR(st.text(1), "");
+  CHECK_STR(st.text(99), "");
+  // highlight: seek-safe binary search
+  CHECK_EQ(st.lineAt(0), -1);
+  CHECK_EQ(st.lineAt(11999), -1);
+  CHECK_EQ(st.lineAt(12000), 0);
+  CHECK_EQ(st.lineAt(16000), 1);
+  CHECK_EQ(st.lineAt(17250), 2);
+  CHECK_EQ(st.lineAt(999999), 2);
+  CHECK_EQ(st.lineAt(13000), 0);  // seek backwards
+  // a repeat of the same frame changes nothing
+  const uint32_t v = st.version();
+  CHECK(!st.addLines(l));
+  CHECK_EQ(st.version(), v);
+  // budget: 64 bytes of text keeps only what fits, never splits a code point
+  LyricsStore small;
+  CHECK(small.init(25, 8));
+  CHECK(small.begin(b));
+  small.addLines(l);  // 20 + 0 bytes fit, the 15-byte third line doesn't
+  CHECK_EQ(small.lineCount(), 2);
+  CHECK(small.state() == LyricsStore::State::Ready);
+  // LYRICS_NONE and clear
+  CHECK(st.setNone(tid));
+  CHECK(st.state() == LyricsStore::State::NoLyrics);
+  CHECK_EQ(st.lineCount(), 0);
+  CHECK(st.clear());
+  CHECK(st.state() == LyricsStore::State::None);
+  CHECK(!st.clear());
+  // unsynced lyrics: lineAt is -1 (the UI paces them by duration)
+  LyricsBeginFrame ub;
+  ub.trackId = tid;
+  ub.lineCount = 1;
+  ub.flags = 0;
+  CHECK(st.begin(ub));
+  const Bytes fu = frameVec("lyrics_lines_unsynced");
+  CHECK(parseLyricsLines(fu.data(), fu.size(), l));
+  CHECK(st.addLines(l));
+  CHECK(!st.synced());
+  CHECK_EQ(st.lineAt(50000), -1);
+  CHECK_STR(st.text(0), "Plain line");
+  // uninitialised store accepts nothing
+  LyricsStore none;
+  CHECK(none.begin(ub));
+  CHECK(!none.addLines(l));
 }
 
 // ---------------------------------------------------------------------------
