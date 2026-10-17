@@ -94,6 +94,11 @@ internal fun frameName(type: Int): String = when (type) {
     FrameType.COMMAND -> "COMMAND"
     FrameType.ART_STATUS -> "ART_STATUS"
     FrameType.SYNC_REQUEST -> "SYNC_REQUEST"
+    FrameType.SET_DISPLAY -> "SET_DISPLAY"
+    FrameType.LYRICS_BEGIN -> "LYRICS_BEGIN"
+    FrameType.LYRICS_LINES -> "LYRICS_LINES"
+    FrameType.LYRICS_NONE -> "LYRICS_NONE"
+    FrameType.DISPLAY_STATE -> "DISPLAY_STATE"
     else -> "0x%02x".format(type)
 }
 
@@ -105,6 +110,7 @@ internal fun messageJson(m: DeviceMessage): Map<String, Any?> = when (m) {
     is DeviceMessage.Command -> mapOf("type" to "COMMAND", "code" to m.code, "arg" to m.arg)
     is DeviceMessage.ArtStatus -> mapOf("type" to "ART_STATUS", "artId" to m.artId, "code" to m.code)
     DeviceMessage.SyncRequest -> mapOf("type" to "SYNC_REQUEST")
+    is DeviceMessage.DisplayState -> mapOf("type" to "DISPLAY_STATE")
 }
 
 // ---------------------------------------------------------------------------------------------
