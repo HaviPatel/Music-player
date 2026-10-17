@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders the NowPlayingTFT UI (TFT_eSPI + Inter fonts) on the PC: portrait 240x320 and
+# Renders the shared NowPlayingTFT / NowPlayingC3 UI (Inter fonts) on the PC: portrait 240x320 and
 # landscape 320x240 (with the SHOW_PROGRESS hairline).
 #
 #   firmware/tools/ui-preview/render_tft.sh [outdir]
@@ -39,5 +39,7 @@ done
 echo "wrote $OUT/tft-portrait*.png and $OUT/tft-landscape*.png"
 if [[ "${UPDATE_README_IMAGE:-0}" == "1" ]]; then
   cp "$OUT/tft-portrait-main.png" "$FW/MusicLink/extras/preview/tft-preview.png"
-  echo "updated firmware/MusicLink/extras/preview/tft-preview.png"
+  # NowPlayingC3 (ST7789 240x320) runs the same UI code at the same size
+  cp "$OUT/tft-portrait-main.png" "$FW/MusicLink/extras/preview/c3-preview.png"
+  echo "updated firmware/MusicLink/extras/preview/tft-preview.png and c3-preview.png"
 fi

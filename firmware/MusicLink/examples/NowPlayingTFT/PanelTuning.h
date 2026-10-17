@@ -1,20 +1,7 @@
-// Tuning.h — Serial-tunable settings and the ILI9341 panel tuning presets (NowPlayingTFT).
-// (In a header because the Arduino IDE would put its function prototypes above these types.)
+// PanelTuning.h — ILI9341 panel tuning presets for NowPlayingTFT (PANEL_TUNING / Serial "p").
 #pragma once
 
-#include "NowPlayingTFTUI.h"
-
-// Settings that can be changed over Serial (defaults from config.h).
-struct Settings {
-  uint8_t backlight;
-  uint8_t panel;
-  nptui::Tone tone;
-};
-
-static bool sameSettings(const Settings& a, const Settings& b) {
-  return a.backlight == b.backlight && a.panel == b.panel && a.tone.contrast == b.tone.contrast &&
-         a.tone.black == b.tone.black && a.tone.gamma == b.tone.gamma && a.tone.saturation == b.tone.saturation;
-}
+#include <TFT_eSPI.h>
 
 // ---------------------------------------------------------------------------
 // Panel tuning. TFT_eSPI's ILI9341_2 init (needed for this panel) loads low drive voltages and

@@ -1,4 +1,4 @@
-// Host preview of the NowPlayingTFT example: renders the real NowPlayingTFTUI (with the real
+// Host preview of the NowPlayingTFT / NowPlayingC3 examples: renders the real shared NowPlayingUI (with the real
 // Inter VLW fonts, JPEGDEC and the config.h colour defaults) into the TFT_eSPI stand-in
 // (tft/TFT_eSPI.h), dumps PPMs. Built and driven by render_tft.sh (development aid only).
 //
@@ -6,8 +6,12 @@
 #include <string>
 #include <vector>
 
-#include "NowPlayingTFTUI.h"
+#include <TFT_eSPI.h>  // the PC stand-in (tft/TFT_eSPI.h)
+
 #include "config.h"
+#include "ui/NowPlayingUI.h"
+
+using NowPlayingTFTUI = NowPlayingUI<TFT_eSPI, TFT_eSprite>;
 
 uint32_t g_fakeMillis = 1000;
 

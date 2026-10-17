@@ -22,7 +22,7 @@
 #   TFT_FQBNS                 boards for NowPlayingTFT (classic ESP32 only)
 #                             (default: esp32:esp32:nodemcu-32s esp32:esp32:esp32)
 #   MUSICLINK_CHECK_PRESETS   1 = also build NowPlayingDisplay with every DISPLAY_PRESET and
-#                             NowPlayingTFT without backlight, landscape, progress (default: 1)
+#                             NowPlayingTFT / NowPlayingC3 variants (landscape, no backlight, ...) (default: 1)
 #   JOBS                      parallel compile jobs per build (default: 0 = all cores)
 #
 # Offline fallback: if the main Arduino package index (downloads.arduino.cc) is not
@@ -197,6 +197,8 @@ compile() {  # label sketch fqbn [extra arduino-cli args...]
 for fqbn in $FQBNS; do
   for ex in "$LIB_DIR"/examples/*/; do
     [[ "$(basename "$ex")" == "NowPlayingTFT" ]] && continue  # classic-ESP32 pins, built below
+    # ESP32-C3 SuperMini pins: only in the C3 build
+    [[ "$(basename "$ex")" == "NowPlayingC3" && "$fqbn" != "esp32:esp32:esp32c3" ]] && continue
     compile "$(basename "$ex")" "$ex" "$fqbn"
   done
 done
@@ -219,6 +221,10 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
     --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
   # NowPlayingTFT's other code paths (the default build covers the backlight on GPIO 33):
   # no backlight pin, landscape, progress hairline, "deep blacks" panel preset.
+  # NowPlayingC3's other code paths: 7-pin module (no CS, SPI mode 3), no backlight pin,
+  # landscape, progress hairline.
+  compile "NowPlayingC3-variant" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
+    --build-property "compiler.cpp.extra_flags=-DTFT_CS_PIN=-1 -DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1"
   compile "NowPlayingTFT-landscape-variant" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
     --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DPANEL_TUNING=2"
 fi

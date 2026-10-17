@@ -21,6 +21,10 @@ The wire protocol is specified in [`docs/PROTOCOL.md`](../docs/PROTOCOL.md).
   * `examples/NowPlayingTFT` — a minimalist screen (big cover, title, artist, pause shrink
     animation) with **TFT_eSPI** + Inter fonts, set up for a **NodeMCU-32S + red 2.8″
     ILI9341**: [jump to its section](#nodemcu-32s--28-ili9341-nowplayingtft)
+  * `examples/NowPlayingC3` — the same screen with **LovyanGFX**, set up for an **ESP32-C3
+    SuperMini + 2.0″ GMT020-02 (ST7789V)**: [jump to its section](#esp32-c3-supermini--20-st7789-nowplayingc3)
+  * `src/ui/` — the screen code both share (`NowPlayingUI.h`, `NowPlayingApp.h`, Inter fonts);
+    header-only, so sketches that don't include it need no display library
 * **`test/run_tests.sh`** — host unit tests of the protocol layer against `docs/protocol-vectors.json`
 * **`scripts/ci-build.sh`** — installs the pinned toolchain and compiles every example for every target
 
@@ -253,7 +257,7 @@ buttons: `BUTTON_*_PIN` in `config.h` (avoid 12–14, 25–27, 33, 6–11). Land
   (PWCTR1 0x23, PWCTR2 0x10, VMCTR1 3E 28, VMCTR2 86, GAMMASET 01, E0/E1 gamma) — preset
   **1**, the default. **0** keeps TFT_eSPI's values; **2** ("deep blacks") lowers the gamma
   voltages of the dark half (V61/V62/V43, derived from the datasheet's gamma formulas, see
-  `Tuning.h`).
+  `PanelTuning.h`).
 * **Software (`CONTRAST` 1.10, `BLACK_LEVEL` 0.03, `GAMMA` 1.05, `SATURATION` 1.10)**: every
   cover and background pixel is decoded at 8 bits per channel (JPEGDEC RGB8888), tone-mapped
   and ordered-dithered to RGB565, so gradients don't band.
@@ -270,13 +274,14 @@ buttons: `BUTTON_*_PIN` in `config.h` (avoid 12–14, 25–27, 33, 6–11). Land
 | Part | Choice |
 |---|---|
 | Display | TFT_eSPI 2.5.43 via `build_opt.h` (works on cores 2.0.x and 3.x, Windows too) |
+| Shared code | the library's `src/ui/`: `NowPlayingUI<Gfx, Sprite>` (the screen, a template so TFT_eSPI and LovyanGFX both work) and `NowPlayingApp` (MusicLink callbacks, buttons, backlight, Serial tuning); the sketch only sets up the display |
 | Cover | JPEGDEC 1.8.4, RGB8888 strips → bilinear resampler → tone curve + 4×4 Bayer dither → rows on screen with anti-aliased corners over the shadow |
 | Pause animation | a 176×176 RGB565 copy of the cover (62 KB) made during the normal decode; in-between frames are bilinear-scaled from it, the final paused frame *is* the copy, the final playing frame is decoded again at full size (sharp). Time-based easing (320 ms ease-out, 420 ms spring), one frame per `loop()`, only the cover + shadow rectangle is sent. Without the copy (low RAM) every frame is decoded from the JPEG |
 | Text | Inter SemiBold 20 / Regular 16 as smooth fonts (168 KB flash, [`make_inter_vlw.py`](tools/vlw-fonts/make_inter_vlw.py)); sprites with a dithered background, marquee for long titles |
 
 Text coverage: ASCII, Latin-1, Latin Extended-A, Romanian, Greek, Cyrillic, typographic
 punctuation, € ™ ♪; anything else shows as `?`. Inter: SIL Open Font License 1.1
-(`Inter-OFL.txt`).
+(`src/ui/Inter-OFL.txt`).
 
 ### Memory (no PSRAM)
 
@@ -294,6 +299,54 @@ than 150 KB is left for BLE + artwork at that point, or less than 40 KB after BL
 the sketch gives the cover copy back (the animation then decodes every frame: slower, same
 look). The Serial log prints `[mem] free heap … largest block … lowest ever …`
 at boot, after the UI, when ready, on connect / disconnect and after each cover.
+
+## ESP32-C3 SuperMini + 2.0″ ST7789: NowPlayingC3
+
+`examples/NowPlayingC3` runs the same screen (same layout, pause animation, tone mapping,
+Serial tuning, fonts: the shared `src/ui/` code) on an **ESP32-C3 SuperMini** with a **2.0″
+GMT020-02** (ST7789V, 240×320 IPS, SPI) through **LovyanGFX**.
+
+![NowPlayingC3: playing, paused, waiting (240×320)](MusicLink/extras/preview/c3-preview.png)
+
+Why LovyanGFX: TFT_eSPI 2.5.43 doesn't work on the C3 with arduino-esp32 3.x. Its
+`TFT_eSPI_ESP32_C3.h` uses `SPI_PORT SPI2_HOST` (= 1), but on the C3 `REG_SPI_BASE(1)` is 0,
+so its register writes go to address 0 and `init()` crashes. Fixing that means editing the
+library.
+
+### Arduino IDE (Windows)
+
+1. *Boards Manager*: **esp32 by Espressif Systems** 3.3.x.
+2. *Library Manager*: **NimBLE-Arduino** 2.x, **LovyanGFX** 1.2.x, **JPEGDEC** 1.8.4.
+3. Copy `firmware/MusicLink` to `Documents\Arduino\libraries\MusicLink`, restart the IDE.
+4. *File → Examples → MusicLink → NowPlayingC3*.
+5. *Tools → Board → esp32 → **ESP32C3 Dev Module***, *Tools → **USB CDC On Boot: Enabled***
+   (the SuperMini has no USB-serial chip; without it the Serial Monitor stays empty), **Upload**.
+   If the upload doesn't start: hold BOOT, tap RESET, release BOOT, upload again.
+
+### Wiring
+
+| GMT020-02 | C3 SuperMini | `config.h` |
+|---|---|---|
+| VCC / GND | 3V3 / GND | |
+| SCL | GPIO4 | `TFT_SCLK_PIN` |
+| SDA | GPIO6 | `TFT_MOSI_PIN` |
+| RES | GPIO10 | `TFT_RST_PIN` |
+| DC | GPIO5 | `TFT_DC_PIN` |
+| CS (8-pin modules) | GPIO7 | `TFT_CS_PIN`; 7-pin modules (no CS): `-1`, the bus then uses SPI mode 3 |
+| BLK | GPIO3 | `TFT_BACKLIGHT_PIN` (PWM) |
+| — | BOOT (GPIO9) | short = play/pause, long = next, double = previous |
+
+The display stays off the strapping pins 2, 8 (blue LED) and 9 (BOOT). SPI runs at **40 MHz**;
+use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a negative:
+`PANEL_INVERT false`; red and blue swapped: `PANEL_RGB_ORDER true`. The ST7789 has no panel
+presets, so Serial `p` isn't offered; everything else (`b c k g s t save reset mem help`) is the
+same as on NowPlayingTFT.
+
+Battery: the SuperMini's 5V pin feeds its 3.3 V low-dropout regulator, so a TP4056
+charger's OUT+ can go straight to **5V** (no extra regulator; it runs down to about 3.5 V).
+
+Memory: the same plan as NowPlayingTFT (~180 KB from the sketch, allocated at start, with the
+same safety nets). The C3 has 400 KB of SRAM and no PSRAM; check the `[mem]` lines.
 
 ---
 
@@ -385,9 +438,11 @@ Debug logging from the BLE task stores arguments only; `loop()` formats and prin
 | NowPlayingDisplay — flash | 1,090,699 (83 %) | 1,027,975 (78 %) | 1,094,140 (83 %) | 1,206,462 (92 %) |
 | NowPlayingDisplay — RAM | 41,104 (12 %) | 37,416 (11 %) | 27,460 (8 %) | 27,764 (8 %) |
 
-NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 881,827 (67 %) flash / 44,368 RAM;
-`esp32:esp32:esp32` 881,811 (67 %) / 44,368; landscape / no backlight / progress / preset 2
-872,720 (66 %). On arduino-esp32 **2.0.17** (`nodemcu-32s`): NowPlayingTFT 883,249 (67 %), SerialMonitor
+NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 882,679 (67 %) flash / 44,480 RAM;
+`esp32:esp32:esp32` 882,663 (67 %) / 44,480; landscape / no backlight / progress / preset 2
+882,679 (67 %). NowPlayingC3 (`esp32:esp32:esp32c3`): 915,362 (69 %) / 31,644 RAM; 7-pin /
+landscape / no backlight / progress 915,384 (69 %). On arduino-esp32 **2.0.17** (`nodemcu-32s`):
+NowPlayingTFT 883,969 (67 %), SerialMonitor
 620,041 (47 %) — the library and that example also build there (C++11).
 
 Other display presets (CI): 240×320 / 320×240 / round on ESP32-C3 ≈ 1,094,000 (83 %);

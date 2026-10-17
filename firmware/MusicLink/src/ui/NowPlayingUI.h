@@ -1,4 +1,11 @@
-// NowPlayingTFTUI.h — the minimalist Apple-Music-style "now playing" screen for TFT_eSPI.
+// NowPlayingUI.h — the minimalist Apple-Music-style "now playing" screen, shared by the
+// NowPlayingTFT (TFT_eSPI) and NowPlayingC3 (LovyanGFX) examples:
+//
+//   NowPlayingUI<TFT_eSPI, TFT_eSprite> ui(tft);        // or <LGFX, LGFX_Sprite>
+//
+// Include JPEGDEC (this header) BEFORE TFT_eSPI.h: TFT_eSPI includes <FS.h> with
+// FS_NO_GLOBALS, which hides the `File` type JPEGDEC.h expects. The display library itself is
+// only needed where the template is used, so this header doesn't include one.
 //
 //   * big rounded cover with a soft shadow, song title and artist under it, nothing else
 //     (an optional 2 px progress hairline); landscape puts the text to the right;
@@ -15,9 +22,8 @@
 // (not enough RAM) every frame is decoded from the JPEG instead (slower, same look).
 #pragma once
 
-#include <JPEGDEC.h>  // before TFT_eSPI.h (it includes <FS.h> with FS_NO_GLOBALS)
+#include <JPEGDEC.h>
 #include <MusicLink.h>
-#include <TFT_eSPI.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,9 +50,10 @@ static const RGB kWhite = {255, 255, 255};
 static const uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 }  // namespace nptui
 
-class NowPlayingTFTUI {
+template <class Gfx, class Sprite>
+class NowPlayingUI {
  public:
-  explicit NowPlayingTFTUI(TFT_eSPI& tft) : tft_(tft), titleSpr_(&tft), bodySpr_(&tft) {
+  explicit NowPlayingUI(Gfx& tft) : tft_(tft), titleSpr_(&tft), bodySpr_(&tft) {
     const nptui::Tone t = {1.0f, 0.0f, 1.0f, 1.0f};
     tone_ = t;
   }
@@ -264,17 +271,12 @@ class NowPlayingTFTUI {
   }
   bool testPattern() const { return testMode_; }
 
-  // Shown instead of the UI when the TFT_eSPI library was compiled with other settings
-  // than build_opt.h says (stale build) — see NowPlayingTFT.ino.
+  // A full-screen message (e.g. NowPlayingTFT's "Rebuild needed" for a stale TFT_eSPI build).
   void showError(const char* line1, const char* line2) {
-    tft_.fillScreen(tft_.color565(120, 0, 0));
-    tft_.setTextFont(1);
-    tft_.setTextSize(2);
-    tft_.setTextDatum(TC_DATUM);
-    tft_.setTextColor(tft_.color565(255, 255, 255), tft_.color565(120, 0, 0));
-    tft_.drawString(line1, W_ / 2, H_ / 2 - 20);
-    tft_.setTextSize(1);
-    tft_.drawString(line2, W_ / 2, H_ / 2 + 10);
+    const uint16_t red = tft_.color565(120, 0, 0), white = tft_.color565(255, 255, 255);
+    tft_.fillScreen(red);
+    drawText(InterSemiBold20, line1, W_ / 2, H_ / 2 - 30, white, red);
+    drawText(InterRegular16, line2, W_ / 2, H_ / 2 + 4, white, red);
   }
 
  private:
@@ -319,7 +321,7 @@ class NowPlayingTFTUI {
   };
 
   struct Line {
-    TFT_eSprite* spr = nullptr;
+    Sprite* spr = nullptr;
     int x = 0, y = 0, w = 0, h = 0;
     char text[musiclink::kStringCapacity] = {};
     int textW = 0;
@@ -811,7 +813,7 @@ class NowPlayingTFTUI {
     return r;
   }
 
-  static int jpegBandCb(JPEGDRAW* d) { return static_cast<NowPlayingTFTUI*>(d->pUser)->onJpegBlock(d); }
+  static int jpegBandCb(JPEGDRAW* d) { return static_cast<NowPlayingUI*>(d->pUser)->onJpegBlock(d); }
 
   int onJpegBlock(JPEGDRAW* d) {
     const int w = imgW_;
@@ -1101,7 +1103,7 @@ class NowPlayingTFTUI {
   }
 
   void fillSpriteBg(const Line& l) {
-    uint16_t* p = static_cast<uint16_t*>(l.spr->getPointer());  // stored byte-swapped
+    uint16_t* p = spriteBuffer(*l.spr);
     for (int r = 0; r < l.h; ++r) {
       for (int c = 0; c < l.w; ++c) {
         const uint16_t v = bgPx(l.x + c, l.y + r, 0);
@@ -1111,9 +1113,9 @@ class NowPlayingTFTUI {
   }
 
   void renderLine(Line& l, float alpha, int offset, bool scroll) {
-    TFT_eSprite& s = *l.spr;
+    Sprite& s = *l.spr;
     fillSpriteBg(l);
-    s.setTextDatum(TL_DATUM);
+    s.setTextDatum(0);  // top left (same value in TFT_eSPI and LovyanGFX)
     s.setTextColor(tint(l.y + l.h / 2, nptui::kWhite, alpha));  // one colour: blends with the sprite
     const int ty = 1;
     if (!scroll) {
@@ -1127,12 +1129,17 @@ class NowPlayingTFTUI {
       // fade the edges so the text slides in / out softly
       const int fade = 12;
       const bool leftFade = offset > 0;
+      uint16_t* p = spriteBuffer(s);
+      auto fadePx = [this, p, &l](int x, int r, uint8_t a) {
+        uint16_t& px = p[r * l.w + x];
+        const uint16_t v = blend565(bgPx(l.x + x, l.y + r, 0), static_cast<uint16_t>((px >> 8) | (px << 8)), a);
+        px = static_cast<uint16_t>((v >> 8) | (v << 8));
+      };
       for (int k = 0; k < fade; ++k) {
         const uint8_t a = static_cast<uint8_t>(255 - (k * 255) / fade);
         for (int r = 0; r < l.h; ++r) {
-          if (leftFade) s.drawPixel(k, r, s.alphaBlend(a, bgPx(l.x + k, l.y + r, 0), s.readPixel(k, r)));
-          const int xr = l.w - 1 - k;
-          s.drawPixel(xr, r, s.alphaBlend(a, bgPx(l.x + xr, l.y + r, 0), s.readPixel(xr, r)));
+          if (leftFade) fadePx(k, r, a);
+          fadePx(l.w - 1 - k, r, a);
         }
       }
     }
@@ -1231,7 +1238,7 @@ class NowPlayingTFTUI {
     char clean[96];
     displayText(text, clean, sizeof clean);
     tft_.loadFont(font);
-    tft_.setTextDatum(TC_DATUM);
+    tft_.setTextDatum(1);  // top centre
     tft_.setTextColor(color, bg);
     tft_.drawString(clean, cx, y);
     tft_.unloadFont();
@@ -1318,15 +1325,43 @@ class NowPlayingTFTUI {
     out[o] = '\0';
   }
 
-  bool hasGlyph(uint32_t cp) {
-    if (cp > 0xFFFF) return false;
-    uint16_t index = 0;
-    return titleSpr_.getUnicodeIndex(static_cast<uint16_t>(cp), &index);  // same set as the body font
+  // Looks the code point up in the VLW font itself (both fonts have the same set): the VLW
+  // header is 6 big-endian int32, then 7 int32 per glyph sorted by code point.
+  static bool hasGlyph(uint32_t cp) {
+    const uint8_t* f = InterSemiBold20;
+    auto rd = [f](uint32_t off) -> uint32_t {
+      return (static_cast<uint32_t>(f[off]) << 24) | (static_cast<uint32_t>(f[off + 1]) << 16) |
+             (static_cast<uint32_t>(f[off + 2]) << 8) | f[off + 3];
+    };
+    int lo = 0, hi = static_cast<int>(rd(0)) - 1;
+    while (lo <= hi) {
+      const int mid = (lo + hi) / 2;
+      const uint32_t u = rd(24 + 28 * static_cast<uint32_t>(mid));
+      if (u == cp) return true;
+      if (u < cp) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return false;
   }
 
+  // Pixel buffer of a 16-bit sprite (byte-swapped RGB565 in both libraries):
+  // TFT_eSprite::getPointer() / LGFX_Sprite::getBuffer().
+  template <class S>
+  static auto spriteBufferOf(S& s, int) -> decltype(s.getPointer()) {
+    return s.getPointer();
+  }
+  template <class S>
+  static auto spriteBufferOf(S& s, long) -> decltype(s.getBuffer()) {
+    return s.getBuffer();
+  }
+  static uint16_t* spriteBuffer(Sprite& s) { return static_cast<uint16_t*>(spriteBufferOf(s, 0)); }
+
   // ---------------------------------------------------------------------------
-  TFT_eSPI& tft_;
-  TFT_eSprite titleSpr_, bodySpr_;
+  Gfx& tft_;
+  Sprite titleSpr_, bodySpr_;
   bool fontsLoaded_ = false;
   bool spritesOk_ = false;
   bool showProgress_ = false;

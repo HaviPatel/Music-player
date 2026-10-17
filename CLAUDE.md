@@ -7,7 +7,8 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 ## Layout
 - `android/` — the app. Can't be built in the cloud sandbox (Google Maven is blocked); GitHub
   Actions builds it and publishes the `MusicLink-apk` artifact.
-- `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples.
+- `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples; `src/ui/` = the shared
+  now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 
@@ -27,9 +28,15 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   with short ones). The ILI9341_2 init looks washed out (low GVDD/VCOM, zeroed bright end of the
   gamma table): after `init()` + `setRotation()` re-send the standard ILI9341 PWCTR1 0x23,
   PWCTR2 0x10, VMCTR1 3E 28, VMCTR2 86, GAMMASET 01 and E0/E1 gamma (NowPlayingTFT's
-  `PANEL_TUNING 1`, see its `Tuning.h`).
+  `PANEL_TUNING 1`, see its `PanelTuning.h`).
   Wiring (known-good TFT_eSPI pins): MISO 25, MOSI 27, SCLK 26, CS 13, DC 14,
   RST −1 (display RESET tied to the board's EN/RST), backlight LED on **GPIO 33** (PWM).
+- **Second board + display (NowPlayingC3):** ESP32-C3 SuperMini (native USB: Arduino board
+  "ESP32C3 Dev Module", *USB CDC On Boot: Enabled*; BOOT = GPIO9, blue LED = GPIO8) with a 2.0"
+  GMT020-02 (ST7789V, 240×320 IPS, 7- or 8-pin). Uses **LovyanGFX** (TFT_eSPI 2.5.43 crashes on
+  C3 + core 3.x), `invert = true`, `rgb_order = false`, SPI 40 MHz (27 MHz for long wires).
+  Wiring: SCL 4, SDA 6, RES 10, DC 5, CS 7 (7-pin module: none → SPI mode 3), BLK 3 (PWM).
+  Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).
 - **IMU:** sold as MPU6050 but is an MPU6500 (WHO_AM_I = 0x70); the Adafruit MPU6050 library
   rejects it — use raw I2C or a library that accepts 0x70.
 - **Servos:** SG90-size and Feetech FS5103R, all continuous-rotation (speed only, no angle).
