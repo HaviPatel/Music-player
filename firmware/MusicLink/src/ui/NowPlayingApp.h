@@ -26,12 +26,57 @@ struct Settings {
   uint8_t backlight;  // 0..255
   uint8_t panel;      // panel tuning preset (only displays that have presets)
   Tone tone;
+  uint8_t rotation;   // 0-3 (v1.1, also settable from the phone)
+  uint8_t mode;       // 0 now playing, 1 full-screen lyrics
+  uint8_t flags;      // bit0 lyrics beside the cover in landscape, bit1 progress line
 };
 
 inline bool sameSettings(const Settings& a, const Settings& b) {
   return a.backlight == b.backlight && a.panel == b.panel && a.tone.contrast == b.tone.contrast &&
-         a.tone.black == b.tone.black && a.tone.gamma == b.tone.gamma && a.tone.saturation == b.tone.saturation;
+         a.tone.black == b.tone.black && a.tone.gamma == b.tone.gamma && a.tone.saturation == b.tone.saturation &&
+         a.rotation == b.rotation && a.mode == b.mode && a.flags == b.flags;
 }
+
+// Settings <-> the phone's DisplaySettings (PROTOCOL.md §9.2).
+inline uint16_t milli(float v) { return static_cast<uint16_t>(v * 1000.0f + 0.5f); }
+inline MusicLinkDisplaySettings toDisplay(const Settings& s) {
+  MusicLinkDisplaySettings d;
+  d.brightness = s.backlight;
+  d.contrast = milli(s.tone.contrast);
+  d.blackLevel = milli(s.tone.black);
+  d.gamma = milli(s.tone.gamma);
+  d.saturation = milli(s.tone.saturation);
+  d.rotation = s.rotation;
+  d.mode = s.mode;
+  d.flags = s.flags;
+  d.clamp();
+  return d;
+}
+inline Settings fromDisplay(const MusicLinkDisplaySettings& d, uint8_t panel) {
+  Settings s;
+  s.backlight = d.brightness;
+  s.panel = panel;
+  s.tone.contrast = d.contrast / 1000.0f;
+  s.tone.black = d.blackLevel / 1000.0f;
+  s.tone.gamma = d.gamma / 1000.0f;
+  s.tone.saturation = d.saturation / 1000.0f;
+  s.rotation = d.rotation;
+  s.mode = d.mode;
+  s.flags = d.flags;
+  return s;
+}
+
+// MusicLink's lyrics as the UI's lyrics source.
+class MusicLinkLyricsSource : public LyricsSource {
+ public:
+  explicit MusicLinkLyricsSource(MusicLink& link) : link_(link) {}
+  MusicLinkLyricsInfo info() const override { return link_.lyricsInfo(); }
+  int lineAt(uint32_t positionMs) const override { return link_.lyricsLineAt(positionMs); }
+  bool line(int index, char* buf, size_t cap) const override { return link_.lyricsLine(index, buf, cap); }
+
+ private:
+  MusicLink& link_;
+};
 
 struct AppConfig {
   Settings defaults;
@@ -41,8 +86,8 @@ struct AppConfig {
   uint32_t dimAfterS;      // 0 = never dim
   int bootPin, prevPin, playPin, nextPin;  // buttons to GND, -1 = none
   const char* deviceName;  // nullptr = "MusicLink-XXXX"
-  bool showProgress;
   uint32_t maxArtBytes;    // per artwork buffer (two buffers)
+  uint16_t maxLyricsBytes; // lyrics text budget (0 = no lyrics)
   uint8_t panelPresets;    // number of 'p' presets (0 = command not available)
   const char* panelHelp;   // e.g. "0 library, 1 standard, 2 deep blacks"
   const char* prefsNamespace;
@@ -140,12 +185,13 @@ template <class UI>
 class NowPlayingApp {
  public:
   using Settings = nptui::Settings;
-  // Re-initialises the panel with a tuning preset (Serial "p", "reset"); may be empty.
-  using PanelHook = std::function<void(uint8_t preset)>;
+  // Re-initialises the panel with a tuning preset and rotation (Serial "p", "reset"); may be
+  // empty. The UI redraws afterwards.
+  using PanelHook = std::function<void(uint8_t preset, uint8_t rotation)>;
 
   NowPlayingApp(UI& ui, MusicLink& link, const nptui::AppConfig& cfg)
-      : ui_(ui), link_(link), cfg_(cfg), settings_(cfg.defaults), boot_(cfg.bootPin), prev_(cfg.prevPin),
-        play_(cfg.playPin), next_(cfg.nextPin) {}
+      : ui_(ui), link_(link), cfg_(cfg), settings_(cfg.defaults), lyricsSource_(link), boot_(cfg.bootPin),
+        prev_(cfg.prevPin), play_(cfg.playPin), next_(cfg.nextPin) {}
 
   void setPanelHook(PanelHook hook) { panelHook_ = std::move(hook); }
   const Settings& settings() const { return settings_; }
@@ -165,6 +211,9 @@ class NowPlayingApp {
     }
     settings_ = s.saved;
     if (settings_.panel >= cfg_.panelPresets) settings_.panel = cfg_.defaults.panel;
+    settings_.rotation &= 3;
+    settings_.mode = settings_.mode > 1 ? 1 : settings_.mode;
+    settings_.flags &= 3;
     Serial.println("tuning: using the values saved with 'save' (type 'reset' for config.h)");
   }
 
@@ -182,8 +231,10 @@ class NowPlayingApp {
 
   // UI buffers (before BLE: they want big contiguous blocks), MusicLink, the waiting screen.
   bool begin() {
-    const uint16_t artSize = ui_.begin(cfg_.showProgress);  // the phone scales the cover to this
+    const uint16_t artSize = ui_.begin();  // the phone scales the cover to this
     ui_.setTone(settings_.tone, false);
+    ui_.setView(settings_.rotation, settings_.mode, settings_.flags);
+    ui_.setLyricsSource(&lyricsSource_);
     if (!ui_.spritesOk()) Serial.println("WARNING: not enough RAM for the text sprites");
     if (!ui_.decoderOk()) Serial.println("WARNING: not enough RAM for the JPEG decoder (no covers)");
     Serial.printf("[mem] ui: cover copy %lu bytes (%ux%u), decoder %lu bytes\n",
@@ -232,6 +283,18 @@ class NowPlayingApp {
       activity();
       ui_.showIdle();
     });
+    link_.onDisplaySettings([this](const MusicLinkDisplaySettings& wanted) {
+      activity();
+      applySettings(nptui::fromDisplay(wanted, settings_.panel));
+      Serial.println("display settings from the phone");
+      printSettings();
+    });
+    link_.onLyricsChanged([this](const MusicLinkLyricsInfo& li) {
+      ui_.lyricsChanged();
+      Serial.printf("[lyrics] %u/%u lines%s\n", li.lineCount, li.announced,
+                    li.state == MusicLinkLyricsInfo::State::NoLyrics ? " (none for this track)" : "");
+    });
+    link_.onLyricsCleared([this]() { ui_.lyricsChanged(); });
 
     MusicLinkConfig lc;
     lc.deviceName = cfg_.deviceName;
@@ -242,8 +305,12 @@ class NowPlayingApp {
     lc.jpegQuality = 0;  // phone picks the best quality that fits
     lc.hasDisplay = true;
     lc.hasControls = cfg_.bootPin >= 0 || cfg_.playPin >= 0;
+    lc.maxLyricsBytes = cfg_.maxLyricsBytes;
+    lc.displaySettings = true;
     const bool ok = link_.begin(lc);
     if (!ok) Serial.println("MusicLink: BLE init failed");
+    link_.reportDisplay(nptui::toDisplay(settings_));  // DISPLAY_STATE after the phone's HELLO
+    Serial.printf("[mem] lyrics store %lu bytes\n", static_cast<unsigned long>(link_.lyricsMemoryBytes()));
 
     // Keep >= 40 KB free for BLE at run time; without the copy the animation decodes every frame.
     if (ESP.getFreeHeap() < 40u * 1024u && ui_.coverCopyOk()) {
@@ -288,6 +355,10 @@ class NowPlayingApp {
     }
 
     updateBacklight();
+    if (saveDue_ && millis() - changedAt_ >= kSaveDelayMs) {  // debounced: slider drags write once
+      saveDue_ = false;
+      saveSettings(false);
+    }
     ui_.update(link_.positionMs(), link_.durationMs());
     if (!ui_.animating()) delay(2);
   }
@@ -295,7 +366,8 @@ class NowPlayingApp {
  private:
   static const uint32_t kOptimisticTimeoutMs = 1500;
   static const uint8_t kLedcChannel = 1;  // core 2.x only (C3 has channels 0-5)
-  static const uint32_t kSavedMagic = 0x4E505432;  // "NPT2"
+  static const uint32_t kSavedMagic = 0x4E505433;  // "NPT3" (v1.1 layout)
+  static const uint32_t kSaveDelayMs = 2000;
 
   struct Saved {
     uint32_t magic;
@@ -378,15 +450,23 @@ class NowPlayingApp {
     }
   }
 
+  void printView() const {
+    Serial.printf("view: rotation %u, mode %s, lyrics in landscape %s, progress %s\n", settings_.rotation,
+                  settings_.mode == 1 ? "lyrics" : "now playing", (settings_.flags & 1) ? "on" : "off",
+                  (settings_.flags & 2) ? "on" : "off");
+  }
+
   void printSettings() const {
     char buf[64];
     caption(buf, sizeof buf);
     Serial.printf("now: %s\n", buf);
+    printView();
   }
 
   void printHelp() const {
     Serial.println("commands:");
-    Serial.println("  b <0-255>   brightness");
+    Serial.println("  b <0-255>   brightness           r <0-3>  rotation (0 portrait, 1 landscape, 2/3 flipped)");
+    Serial.println("  m <0|1>     mode (0 now playing, 1 lyrics)   f <0-3>  flags (1 lyrics in landscape, 2 progress)");
     if (cfg_.panelPresets > 0) Serial.printf("  p <0-%u>     panel preset (%s)\n", static_cast<unsigned>(cfg_.panelPresets - 1), cfg_.panelHelp);
     Serial.println("  c <x>       contrast 0.5..2      k <x>  black level 0..0.3");
     Serial.println("  g <x>       gamma 0.5..2         s <x>  saturation 0..2");
@@ -409,7 +489,32 @@ class NowPlayingApp {
   }
 
   void reinitPanel() {
-    if (panelHook_) panelHook_(settings_.panel);
+    if (panelHook_) panelHook_(settings_.panel, settings_.rotation);
+  }
+
+  // Applies new settings (from the phone or Serial), reports them, saves them a bit later.
+  void applySettings(const Settings& next) {
+    const Settings prev = settings_;
+    settings_ = next;
+    if (next.backlight != prev.backlight) writeBacklight(next.backlight);
+    const bool toneChanged = next.tone.contrast != prev.tone.contrast || next.tone.black != prev.tone.black ||
+                             next.tone.gamma != prev.tone.gamma || next.tone.saturation != prev.tone.saturation;
+    const bool viewChanged = next.rotation != prev.rotation || next.mode != prev.mode || next.flags != prev.flags;
+    const bool test = ui_.testPattern();
+    if (toneChanged) ui_.setTone(next.tone, !viewChanged && !test);
+    if (viewChanged) ui_.setView(next.rotation, next.mode, next.flags);  // redraws
+    if (test && (toneChanged || next.backlight != prev.backlight)) {
+      char buf[64];
+      caption(buf, sizeof buf);
+      ui_.showTestPattern(true, buf);
+    }
+    settingsChanged();
+  }
+
+  void settingsChanged() {
+    link_.reportDisplay(nptui::toDisplay(settings_));
+    saveDue_ = true;
+    changedAt_ = millis();
   }
 
   void handleCommand(char* line) {
@@ -421,11 +526,20 @@ class NowPlayingApp {
     const float v = hasArg ? static_cast<float>(atof(arg)) : 0.0f;
     activity();
 
+    Settings next = settings_;
     if (strcmp(line, "b") == 0 && hasArg) {
-      settings_.backlight = static_cast<uint8_t>(clampf(v, 0, 255));
+      next.backlight = static_cast<uint8_t>(clampf(v, 0, 255));
       if (cfg_.backlightPin < 0) Serial.println("(no backlight pin in config.h)");
-      writeBacklight(settings_.backlight);
-      if (ui_.testPattern()) applyTone();  // refresh the caption
+      applySettings(next);
+    } else if (strcmp(line, "r") == 0 && hasArg) {
+      next.rotation = static_cast<uint8_t>(clampf(v, 0, 3));
+      applySettings(next);
+    } else if (strcmp(line, "m") == 0 && hasArg) {
+      next.mode = static_cast<uint8_t>(clampf(v, 0, 1));
+      applySettings(next);
+    } else if (strcmp(line, "f") == 0 && hasArg) {
+      next.flags = static_cast<uint8_t>(clampf(v, 0, 3));
+      applySettings(next);
     } else if (strcmp(line, "p") == 0 && hasArg && cfg_.panelPresets > 0) {
       settings_.panel = static_cast<uint8_t>(clampf(v, 0, cfg_.panelPresets - 1));
       reinitPanel();
@@ -434,36 +548,42 @@ class NowPlayingApp {
       } else {
         ui_.redraw();
       }
+      settingsChanged();
     } else if (strcmp(line, "c") == 0 && hasArg) {
-      settings_.tone.contrast = clampf(v, 0.5f, 2.0f);
-      applyTone();
+      next.tone.contrast = clampf(v, 0.5f, 2.0f);
+      applySettings(next);
     } else if (strcmp(line, "k") == 0 && hasArg) {
-      settings_.tone.black = clampf(v, 0.0f, 0.3f);
-      applyTone();
+      next.tone.black = clampf(v, 0.0f, 0.3f);
+      applySettings(next);
     } else if (strcmp(line, "g") == 0 && hasArg) {
-      settings_.tone.gamma = clampf(v, 0.5f, 2.0f);
-      applyTone();
+      next.tone.gamma = clampf(v, 0.5f, 2.0f);
+      applySettings(next);
     } else if (strcmp(line, "s") == 0 && hasArg) {
-      settings_.tone.saturation = clampf(v, 0.0f, 2.0f);
-      applyTone();
+      next.tone.saturation = clampf(v, 0.0f, 2.0f);
+      applySettings(next);
     } else if (strcmp(line, "t") == 0) {
       char buf[64];
       caption(buf, sizeof buf);
       ui_.showTestPattern(!ui_.testPattern(), buf);
     } else if (strcmp(line, "save") == 0) {
       saveSettings(false);
+      saveDue_ = false;
       Serial.println("saved. To make these the defaults, put this in config.h:");
       Serial.printf("#define BACKLIGHT_LEVEL %u\n", settings_.backlight);
       if (cfg_.panelPresets > 0) Serial.printf("#define PANEL_TUNING %u\n", settings_.panel);
       Serial.printf("#define CONTRAST %.2f\n#define BLACK_LEVEL %.2f\n#define GAMMA %.2f\n#define SATURATION %.2f\n",
                     settings_.tone.contrast, settings_.tone.black, settings_.tone.gamma, settings_.tone.saturation);
+      Serial.printf("#define DISPLAY_ROTATION %u\n#define DISPLAY_MODE %u\n#define LANDSCAPE_LYRICS %u\n"
+                    "#define SHOW_PROGRESS %u\n",
+                    settings_.rotation, settings_.mode, settings_.flags & 1u, (settings_.flags >> 1) & 1u);
       return;
     } else if (strcmp(line, "reset") == 0) {
       saveSettings(true);
-      settings_ = cfg_.defaults;
-      writeBacklight(settings_.backlight);
+      settings_.panel = cfg_.defaults.panel;
       reinitPanel();
-      applyTone();
+      applySettings(cfg_.defaults);
+      saveDue_ = false;  // nothing saved: config.h is the default again
+      if (!ui_.testPattern()) ui_.redraw();
       Serial.println("back to config.h (saved values cleared)");
     } else if (strcmp(line, "mem") == 0) {
       nptui::printMemory("now");
@@ -495,7 +615,10 @@ class NowPlayingApp {
   MusicLink& link_;
   nptui::AppConfig cfg_;
   Settings settings_;
+  nptui::MusicLinkLyricsSource lyricsSource_;
   PanelHook panelHook_;
+  bool saveDue_ = false;
+  uint32_t changedAt_ = 0;
   nptui::GestureButton boot_;
   nptui::Button prev_, play_, next_;
   bool optimistic_ = false;

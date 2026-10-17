@@ -36,6 +36,11 @@ class TFT_eSPI {
 
   // --- geometry / misc ---
   int16_t width() const { return _vpW ? _vpW : _w; }
+  // Rotation: odd = the other orientation of the same panel (framebuffer dimensions swap).
+  void setRotation(uint8_t r) {
+    if (((r ^ _rotation) & 1) != 0) resize(_h, _w);
+    _rotation = r & 3;
+  }
   int16_t height() const { return _vpH ? _vpH : _h; }
   void setSwapBytes(bool) {}
   void startWrite() {}
@@ -243,6 +248,7 @@ class TFT_eSPI {
 
   static uint16_t swap16(uint16_t v) { return static_cast<uint16_t>((v >> 8) | (v << 8)); }
   bool _storeSwapped = false;  // sprites keep their pixels byte-swapped, as TFT_eSprite does
+  uint8_t _rotation = 0;
 
   void resize(int16_t w, int16_t h) {
     _w = w;
@@ -334,6 +340,7 @@ class TFT_eSprite : public TFT_eSPI {
  public:
   explicit TFT_eSprite(TFT_eSPI* parent) : TFT_eSPI(0, 0), _parent(parent) { _storeSwapped = true; }
   void setColorDepth(int) {}
+  void deleteSprite() { resize(0, 0); }
   void* createSprite(int16_t w, int16_t h) {
     resize(w, h);
     return _fb.data();

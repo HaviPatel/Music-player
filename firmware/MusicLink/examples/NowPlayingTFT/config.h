@@ -92,6 +92,23 @@
 #endif
 
 // ---------------------------------------------------------------------------
+// v1.1: the Music Link app can change rotation, mode, brightness and colours too; the device
+// remembers them (flash). These are the defaults until then (and after Serial "reset").
+//   DISPLAY_MODE      0 = now playing (cover, title, artist), 1 = full-screen lyrics
+//   LANDSCAPE_LYRICS  1 = in landscape now-playing, show lyrics under the artist
+//   MAX_LYRICS_BYTES  lyrics text the device keeps per song (RAM: this + ~3 KB)
+// ---------------------------------------------------------------------------
+#ifndef DISPLAY_MODE
+#define DISPLAY_MODE 0
+#endif
+#ifndef LANDSCAPE_LYRICS
+#define LANDSCAPE_LYRICS 1
+#endif
+#ifndef MAX_LYRICS_BYTES
+#define MAX_LYRICS_BYTES 6144
+#endif
+
+// ---------------------------------------------------------------------------
 // Buttons (to GND, internal pull-ups). The BOOT button on the board is used by default:
 //   short press = play / pause, long press = next, double press = previous.
 // Extra buttons are optional: -1 = not connected. Don't use GPIO 12-14 or 25-27 (display),

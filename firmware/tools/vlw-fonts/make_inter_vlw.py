@@ -47,6 +47,7 @@ TEXT_SET = (
 )
 FONTS = [
     # C name, TTF, pixel size, code points, prefer tabular figures
+    ("InterSemiBold24", "inter_semibold.ttf", 24, TEXT_SET, False),  # current lyrics line
     ("InterSemiBold20", "inter_semibold.ttf", 20, TEXT_SET, False),
     ("InterRegular16", "inter_regular.ttf", 16, TEXT_SET, False),
     # For a clock (not used by NowPlayingTFT v2, which shows no times): tabular digits don't wobble.

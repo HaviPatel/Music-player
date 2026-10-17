@@ -15,6 +15,8 @@
 
   Serial Monitor (115200 baud, "Newline"): live tuning, type "help".
     b <0-255>  brightness          c / k / g / s <x>  contrast / black level / gamma / saturation
+    r <0-3>    rotation            m <0|1>            mode: now playing / full-screen lyrics
+    f <0-3>    flags: 1 = lyrics beside the cover in landscape, 2 = progress line
     t          test pattern        save               keep in flash + print #defines for config.h
     reset      back to config.h    mem                heap numbers
 */
@@ -31,11 +33,13 @@
 using UI = NowPlayingUI<LGFX, LGFX_Sprite>;
 
 static const nptui::AppConfig kAppConfig = {
-    {BACKLIGHT_LEVEL, 0, {CONTRAST, BLACK_LEVEL, GAMMA, SATURATION}},
+    {BACKLIGHT_LEVEL, 0, {CONTRAST, BLACK_LEVEL, GAMMA, SATURATION}, DISPLAY_ROTATION, DISPLAY_MODE,
+     (LANDSCAPE_LYRICS ? 1 : 0) | (SHOW_PROGRESS ? 2 : 0)},
     TFT_BACKLIGHT_PIN, BACKLIGHT_PWM_HZ, BACKLIGHT_DIM, BACKLIGHT_DIM_AFTER_S,
     BOOT_BUTTON_PIN, BUTTON_PREV_PIN, BUTTON_PLAY_PIN, BUTTON_NEXT_PIN,
-    DEVICE_NAME, SHOW_PROGRESS != 0,
+    DEVICE_NAME,
     24 * 1024,  // per artwork buffer, two buffers; a 220 px JPEG is ~10-20 KB
+    MAX_LYRICS_BYTES,
     0, "",      // no panel presets for the ST7789 (Serial "p" is not offered)
     "npc3",
 };
@@ -53,13 +57,13 @@ void setup() {
   app.loadSettings();
 
   display.init();
-  display.setRotation(DISPLAY_ROTATION);
+  display.setRotation(app.settings().rotation);
   display.fillScreen(0);
   app.beginBacklight();
 
   app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
-                DISPLAY_ROTATION, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");
+                app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");
 }
 
 void loop() { app.loop(); }

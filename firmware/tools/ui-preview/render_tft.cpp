@@ -58,86 +58,221 @@ static void run(NowPlayingTFTUI& ui, uint32_t ms, uint32_t step, uint32_t pos, u
   }
 }
 
+// ---- lyrics for the previews (invented lines, not a real song) ----
+struct FakeLyrics : nptui::LyricsSource {
+  musiclink::LyricsStore store;
+  MusicLinkLyricsInfo info() const override {
+    MusicLinkLyricsInfo li;
+    li.state = store.state();
+    li.trackId = store.trackId();
+    li.synced = store.synced();
+    li.lineCount = store.lineCount();
+    li.announced = store.announced();
+    li.version = store.version();
+    return li;
+  }
+  int lineAt(uint32_t positionMs) const override { return store.lineAt(positionMs); }
+  bool line(int index, char* buf, size_t cap) const override {
+    if (index < 0 || index >= store.lineCount()) return false;
+    snprintf(buf, cap, "%s", store.text(static_cast<uint16_t>(index)));
+    return true;
+  }
+  // Loads lines as the phone would send them (LYRICS_BEGIN + one LYRICS_LINES frame).
+  void load(uint32_t trackId, bool synced, const std::vector<std::pair<uint32_t, std::string>>& lines) {
+    musiclink::LyricsBeginFrame b;
+    b.trackId = trackId;
+    b.lineCount = static_cast<uint16_t>(lines.size());
+    b.flags = synced ? musiclink::kLyricsSynced : 0;
+    store.begin(b);
+    std::vector<uint8_t> f = {0x51, uint8_t(trackId), uint8_t(trackId >> 8), uint8_t(trackId >> 16),
+                              uint8_t(trackId >> 24), 0, 0, uint8_t(lines.size())};
+    for (const auto& l : lines) {
+      const uint32_t st = synced ? l.first : musiclink::kLyricsUnsynced;
+      for (int k = 0; k < 4; ++k) f.push_back(uint8_t(st >> (8 * k)));
+      f.push_back(uint8_t(l.second.size()));
+      f.insert(f.end(), l.second.begin(), l.second.end());
+    }
+    musiclink::LyricsLinesFrame lf;
+    if (musiclink::parseLyricsLines(f.data(), f.size(), lf)) store.addLines(lf);
+  }
+};
+
+static const std::vector<std::pair<uint32_t, std::string>> kLines = {
+    {14000, "Neon rivers running through the night"},
+    {18500, "I keep driving till the morning light"},
+    {23000, ""},
+    {27000, "Every signal turns to gold"},
+    {31000, "Every story that we never told"},
+    {35500, "Hold on, hold on"},
+    {39000, "We were brighter than the sun"},
+    {43500, "Caf\xc3\xa9 lights and \xc3\xa9toiles, we run"},
+};
+
+static MusicLinkArtwork loadArt(std::vector<uint8_t>& buf, const std::string& path, uint16_t size, uint32_t trackId) {
+  buf = readFile(path);
+  MusicLinkArtwork a;
+  a.data = buf.data();
+  a.length = buf.size();
+  a.width = a.height = size;
+  a.format = MusicLinkArtFormat::JPEG;
+  a.trackId = trackId;
+  return a;
+}
+
 int main(int argc, char** argv) {
   if (argc < 5) {
-    fprintf(stderr, "usage: %s W H outprefix artdir|- [progress]\n", argv[0]);
+    fprintf(stderr, "usage: %s W H outprefix artdir|- [portrait|landscape|lyrics]\n", argv[0]);
     return 2;
   }
   TFT_eSPI tft(static_cast<int16_t>(atoi(argv[1])), static_cast<int16_t>(atoi(argv[2])));
   const std::string out = argv[3], artDir = argv[4];
+  const std::string variant = argc > 5 ? argv[5] : "portrait";
   NowPlayingTFTUI ui(tft);
-  const uint16_t art = ui.begin(argc > 5 ? true : SHOW_PROGRESS != 0);
+  const uint16_t art = ui.begin();
   const nptui::Tone tone = {CONTRAST, BLACK_LEVEL, GAMMA, SATURATION};
   ui.setTone(tone, false);
+  FakeLyrics lyrics;
+  lyrics.store.init(6144);
+  ui.setLyricsSource(&lyrics);
   printf("%dx%d art=%u\n", tft.width(), tft.height(), art);
   if (artDir == "-") return 0;
-
   ui.setDeviceName("MusicLink-3F2A");
-  ui.showWaiting();
-  run(ui, 1400, 50, 0, 0);
-  dump(tft, out + "_1waiting.ppm");
 
-  ui.showConnected();
+  if (variant == "portrait") {
+    ui.setView(0, 0, SHOW_PROGRESS ? 2 : 0);
+    ui.showWaiting();
+    run(ui, 1400, 50, 0, 0);
+    dump(tft, out + "_1waiting.ppm");
+
+    ui.showConnected();
+    MusicLinkTrack t;
+    setTrack(t, 0x51319466, 200040, "Blinding Lights (Extended Version) - Remastered 2024", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    ui.setPlaying(true);
+    auto red = readFile(artDir + "/red_" + std::to_string(art) + ".jpg");
+    MusicLinkArtwork a;
+    a.data = red.data();
+    a.length = red.size();
+    a.width = a.height = art;
+    a.format = MusicLinkArtFormat::JPEG;
+    a.trackId = t.id;
+    ui.setArtwork(a);
+    run(ui, 3600, 40, 61500, 200040);  // marquee: 2.5 s rest, then scrolling
+    dump(tft, out + "_2playing.ppm");
+
+    ui.setPlaying(false);  // shrink
+    run(ui, 120, 120, 65000, 200040);
+    dump(tft, out + "_3shrinking.ppm");
+    run(ui, 600, 100, 65000, 200040);
+    dump(tft, out + "_4paused.ppm");
+
+    ui.setPlaying(true);  // spring back
+    run(ui, 200, 200, 65000, 200040);
+    dump(tft, out + "_5growing.ppm");
+    run(ui, 600, 100, 65000, 200040);
+
+    setTrack(t, 0x1234, 245000, "Caf\xc3\xa9 del Mar \xe2\x80\x94 \xc3\x85ngstr\xc3\xb6m", "Beyonc\xc3\xa9 & Ros\xc3\xa9",
+             "\xc3\x9c" "ber Alles");
+    ui.setTrack(t);
+    auto teal = readFile(artDir + "/teal_" + std::to_string(art) + ".jpg");
+    a.data = teal.data();
+    a.length = teal.size();
+    a.trackId = t.id;
+    ui.setArtwork(a);
+    run(ui, 200, 100, 30000, 245000);
+    dump(tft, out + "_6teal.ppm");
+
+    setTrack(t, 0x777, 0, "Symphony No. 9 \xe2\x80\x93 Largo", "Anton\xc3\xadn Dvo\xc5\x99\xc3\xa1k",
+             "\xc5\x81\xc3\xb3" "d\xc5\xba Philharmonic");
+    ui.setTrack(t);
+    ui.clearArtwork(0x777);
+    run(ui, 200, 100, 12000, 0);
+    dump(tft, out + "_7noart.ppm");
+
+    setTrack(t, 0x999, 180000, "\xd0\x9a\xd0\xb8\xd0\xbd\xd0\xbe \xe2\x80\x94 \xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd0\xb0",
+             "\xec\x95\x84\xec\x9d\xb4\xec\x9c\xa0 \xf0\x9f\x8e\xb5 Coldplay", "Parachutes");
+    ui.setTrack(t);
+    auto yellow = readFile(artDir + "/yellow_" + std::to_string(art) + ".jpg");
+    a.data = yellow.data();
+    a.length = yellow.size();
+    a.trackId = t.id;
+    ui.setArtwork(a);
+    ui.setPlaying(false);
+    run(ui, 800, 100, 150000, 180000);
+    dump(tft, out + "_8yellowpaused.ppm");
+
+    ui.showIdle();
+    dump(tft, out + "_9idle.ppm");
+
+    ui.showTestPattern(true, "b170 p1 c1.10 k0.03 g1.05 s1.10");
+    dump(tft, out + "_10test.ppm");
+    return 0;
+  }
+
   MusicLinkTrack t;
-  setTrack(t, 0x51319466, 200040, "Blinding Lights (Extended Version) - Remastered 2024", "The Weeknd", "After Hours");
+  std::vector<uint8_t> artBuf;
+  if (variant == "landscape") {
+    // rotated at run time, like Serial "r 1" / the app: lyrics beside the cover + progress
+    ui.setView(1, 0, 1 | 2);
+    ui.showWaiting();
+    run(ui, 900, 50, 0, 0);
+    dump(tft, out + "_1waiting.ppm");
+    ui.showConnected();
+    setTrack(t, 0x51319466, 200040, "Blinding Lights", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    ui.setPlaying(true);
+    ui.setArtwork(loadArt(artBuf, artDir + "/red_" + std::to_string(art) + ".jpg", art, t.id));
+    lyrics.load(t.id, true, kLines);
+    ui.lyricsChanged();
+    run(ui, 600, 40, 27500, 200040);
+    dump(tft, out + "_2lyrics.ppm");
+    run(ui, 200, 40, 31050, 200040);  // next line starts: mid-scroll
+    dump(tft, out + "_3scrolling.ppm");
+    run(ui, 600, 40, 31300, 200040);
+    ui.setPlaying(false);
+    run(ui, 700, 100, 31900, 200040);
+    dump(tft, out + "_4paused.ppm");
+    ui.setView(1, 0, 2);  // lyrics beside the cover off
+    run(ui, 200, 100, 31900, 200040);
+    dump(tft, out + "_5nolyrics.ppm");
+    ui.setView(3, 0, 1);  // landscape flipped, no progress
+    run(ui, 200, 100, 31900, 200040);
+    dump(tft, out + "_6flipped.ppm");
+    return 0;
+  }
+
+  // variant == "lyrics": full-screen lyrics mode
+  ui.setView(0, 1, 0);
+  ui.showWaiting();
+  run(ui, 300, 50, 0, 0);
+  dump(tft, out + "_1waiting.ppm");
+  ui.showConnected();
+  setTrack(t, 0x51319466, 200040, "Blinding Lights", "The Weeknd", "After Hours");
   ui.setTrack(t);
   ui.setPlaying(true);
-  auto red = readFile(artDir + "/red_" + std::to_string(art) + ".jpg");
-  MusicLinkArtwork a;
-  a.data = red.data();
-  a.length = red.size();
-  a.width = a.height = art;
-  a.format = MusicLinkArtFormat::JPEG;
-  a.trackId = t.id;
-  ui.setArtwork(a);
-  run(ui, 3600, 40, 61500, 200040);  // marquee: 2.5 s rest, then scrolling
-  dump(tft, out + "_2playing.ppm");
-
-  ui.setPlaying(false);  // shrink
-  run(ui, 120, 120, 65000, 200040);
-  dump(tft, out + "_3shrinking.ppm");
-  run(ui, 600, 100, 65000, 200040);
-  dump(tft, out + "_4paused.ppm");
-
-  ui.setPlaying(true);  // spring back
-  run(ui, 200, 200, 65000, 200040);
-  dump(tft, out + "_5growing.ppm");
-  run(ui, 600, 100, 65000, 200040);
-
-  setTrack(t, 0x1234, 245000, "Caf\xc3\xa9 del Mar \xe2\x80\x94 \xc3\x85ngstr\xc3\xb6m", "Beyonc\xc3\xa9 & Ros\xc3\xa9",
-           "\xc3\x9c" "ber Alles");
+  run(ui, 200, 50, 5000, 200040);
+  dump(tft, out + "_2looking.ppm");
+  lyrics.load(t.id, true, kLines);
+  ui.lyricsChanged();
+  run(ui, 400, 40, 9000, 200040);  // before the first line: breathing dots
+  dump(tft, out + "_3intro.ppm");
+  run(ui, 900, 40, 18600, 200040);
+  dump(tft, out + "_4line.ppm");
+  run(ui, 240, 40, 23050, 200040);  // into the instrumental gap: mid-scroll
+  dump(tft, out + "_5scrolling.ppm");
+  run(ui, 700, 40, 23400, 200040);
+  dump(tft, out + "_6gap.ppm");
+  run(ui, 900, 40, 39100, 200040);
+  dump(tft, out + "_7later.ppm");
+  ui.setView(1, 1, 0);  // landscape full-screen lyrics
+  run(ui, 300, 40, 39500, 200040);
+  dump(tft, out + "_8landscape.ppm");
+  ui.setView(0, 1, 0);
+  setTrack(t, 0x777, 0, "Symphony No. 9 \xe2\x80\x93 Largo", "Anton\xc3\xadn Dvo\xc5\x99\xc3\xa1k", "");
   ui.setTrack(t);
-  auto teal = readFile(artDir + "/teal_" + std::to_string(art) + ".jpg");
-  a.data = teal.data();
-  a.length = teal.size();
-  a.trackId = t.id;
-  ui.setArtwork(a);
-  run(ui, 200, 100, 30000, 245000);
-  dump(tft, out + "_6teal.ppm");
-
-  setTrack(t, 0x777, 0, "Symphony No. 9 \xe2\x80\x93 Largo", "Anton\xc3\xadn Dvo\xc5\x99\xc3\xa1k",
-           "\xc5\x81\xc3\xb3" "d\xc5\xba Philharmonic");
-  ui.setTrack(t);
-  ui.clearArtwork(0x777);
-  run(ui, 200, 100, 12000, 0);
-  dump(tft, out + "_7noart.ppm");
-
-  setTrack(t, 0x999, 180000, "\xd0\x9a\xd0\xb8\xd0\xbd\xd0\xbe \xe2\x80\x94 \xd0\x93\xd1\x80\xd1\x83\xd0\xbf\xd0\xbf\xd0\xb0",
-           "\xec\x95\x84\xec\x9d\xb4\xec\x9c\xa0 \xf0\x9f\x8e\xb5 Coldplay", "Parachutes");
-  ui.setTrack(t);
-  auto yellow = readFile(artDir + "/yellow_" + std::to_string(art) + ".jpg");
-  a.data = yellow.data();
-  a.length = yellow.size();
-  a.trackId = t.id;
-  ui.setArtwork(a);
-  ui.setPlaying(false);
-  run(ui, 800, 100, 150000, 180000);
-  dump(tft, out + "_8yellowpaused.ppm");
-
-  ui.showIdle();
-  dump(tft, out + "_9idle.ppm");
-
-  ui.showTestPattern(true, "b170 p1 c1.10 k0.03 g1.05 s1.10");
-  dump(tft, out + "_10test.ppm");
+  lyrics.store.setNone(0x777);
+  ui.lyricsChanged();
+  run(ui, 200, 50, 1000, 0);
+  dump(tft, out + "_9nolyrics.ppm");
   return 0;
 }

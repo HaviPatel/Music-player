@@ -41,11 +41,13 @@
 using UI = NowPlayingUI<TFT_eSPI, TFT_eSprite>;
 
 static const nptui::AppConfig kAppConfig = {
-    {BACKLIGHT_LEVEL, PANEL_TUNING, {CONTRAST, BLACK_LEVEL, GAMMA, SATURATION}},
+    {BACKLIGHT_LEVEL, PANEL_TUNING, {CONTRAST, BLACK_LEVEL, GAMMA, SATURATION}, DISPLAY_ROTATION, DISPLAY_MODE,
+     (LANDSCAPE_LYRICS ? 1 : 0) | (SHOW_PROGRESS ? 2 : 0)},
     TFT_BACKLIGHT_PIN, BACKLIGHT_PWM_HZ, BACKLIGHT_DIM, BACKLIGHT_DIM_AFTER_S,
     BOOT_BUTTON_PIN, BUTTON_PREV_PIN, BUTTON_PLAY_PIN, BUTTON_NEXT_PIN,
-    DEVICE_NAME, SHOW_PROGRESS != 0,
+    DEVICE_NAME,
     24 * 1024,  // per artwork buffer, two buffers; a 220 px JPEG is ~10-20 KB
+    MAX_LYRICS_BYTES,
     3, "0 library, 1 standard, 2 deep blacks",
     "nptft",
 };
@@ -56,9 +58,9 @@ MusicLink musicLink;  // (not "link": that name is taken by POSIX link())
 NowPlayingApp<UI> app(ui, musicLink, kAppConfig);
 
 // TFT_eSPI init + orientation + panel tuning. Used at start-up and for every re-init.
-static void initPanel(uint8_t preset) {
+static void initPanel(uint8_t preset, uint8_t rotation) {
   tft.init();
-  tft.setRotation(DISPLAY_ROTATION);
+  tft.setRotation(rotation);
   applyPanelTuning(tft, preset);
 #if defined(TFT_INVERSION_ON)
   tft.invertDisplay(true);  // (the init already did; keeps the panel state explicit)
@@ -92,7 +94,7 @@ void setup() {
   nptui::printMemory("boot");
   app.loadSettings();
 
-  initPanel(app.settings().panel);
+  initPanel(app.settings().panel, app.settings().rotation);
   tft.fillScreen(TFT_BLACK);
   app.beginBacklight();
   app.setPanelHook(initPanel);
@@ -104,7 +106,7 @@ void setup() {
   }
 
   app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
-  Serial.printf("%dx%d, rotation %d\n", (int)tft.width(), (int)tft.height(), DISPLAY_ROTATION);
+  Serial.printf("%dx%d, rotation %d\n", (int)tft.width(), (int)tft.height(), app.settings().rotation);
 }
 
 void loop() { app.loop(); }

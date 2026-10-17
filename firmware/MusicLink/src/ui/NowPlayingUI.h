@@ -48,12 +48,23 @@ struct Tone {
 static const RGB kNeutral = {72, 72, 82};  // no artwork: cool dark grey
 static const RGB kWhite = {255, 255, 255};
 static const uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+// Where the UI reads lyrics from (v1.1). NowPlayingApp adapts MusicLink to it; the host preview
+// uses a LyricsStore directly. All calls come from the loop task.
+struct LyricsSource {
+  virtual ~LyricsSource() {}
+  virtual MusicLinkLyricsInfo info() const = 0;
+  // Line to highlight (synced lyrics): last line with startMs <= positionMs, -1 before the first.
+  virtual int lineAt(uint32_t positionMs) const = 0;
+  // Copies line `index` ("" = instrumental gap); false if out of range.
+  virtual bool line(int index, char* buf, size_t cap) const = 0;
+};
 }  // namespace nptui
 
 template <class Gfx, class Sprite>
 class NowPlayingUI {
  public:
-  explicit NowPlayingUI(Gfx& tft) : tft_(tft), titleSpr_(&tft), bodySpr_(&tft) {
+  explicit NowPlayingUI(Gfx& tft) : tft_(tft), titleSpr_(&tft), bodySpr_(&tft), lyBand_(&tft) {
     const nptui::Tone t = {1.0f, 0.0f, 1.0f, 1.0f};
     tone_ = t;
   }
@@ -73,24 +84,70 @@ class NowPlayingUI {
       bodySpr_.loadFont(InterRegular16);
       fontsLoaded_ = true;
     }
-    computeLayout();
-    for (int i = 0; i < 2; ++i) {
-      Line& l = lines_[i];
-      l.spr = i == 0 ? &titleSpr_ : &bodySpr_;
-      l.x = L_.textX;
-      l.w = L_.textW;
-      l.y = L_.lineY[i];
-      l.h = L_.lineH[i];
+    // The cover size the phone sends is the portrait one (the biggest): a landscape layout
+    // scales it down, so rotating at run time never needs a new image from the phone.
+    {
+      const int mn = W_ < H_ ? W_ : H_, mx = W_ < H_ ? H_ : W_;
+      int s = mn - 20;
+      if (s > mx - 100) s = mx - 100;
+      if (s > kMaxCover * 100 / 103) s = kMaxCover * 100 / 103;
+      artSize_ = s;
+      copyCap_ = static_cast<int>(s * kPausedScale + 0.5f);
     }
-    spritesOk_ = titleSpr_.createSprite(L_.textW, L_.lineH[0]) != nullptr &&
-                 bodySpr_.createSprite(L_.textW, L_.lineH[1]) != nullptr;
+    computeLayout();
+    applySprites();
     if (jpeg_ == nullptr) jpeg_ = new (std::nothrow) JPEGDEC();
     if (band_ == nullptr) band_ = static_cast<uint8_t*>(malloc(bandBytes()));
     if (copy_ == nullptr) copy_ = static_cast<uint16_t*>(malloc(copyBytes()));
     buildLut();
     setTheme(nptui::kNeutral, false);
     shownScale_ = kPausedScale;
-    return static_cast<uint16_t>(L_.S);
+    return static_cast<uint16_t>(artSize_);
+  }
+
+  // v1.1 display settings: orientation 0-3, mode (0 now playing, 1 full-screen lyrics),
+  // flags (bit0 lyrics beside the cover in landscape, bit1 progress line). Rotates the panel,
+  // lays everything out again and redraws (the cover is re-decoded at its new size).
+  void setView(uint8_t rotation, uint8_t mode, uint8_t flags) {
+    rotation &= 3;
+    mode = mode > 1 ? 1 : mode;
+    flags &= 3;
+    if (viewSet_ && rotation == rotation_ && mode == mode_ && flags == flags_) return;
+    viewSet_ = true;
+    rotation_ = rotation;
+    mode_ = mode;
+    flags_ = flags;
+    showProgress_ = (flags_ & 2) != 0;
+    tft_.setRotation(rotation_);
+    W_ = tft_.width() < kMaxW ? tft_.width() : kMaxW;
+    H_ = tft_.height() < kMaxH ? tft_.height() : kMaxH;
+    anim_.active = false;
+    shown_ = Frame();
+    copyValid_ = false;  // the paused size / dither position changed
+    computeLayout();
+    applySprites();
+    setTheme(themeBase_, themeFromArt_);  // per-row colours for the new height
+    lyInvalidate();
+    redraw();
+  }
+  uint8_t rotation() const { return rotation_; }
+  uint8_t mode() const { return mode_; }
+  uint8_t flags() const { return flags_; }
+
+  // v1.1 lyrics: where to read them, and "they changed" (from MusicLink's lyrics callbacks).
+  void setLyricsSource(nptui::LyricsSource* src) {
+    lySrc_ = src;
+    lyInvalidate();
+  }
+  void lyricsChanged() {
+    lyInvalidate();
+    if (!canDraw() || screen_ != Screen::NowPlaying) return;
+    if (lyricsFull()) {
+      drawAll();
+    } else if (lyricsBeside() && hasTrack_) {
+      lyReload();
+      lyRenderBox(true);
+    }
   }
 
   bool spritesOk() const { return spritesOk_; }
@@ -148,6 +205,10 @@ class NowPlayingUI {
     setLineText(0, t.title[0] ? t.title : "Unknown title");
     setLineText(1, t.artist);
     if (screen_ != Screen::NowPlaying) return;
+    if (lyricsFull()) {
+      if (newTrack || lyMessage_) drawAll();
+      return;
+    }
     if (newTrack) {
       // keep the old cover briefly: the new one usually follows within a second
       if (cover_ == Cover::Art && coverTrackId_ != trackId_) artStaleSince_ = millis();
@@ -160,7 +221,7 @@ class NowPlayingUI {
   void setPlaying(bool playing) {
     if (playing == playing_) return;
     playing_ = playing;
-    if (!canDraw() || screen_ != Screen::NowPlaying || shown_.d == 0) {
+    if (!canDraw() || screen_ != Screen::NowPlaying || shown_.d == 0 || lyricsFull()) {
       shownScale_ = targetScale();
       return;
     }
@@ -187,7 +248,7 @@ class NowPlayingUI {
       cover_ = Cover::Placeholder;
       setTheme(nptui::kNeutral, false);
     }
-    if (screen_ == Screen::NowPlaying) drawAll();
+    if (screen_ == Screen::NowPlaying && !lyricsFull()) drawAll();
   }
 
   void clearArtwork(uint32_t trackId) {
@@ -197,13 +258,18 @@ class NowPlayingUI {
     copyValid_ = false;
     cover_ = Cover::Placeholder;
     setTheme(nptui::kNeutral, false);
-    if (screen_ == Screen::NowPlaying) drawAll();
+    if (screen_ == Screen::NowPlaying && !lyricsFull()) drawAll();
   }
 
   // Call every loop(): animation, marquee, progress hairline.
   void update(uint32_t positionMs, uint32_t durationMs) {
     if (!canDraw()) return;
     const uint32_t now = millis();
+    if (lyricsFull()) {  // full-screen lyrics: no cover, no marquee
+      if (durationMs != 0) durationMs_ = durationMs;
+      if (screen_ == Screen::NowPlaying && hasTrack_) lyUpdate(now, positionMs);
+      return;
+    }
     if (screen_ == Screen::Waiting) {
       if (now - lastAnim_ >= 450) {
         lastAnim_ = now;
@@ -234,6 +300,7 @@ class NowPlayingUI {
       if (durationMs != 0) durationMs_ = durationMs;
       drawProgress(false);
     }
+    if (lyricsBeside() && hasTrack_) lyUpdate(now, positionMs);
   }
 
   bool playing() const { return playing_; }
@@ -311,6 +378,7 @@ class NowPlayingUI {
     int textX, textW;
     int lineY[2], lineH[2];
     int progY;  // progress hairline (SHOW_PROGRESS)
+    Rect lyrics;  // lyrics area (full-screen lyrics mode / landscape beside the cover), w = 0: none
   };
 
   // One drawn state of the cover: size, position, corner radius, shadow.
@@ -343,9 +411,12 @@ class NowPlayingUI {
     uint32_t start, dur;
   };
 
-  uint32_t copyBytes() const { return static_cast<uint32_t>(L_.P) * L_.P * 2; }
-  uint32_t bandBytes() const { return static_cast<uint32_t>(kBandRows + 1) * L_.S * 3; }
+  uint32_t copyBytes() const { return static_cast<uint32_t>(copyCap_) * copyCap_ * 2; }
+  uint32_t bandBytes() const { return static_cast<uint32_t>(kBandRows + 1) * artSize_ * 3; }
   bool canDraw() const { return screen_ != Screen::None && !testMode_; }
+  bool landscape() const { return W_ * 100 > H_ * 115; }
+  bool lyricsFull() const { return mode_ == 1; }
+  bool lyricsBeside() const { return mode_ == 0 && (flags_ & 1) != 0 && landscape(); }
   float targetScale() const { return playing_ ? 1.0f : kPausedScale; }
 
   // The art buffer behind art_ belongs to MusicLink and may be reused after the next
@@ -365,7 +436,8 @@ class NowPlayingUI {
     const int bodyH = bodySpr_.fontHeight() + 1;    // Inter 16 px: 16 + 4
     L.lineH[0] = titleH;
     L.lineH[1] = bodyH;
-    if (W_ * 100 > H_ * 115) {
+    L.lyrics = {0, 0, 0, 0};
+    if (landscape()) {
       // Landscape: cover on the left, title / artist to the right of it, vertically centred.
       int s = H_ - 44;
       if (s > W_ * 55 / 100) s = W_ * 55 / 100;
@@ -376,6 +448,11 @@ class NowPlayingUI {
       L.textW = W_ - L.textX - 10;
       L.stage = {0, 0, L.textX - 4, H_};
       L.lineY[0] = L.artY + s / 2 - (titleH + bodyH) / 2 - (showProgress_ ? 5 : 0);
+      if (lyricsBeside()) {  // title + artist at the top, lyrics in the rest of the column
+        L.lineY[0] = L.artY - 4;
+        const int top = L.lineY[0] + titleH + bodyH + (showProgress_ ? 16 : 8);
+        L.lyrics = {L.textX, top, L.textW, H_ - 8 - top};
+      }
     } else {
       // Portrait: big cover on top, the two lines under it, left-aligned with the cover.
       int s = W_ - 20;
@@ -391,6 +468,10 @@ class NowPlayingUI {
     if (L.S > kMaxCover * 100 / 103) L.S = kMaxCover * 100 / 103;
     L.lineY[1] = L.lineY[0] + titleH;
     L.progY = L.lineY[1] + bodyH + 7;
+    if (lyricsFull()) {
+      const Rect full = {16, 0, W_ - 32, H_};
+      L.lyrics = full;
+    }
     L.P = static_cast<int>(L.S * kPausedScale + 0.5f);
     L.cx = L.artX + L.S * 0.5f;
     L.cy = L.artY + L.S * 0.5f;
@@ -771,12 +852,12 @@ class NowPlayingUI {
     if (!j.openRAM(const_cast<uint8_t*>(art_.data), static_cast<int>(art_.length), jpegBandCb)) return false;
     int w = j.getWidth(), h = j.getHeight(), opt = 0;
     // The phone sends exactly S x S; scale down by powers of two if it ever sends more.
-    while ((w > L_.S || h > L_.S) && opt < JPEG_SCALE_EIGHTH) {
+    while ((w > artSize_ || h > artSize_) && opt < JPEG_SCALE_EIGHTH) {
       opt = opt == 0 ? JPEG_SCALE_HALF : opt * 2;
       w = (w + 1) / 2;
       h = (h + 1) / 2;
     }
-    if (w > L_.S || h > L_.S || w < 2 || h < 2) {
+    if (w > artSize_ || h > artSize_ || w < 2 || h < 2) {
       j.close();
       return false;
     }
@@ -948,6 +1029,11 @@ class NowPlayingUI {
   // ---------------------------------------------------------------------------
   void drawAll() {
     if (!canDraw()) return;
+    if (lyricsFull()) {
+      anim_.active = false;
+      drawLyricsScreen();
+      return;
+    }
     anim_.active = false;
     shownScale_ = targetScale();
     const Frame f = frameFor(static_cast<int>(L_.S * shownScale_ + 0.5f));
@@ -962,10 +1048,14 @@ class NowPlayingUI {
     drawProgress(true);
     finishFrame(f, src);
     shown_ = f;
+    if (lyricsBeside() && screen_ == Screen::NowPlaying && hasTrack_) {
+      lyReload();
+      lyRenderBox(true);
+    }
   }
 
   void fillBgOutsideStage() {
-    Rect ex[4];
+    Rect ex[5];
     int n = 0;
     ex[n++] = L_.stage;
     for (const Line& l : lines_) {
@@ -976,8 +1066,9 @@ class NowPlayingUI {
       const Rect r = {L_.textX, L_.progY, L_.textW, 2};
       ex[n++] = r;
     }
+    if (lyricsBeside() && screen_ == Screen::NowPlaying && hasTrack_ && lyBandW_ > 0) ex[n++] = L_.lyrics;
     for (int y = 0; y < H_; ++y) {
-      int x0s[4], x1s[4], k = 0;
+      int x0s[5], x1s[5], k = 0;
       for (int i = 0; i < n; ++i) {
         const Rect& r = ex[i];
         if (r.w <= 0 || y < r.y || y >= r.y + r.h) continue;
@@ -1058,10 +1149,11 @@ class NowPlayingUI {
   void setWaitingTitle(uint32_t step) {
     char buf[32];
     const char* base = "Waiting for phone";
-    if (fontsLoaded_ && titleSpr_.textWidth("Waiting for phone...") > L_.textW) base = "Waiting";
+    if (fontsLoaded_ && !lyricsFull() && titleSpr_.textWidth("Waiting for phone...") > L_.textW) base = "Waiting";
+    if (lyricsFull()) step = 0;  // the full-screen message is static
     snprintf(buf, sizeof buf, "%s%.*s", base, static_cast<int>(step % 4), "...");
     setLineText(0, buf);
-    if (canDraw()) renderLines(false);
+    if (canDraw() && !lyricsFull()) renderLines(false);
   }
 
   void resetTrack(const char* title, const char* subtitle) {
@@ -1080,7 +1172,7 @@ class NowPlayingUI {
   }
 
   void renderLines(bool force) {
-    if (!spritesOk_ || !canDraw()) return;
+    if (!spritesOk_ || !canDraw() || lyricsFull()) return;
     const uint32_t now = millis();
     for (int i = 0; i < 2; ++i) {
       Line& l = lines_[i];
@@ -1151,7 +1243,7 @@ class NowPlayingUI {
   // Progress hairline (SHOW_PROGRESS)
   // ---------------------------------------------------------------------------
   void drawProgress(bool full) {
-    if (!showProgress_ || screen_ != Screen::NowPlaying || !hasTrack_ || !canDraw()) return;
+    if (!showProgress_ || screen_ != Screen::NowPlaying || !hasTrack_ || !canDraw() || lyricsFull()) return;
     float p = 0;
     if (hasTrack_ && durationMs_ != 0) p = static_cast<float>(positionMs_) / durationMs_;
     p = p < 0 ? 0 : (p > 1 ? 1 : p);
@@ -1240,6 +1332,473 @@ class NowPlayingUI {
     displayText(text, clean, sizeof clean);
     tft_.loadFont(font);
     tft_.setTextDatum(1);  // top centre
+    tft_.setTextColor(color, bg);
+    tft_.drawString(clean, cx, y);
+    tft_.unloadFont();
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // Sprites for the current view: the two text lines (now playing) and/or the lyrics strip.
+  // Freed before anything new is allocated, so switching views reuses the same RAM.
+  // ---------------------------------------------------------------------------
+  void applySprites() {
+    const bool text = !lyricsFull();
+    const int bandW = L_.lyrics.w > 0 ? L_.lyrics.w : 0;
+    if (textSprW_ != 0 && (!text || textSprW_ != L_.textW)) {
+      titleSpr_.deleteSprite();
+      bodySpr_.deleteSprite();
+      textSprW_ = 0;
+    }
+    if (lyBandW_ != 0 && lyBandW_ != bandW) {
+      lyBand_.deleteSprite();
+      lyBandW_ = 0;
+    }
+    for (int i = 0; i < 2; ++i) {
+      Line& l = lines_[i];
+      l.spr = i == 0 ? &titleSpr_ : &bodySpr_;
+      l.x = L_.textX;
+      l.w = L_.textW;
+      l.y = L_.lineY[i];
+      l.h = L_.lineH[i];
+      l.dirty = true;
+      l.shown = -1;
+    }
+    if (text && textSprW_ == 0) {
+      const bool ok = titleSpr_.createSprite(L_.textW, L_.lineH[0]) != nullptr &&
+                      bodySpr_.createSprite(L_.textW, L_.lineH[1]) != nullptr;
+      textSprW_ = ok ? L_.textW : 0;
+    }
+    spritesOk_ = !text || textSprW_ != 0;
+    if (bandW > 0 && lyBandW_ == 0) {
+      lyBand_.setColorDepth(16);
+      if (lyBand_.createSprite(bandW, kLyBandH) != nullptr) lyBandW_ = bandW;
+    }
+    if (lyBandW_ > 0) {  // row heights of the two lyrics fonts
+      for (int f = 0; f < 2; ++f) {
+        lyBand_.loadFont(lyFont(f));
+        lyLh_[f] = lyBand_.fontHeight() + (lyricsFull() ? 4 : 1);
+      }
+      lyFontLoaded_ = 2;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lyrics view (v1.1). Lines are word-wrapped once into a small cache around the current
+  // line; each frame lays the cached lines out for the current line (and, while a transition
+  // runs, for the next one) and interpolates position, size (a cross-fade between the small
+  // and the big font) and brightness. The area is drawn in horizontal strips through one
+  // sprite (lyBand_), so no full-screen buffer is needed.
+  // ---------------------------------------------------------------------------
+  static constexpr int kLyBandH = 24;
+  static constexpr int kLyCache = 12;
+  static constexpr int kLyMaxRows = 4;
+  static constexpr int kLyTextCap = 128;
+  static constexpr uint32_t kLyScrollMs = 520;
+
+  struct LyLine {
+    int index = -100;  // lyrics line index (-1 = intro before the first line), -100 = unused
+    char text[kLyTextCap] = {};
+    uint8_t rows[2] = {0, 0};                 // per font (0 small, 1 big)
+    uint8_t brk[2][kLyMaxRows + 1] = {};      // row start offsets, brk[f][rows] = end
+    bool more[2] = {false, false};            // text didn't fit kLyMaxRows rows
+  };
+
+  struct LyPos {
+    float y, e, b;  // block centre, emphasis (0 small .. 1 big), brightness 0..1
+  };
+
+  const uint8_t* lyFont(int big) const {
+    if (lyricsFull()) return big ? InterSemiBold24 : InterSemiBold20;
+    return InterRegular16;
+  }
+
+  void lyLoadFont(int f) {
+    if (lyFontLoaded_ == f + 1) return;
+    lyBand_.loadFont(lyFont(f));
+    lyFontLoaded_ = f + 1;
+  }
+
+  void lyInvalidate() {
+    for (LyLine& l : lyCache_) l.index = -100;
+    lyVersion_ = 0xFFFFFFFFu;
+    lyCur_ = -2;
+    lyAnim_ = false;
+  }
+
+  // Reads the lyrics state; returns true when lines can be shown.
+  bool lyReload() {
+    lyCount_ = 0;
+    lyState_ = MusicLinkLyricsInfo::State::None;
+    if (lySrc_ == nullptr) return false;
+    const MusicLinkLyricsInfo li = lySrc_->info();
+    if (li.version != lyVersion_) {
+      for (LyLine& l : lyCache_) l.index = -100;
+      lyVersion_ = li.version;
+      lyCur_ = -2;
+      lyAnim_ = false;
+    }
+    lyState_ = li.state;
+    lySynced_ = li.synced;
+    if (li.trackId == trackId_ &&
+        (li.state == MusicLinkLyricsInfo::State::Ready || li.state == MusicLinkLyricsInfo::State::Loading)) {
+      lyCount_ = li.lineCount;
+    }
+    return lyCount_ > 0;
+  }
+
+  int lyTarget(uint32_t positionMs) const {
+    if (lyCount_ == 0) return -1;
+    if (lySynced_) {
+      int i = lySrc_->lineAt(positionMs);
+      return i >= lyCount_ ? lyCount_ - 1 : i;
+    }
+    // unsynced: walk through the lines at an even pace over the track
+    const uint32_t dur = durationMs_ != 0 ? durationMs_ : static_cast<uint32_t>(lyCount_) * 4000u;
+    int i = static_cast<int>(static_cast<uint64_t>(positionMs) * static_cast<uint64_t>(lyCount_) / dur);
+    return i >= lyCount_ ? lyCount_ - 1 : i;
+  }
+
+  // Greedy word wrap of `t` into rows no wider than `w` with the font loaded in lyBand_.
+  void lyWrap(LyLine& l, int f, int w) {
+    char tmp[kLyTextCap];
+    const char* t = l.text;
+    const int len = static_cast<int>(strlen(t));
+    int pos = 0, rows = 0;
+    auto widthOf = [&](int a, int b) -> int {
+      memcpy(tmp, t + a, static_cast<size_t>(b - a));
+      tmp[b - a] = '\0';
+      return lyBand_.textWidth(tmp);
+    };
+    while (pos < len && rows < kLyMaxRows) {
+      while (pos < len && t[pos] == ' ') ++pos;
+      if (pos >= len) break;
+      int end = pos;
+      int scan = pos;
+      while (scan < len) {  // add words while they fit
+        int j = scan;
+        while (j < len && t[j] == ' ') ++j;
+        while (j < len && t[j] != ' ') ++j;
+        if (widthOf(pos, j) > w) break;
+        end = j;
+        scan = j;
+      }
+      if (end == pos) {  // one word wider than the row: cut it on a code point
+        int j = pos + 1;
+        while (j < len) {
+          int k = j + 1;
+          while (k < len && (static_cast<uint8_t>(t[k]) & 0xC0u) == 0x80u) ++k;
+          if (widthOf(pos, k) > w) break;
+          j = k;
+        }
+        while (j < len && (static_cast<uint8_t>(t[j]) & 0xC0u) == 0x80u) ++j;
+        end = j;
+      }
+      l.brk[f][rows++] = static_cast<uint8_t>(pos);
+      pos = end;
+    }
+    l.rows[f] = static_cast<uint8_t>(rows);
+    l.brk[f][rows] = static_cast<uint8_t>(pos);
+    while (pos < len && t[pos] == ' ') ++pos;
+    l.more[f] = pos < len;
+  }
+
+  // Makes sure lines lo..hi are cached (wrapped for both fonts).
+  void lyEnsure(int lo, int hi) {
+    if (lo < (lySynced_ ? -1 : 0)) lo = lySynced_ ? -1 : 0;
+    if (hi > lyCount_ - 1) hi = lyCount_ - 1;
+    bool need[kLyCache] = {};
+    bool any = false;
+    for (int i = lo; i <= hi; ++i) {
+      if (lySlot(i) >= 0) continue;
+      int slot = -1;  // a free slot, else the one farthest from the window
+      int far = -1;
+      for (int k = 0; k < kLyCache; ++k) {
+        const int idx = lyCache_[k].index;
+        if (idx == -100) {
+          slot = k;
+          break;
+        }
+        const int dist = idx < lo ? lo - idx : (idx > hi ? idx - hi : 0);
+        if (dist > far) {
+          far = dist;
+          slot = k;
+        }
+      }
+      if (slot < 0 || (far == 0 && lyCache_[slot].index != -100)) break;  // window too big
+      LyLine& l = lyCache_[slot];
+      l.index = i;
+      l.text[0] = '\0';
+      if (i >= 0) {
+        char raw[kLyTextCap];
+        if (lySrc_->line(i, raw, sizeof raw)) displayText(raw, l.text, sizeof l.text);
+      }
+      need[slot] = true;
+      any = true;
+    }
+    if (!any) return;
+    for (int f = 0; f < 2; ++f) {
+      lyLoadFont(f);
+      const int w = L_.lyrics.w;
+      for (int k = 0; k < kLyCache; ++k)
+        if (need[k]) lyWrap(lyCache_[k], f, w);
+    }
+  }
+
+  int lySlot(int index) const {
+    for (int k = 0; k < kLyCache; ++k)
+      if (lyCache_[k].index == index) return k;
+    return -1;
+  }
+
+  float lyHeight(const LyLine& l, bool current) const {
+    if (l.text[0] == '\0') return current ? static_cast<float>(lyLh_[1]) : lyLh_[0] * 0.5f;
+    const int f = current ? 1 : 0;
+    return static_cast<float>(l.rows[f] * lyLh_[f]);
+  }
+
+  // Layout with line `cur` highlighted: block centre, emphasis and brightness per cache slot.
+  void lyLayout(int cur, LyPos* out) const {
+    const float focus = L_.lyrics.y + L_.lyrics.h * (lyricsFull() ? 0.40f : 0.30f);
+    const float gap = lyLh_[0] * (lyricsFull() ? 0.55f : 0.25f);
+    for (int k = 0; k < kLyCache; ++k) out[k] = {-10000.0f, 0.0f, 0.0f};
+    const int cs = lySlot(cur);
+    float top = focus, bottom = focus;
+    if (cs >= 0) {
+      const float h = lyHeight(lyCache_[cs], true);
+      out[cs] = {focus, 1.0f, 1.0f};
+      top = focus - h / 2;
+      bottom = focus + h / 2;
+    }
+    for (int i = cur - 1, d = 1; i >= cur - kLyCache; --i, ++d) {  // upwards
+      const int k = lySlot(i);
+      if (k < 0) continue;
+      const float h = lyHeight(lyCache_[k], false);
+      top -= gap + h;
+      out[k] = {top + h / 2, 0.0f, d == 1 ? 0.48f : (d == 2 ? 0.34f : 0.26f)};
+    }
+    for (int i = cur + 1, d = 1; i <= cur + kLyCache; ++i, ++d) {  // downwards
+      const int k = lySlot(i);
+      if (k < 0) continue;
+      const float h = lyHeight(lyCache_[k], false);
+      out[k] = {bottom + gap + h / 2, 0.0f, d == 1 ? 0.48f : (d == 2 ? 0.34f : 0.26f)};
+      bottom += gap + h;
+    }
+  }
+
+  static float easeInOut(float t) { return t < 0.5f ? 4 * t * t * t : 1 - powf(-2 * t + 2, 3) / 2; }
+
+  uint16_t lyColour(float alpha, int y) const {
+    alpha = alpha < 0 ? 0 : (alpha > 1 ? 1 : alpha);
+    if (lyricsFull()) {
+      const uint8_t v = static_cast<uint8_t>(alpha * 255.0f + 0.5f);
+      return tft_.color565(v, v, v);
+    }
+    return tint(y, nptui::kWhite, alpha);
+  }
+
+  // Draws rows y0..y1 of the lyrics area (strip by strip) for the current animation state.
+  void lyRender(int y0, int y1) {
+    if (lyBandW_ == 0) return;
+    const Rect& A = L_.lyrics;
+    if (y0 < A.y) y0 = A.y;
+    if (y1 > A.y + A.h) y1 = A.y + A.h;
+    if (y1 <= y0) return;
+    LyPos pos[kLyCache];
+    bool anim = false;
+    float t = 1.0f;
+    if (lyCount_ > 0 && lyCur_ != -2) {
+      lyLayout(lyAnim_ ? lyFrom_ : lyCur_, pos);
+      if (lyAnim_) {
+        t = easeInOut(lyT_);
+        LyPos to[kLyCache];
+        lyLayout(lyTo_, to);
+        for (int k = 0; k < kLyCache; ++k) {
+          if (pos[k].y < -9000.0f) pos[k] = {to[k].y, to[k].e, 0.0f};  // appears: fade in
+          if (to[k].y < -9000.0f) to[k] = {pos[k].y, pos[k].e, 0.0f};  // leaves: fade out
+          pos[k].y += (to[k].y - pos[k].y) * t;
+          pos[k].e += (to[k].e - pos[k].e) * t;
+          pos[k].b += (to[k].b - pos[k].b) * t;
+        }
+        anim = true;
+      }
+    } else {
+      for (int k = 0; k < kLyCache; ++k) pos[k] = {-10000.0f, 0.0f, 0.0f};
+    }
+    (void)anim;
+    const uint32_t now = millis();
+    const float fadeZone = lyricsFull() ? 56.0f : 14.0f;
+    const bool oneFont = lyFont(0) == lyFont(1);  // landscape: same size, brightness only
+    char tmp[kLyTextCap + 4];
+    tft_.startWrite();
+    for (int top = y0; top < y1; top += kLyBandH) {
+      uint16_t* buf = spriteBuffer(lyBand_);
+      if (lyricsFull()) {
+        memset(buf, 0, static_cast<size_t>(lyBandW_) * kLyBandH * 2);
+      } else {
+        for (int r = 0; r < kLyBandH; ++r) {
+          const int y = top + r < H_ ? top + r : H_ - 1;
+          for (int c = 0; c < lyBandW_; ++c) {
+            const uint16_t v = bgPx(A.x + c, y, 0);
+            buf[r * lyBandW_ + c] = static_cast<uint16_t>((v >> 8) | (v << 8));
+          }
+        }
+      }
+      lyBand_.setTextDatum(0);
+      for (int f = oneFont ? 1 : 0; f < 2; ++f) {
+        for (int k = 0; k < kLyCache; ++k) {
+          const LyLine& l = lyCache_[k];
+          if (l.index == -100 || pos[k].y < -9000.0f) continue;
+          // size change = a short cross-fade between the small and the big rendering
+          float e = (pos[k].e - 0.3f) / 0.4f;
+          e = e < 0 ? 0 : (e > 1 ? 1 : e);
+          e = e * e * (3 - 2 * e);
+          const float alpha = oneFont ? pos[k].b : (f == 1 ? e : 1.0f - e) * pos[k].b;
+          if (alpha < 0.03f) continue;
+          const int lh = lyLh_[f];
+          if (l.text[0] == '\0') {  // instrumental gap: three breathing dots, big font only
+            if (f == 0 || pos[k].e < 0.25f) continue;
+            const int rowY = static_cast<int>(pos[k].y - lh / 2.0f + 0.5f);
+            if (rowY + lh <= top || rowY >= top + kLyBandH) continue;
+            lyLoadFont(1);
+            for (int d = 0; d < 3; ++d) {
+              const float ph = (now % 1500u) / 1500.0f - d / 3.0f;
+              const float pulse = 0.35f + 0.65f * (0.5f + 0.5f * cosf(ph * 6.2832f));
+              lyBand_.setTextColor(lyColour(alpha * pulse, rowY + lh / 2));
+              lyBand_.drawString("\xE2\x80\xA2", d * lh * 2 / 3, rowY - top);
+            }
+            continue;
+          }
+          const int rows = l.rows[f];
+          const float blockTop = pos[k].y - rows * lh / 2.0f;
+          for (int r = 0; r < rows; ++r) {
+            const int rowY = static_cast<int>(blockTop + r * lh + 0.5f);
+            if (rowY + lh <= top || rowY >= top + kLyBandH) continue;
+            const float mid = rowY + lh / 2.0f;
+            float edge = (mid - A.y) / fadeZone;
+            const float edge2 = (A.y + A.h - mid) / fadeZone;
+            if (edge2 < edge) edge = edge2;
+            edge = edge < 0 ? 0 : (edge > 1 ? 1 : edge);
+            edge *= edge;
+            if (alpha * edge < 0.03f) continue;
+            const int a = l.brk[f][r], b = l.brk[f][r + 1];
+            int n = b - a;
+            while (n > 0 && l.text[a + n - 1] == ' ') --n;
+            memcpy(tmp, l.text + a, static_cast<size_t>(n));
+            if (r == rows - 1 && l.more[f]) {
+              memcpy(tmp + n, "\xE2\x80\xA6", 3);  // ...
+              n += 3;
+            }
+            tmp[n] = '\0';
+            lyLoadFont(f);
+            lyBand_.setTextColor(lyColour(alpha * edge, rowY + lh / 2));
+            lyBand_.drawString(tmp, 0, rowY - top);
+          }
+        }
+      }
+      lyBand_.pushSprite(A.x, top);
+    }
+    tft_.endWrite();
+  }
+
+  // Redraws the whole lyrics area (full = also refresh the line cache).
+  void lyRenderBox(bool full) {
+    if (lyBandW_ == 0) return;
+    if (full && lyCount_ > 0) {
+      const int cur = lyCur_ == -2 ? lyTarget(positionMs_) : lyCur_;
+      lyCur_ = cur;
+      lyEnsure(cur - 4, cur + 6);
+    }
+    lyRender(L_.lyrics.y, L_.lyrics.y + L_.lyrics.h);
+  }
+
+  // Per update(): follow the playback position, animate line changes, breathe the dots.
+  void lyUpdate(uint32_t now, uint32_t positionMs) {
+    if (lyBandW_ == 0 || lySrc_ == nullptr) return;
+    const MusicLinkLyricsInfo li = lySrc_->info();
+    if (li.version != lyVersion_) {  // new lines / other lyrics: re-read
+      const bool had = lyCount_ > 0;
+      const bool has = lyReload();
+      if (lyricsFull() && had != has) {
+        drawAll();
+        return;
+      }
+      lyRenderBox(true);
+      return;
+    }
+    if (lyCount_ == 0) return;
+    const int target = lyTarget(positionMs);
+    if (lyAnim_) {
+      if (now - lyLastFrame_ < 25) return;
+      lyLastFrame_ = now;
+      lyT_ = static_cast<float>(now - lyAnimStart_) / kLyScrollMs;
+      if (lyT_ >= 1.0f) {
+        lyAnim_ = false;
+        lyCur_ = lyTo_;
+      }
+      lyRender(L_.lyrics.y, L_.lyrics.y + L_.lyrics.h);
+      return;
+    }
+    if (target != lyCur_) {
+      const int d = target - lyCur_;
+      lyEnsure((target < lyCur_ ? target : lyCur_) - 4, (target > lyCur_ ? target : lyCur_) + 6);
+      if (lyCur_ == -2 || d > 2 || d < -2) {  // first draw or a seek: no slide
+        lyCur_ = target;
+        lyRender(L_.lyrics.y, L_.lyrics.y + L_.lyrics.h);
+        return;
+      }
+      lyFrom_ = lyCur_;
+      lyTo_ = target;
+      lyAnim_ = true;
+      lyAnimStart_ = now;
+      lyLastFrame_ = now;
+      lyT_ = 0.0f;
+      return;
+    }
+    const int cs = lySlot(lyCur_);
+    if (cs >= 0 && lyCache_[cs].text[0] == '\0' && now - lyLastFrame_ >= 80) {  // dots
+      lyLastFrame_ = now;
+      const int y = static_cast<int>(L_.lyrics.y + L_.lyrics.h * (lyricsFull() ? 0.40f : 0.30f));
+      lyRender(y - lyLh_[1], y + lyLh_[1]);
+    }
+  }
+
+  // Full-screen lyrics mode: lyrics, or a centred message (title, artist, status).
+  void drawLyricsScreen() {
+    tft_.fillScreen(0);
+    const bool lines = screen_ == Screen::NowPlaying && hasTrack_ && lyReload();
+    lyMessage_ = !lines;
+    if (lines) {
+      lyRenderBox(true);
+      return;
+    }
+    const char* status = "";
+    if (screen_ == Screen::NowPlaying && hasTrack_) {
+      status = lyState_ == MusicLinkLyricsInfo::State::NoLyrics ? "No lyrics" : "Looking for lyrics\xE2\x80\xA6";
+      if (lySrc_ == nullptr) status = "";
+    }
+    const int y = H_ / 2 - 40;
+    drawTextFit(InterSemiBold20, lines_[0].text, W_ / 2, y, tft_.color565(255, 255, 255), 0, W_ - 32);
+    drawTextFit(InterRegular16, lines_[1].text, W_ / 2, y + 30, tft_.color565(150, 150, 150), 0, W_ - 32);
+    if (status[0]) drawTextFit(InterRegular16, status, W_ / 2, y + 70, tft_.color565(90, 90, 90), 0, W_ - 32);
+  }
+
+  // Centred text, shortened with "..." to fit maxW.
+  void drawTextFit(const uint8_t* font, const char* text, int cx, int y, uint16_t color, uint16_t bg, int maxW) {
+    char clean[kLyTextCap * 2];
+    displayText(text, clean, sizeof clean - 4);
+    tft_.loadFont(font);
+    if (tft_.textWidth(clean) > maxW) {
+      size_t n = strlen(clean);
+      while (n > 0) {
+        do {
+          --n;
+        } while (n > 0 && (static_cast<uint8_t>(clean[n]) & 0xC0u) == 0x80u);
+        memcpy(clean + n, "\xE2\x80\xA6", 4);
+        if (tft_.textWidth(clean) <= maxW) break;
+      }
+    }
+    tft_.setTextDatum(1);
     tft_.setTextColor(color, bg);
     tft_.drawString(clean, cx, y);
     tft_.unloadFont();
@@ -1363,9 +1922,29 @@ class NowPlayingUI {
   // ---------------------------------------------------------------------------
   Gfx& tft_;
   Sprite titleSpr_, bodySpr_;
+  Sprite lyBand_;  // lyrics strip (only while lyrics are on screen)
+  int lyBandW_ = 0;   // its width (0 = not allocated)
+  int lyFontLoaded_ = 0;  // 1 small, 2 big font loaded in lyBand_
+  int lyLh_[2] = {20, 26};
+  LyLine lyCache_[kLyCache];
+  nptui::LyricsSource* lySrc_ = nullptr;
+  uint32_t lyVersion_ = 0xFFFFFFFFu;
+  MusicLinkLyricsInfo::State lyState_ = MusicLinkLyricsInfo::State::None;
+  bool lySynced_ = false;
+  int lyCount_ = 0;
+  int lyCur_ = -2;  // line drawn as current (-1 intro, -2 nothing drawn yet)
+  int lyFrom_ = 0, lyTo_ = 0;
+  bool lyAnim_ = false;
+  float lyT_ = 0.0f;
+  uint32_t lyAnimStart_ = 0, lyLastFrame_ = 0;
+  bool lyMessage_ = false;
   bool fontsLoaded_ = false;
   bool spritesOk_ = false;
   bool showProgress_ = false;
+  bool viewSet_ = false;
+  uint8_t rotation_ = 0, mode_ = 0, flags_ = 0;
+  int artSize_ = 0, copyCap_ = 0;  // cover size the phone sends / paused-copy edge capacity
+  int textSprW_ = 0;               // width the text sprites were created with (0 = none)
   Line lines_[2];
   Layout L_ = {};
   int W_ = 0, H_ = 0;

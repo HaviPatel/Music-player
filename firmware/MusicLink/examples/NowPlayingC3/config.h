@@ -41,10 +41,10 @@
 #ifndef TFT_CS_PIN
 #define TFT_CS_PIN 7
 #endif
-// 40 MHz is the ST7789's usual limit and fine with short wires. Noise, shifted or speckled
-// pixels with longer jumper wires? Use 27000000 (the animation gets a bit slower).
+// 27 MHz works with jumper wires (the user's setup). With short wires 40000000 is a bit
+// smoother; 10 MHz is noticeably laggy.
 #ifndef TFT_SPI_FREQ
-#define TFT_SPI_FREQ 40000000
+#define TFT_SPI_FREQ 27000000
 #endif
 
 // The defaults (invert true, RGB order false) are right for the GMT020-02. Only change them if
@@ -106,6 +106,23 @@
 // 1 = a thin progress line under the artist name (no times, no buttons on screen).
 #ifndef SHOW_PROGRESS
 #define SHOW_PROGRESS 0
+#endif
+
+// ---------------------------------------------------------------------------
+// v1.1: the Music Link app can change rotation, mode, brightness and colours too; the device
+// remembers them (flash). These are the defaults until then (and after Serial "reset").
+//   DISPLAY_MODE      0 = now playing (cover, title, artist), 1 = full-screen lyrics
+//   LANDSCAPE_LYRICS  1 = in landscape now-playing, show lyrics under the artist
+//   MAX_LYRICS_BYTES  lyrics text the device keeps per song (RAM: this + ~3 KB)
+// ---------------------------------------------------------------------------
+#ifndef DISPLAY_MODE
+#define DISPLAY_MODE 0
+#endif
+#ifndef LANDSCAPE_LYRICS
+#define LANDSCAPE_LYRICS 1
+#endif
+#ifndef MAX_LYRICS_BYTES
+#define MAX_LYRICS_BYTES 6144
 #endif
 
 // ---------------------------------------------------------------------------
