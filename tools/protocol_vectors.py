@@ -59,6 +59,20 @@ def command(cmd, arg=0): return u8(0x80) + u8(cmd) + i32(arg)
 def art_status(art_id, status): return u8(0x81) + u32(art_id) + u8(status)
 def sync_request(): return u8(0x82)
 
+def display(bright, contrast, black, gamma, sat, rotation, mode, flags, ftype):
+    return (u8(ftype) + u8(bright) + u16(contrast) + u16(black) + u16(gamma) + u16(sat)
+            + u8(rotation) + u8(mode) + u8(flags))
+
+def lyrics_begin(tid, count, flags): return u8(0x50) + u32(tid) + u16(count) + u8(flags)
+
+def lyrics_lines(tid, first, lines):
+    out = u8(0x51) + u32(tid) + u16(first) + u8(len(lines))
+    for start, text in lines:
+        out += u32(start) + string(text, 120)
+    return out
+
+def lyrics_none(tid): return u8(0x52) + u32(tid)
+
 def info(version, fmt, w, h, max_bytes, features, jpeg_q, name):
     return (u8(version) + u8(fmt) + u16(w) + u16(h) + u32(max_bytes) + u8(features)
             + u8(jpeg_q) + string(name))
@@ -113,6 +127,14 @@ def main():
         "art_status_ok": art_status(7, 0),
         "art_status_crc": art_status(7, 1),
         "sync_request": sync_request(),
+        # v1.1 additions (PROTOCOL.md §9)
+        "set_display": display(170, 1100, 30, 1050, 1100, 1, 1, 0b01, 0x40),
+        "display_state": display(170, 1100, 30, 1050, 1100, 0, 0, 0b10, 0x83),
+        "lyrics_begin": lyrics_begin(tid, 3, 1),
+        "lyrics_lines": lyrics_lines(tid, 0, [(12000, "I've been tryna call"), (15500, ""),
+                                              (17250, "Café ☕ 日本")]),
+        "lyrics_lines_unsynced": lyrics_lines(tid, 0, [(0xFFFFFFFF, "Plain line")]),
+        "lyrics_none": lyrics_none(tid),
     }
 
     # A full phone->device session at the minimum MTU (23): every frame in
@@ -135,6 +157,7 @@ def main():
         "art_payload_crc32": f"{art_crc:08x}",
         "frames": {k: hx(v) for k, v in frames.items()},
         "info_example": hx(info(1, 1, 240, 240, 32768, 0b11, 0, "MusicLink ESP32 1.0")),
+        "info_example_v11": hx(info(1, 1, 220, 220, 24576, 0b1111, 0, "MusicLink C3 1.1") + u16(8192)),
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],
         "packetize_mtu517_track": [hx(p) for p in packetize(frames["track"], 517, 5)[0]],
         "session_mtu23": {"frames": session_order, "packets": [hx(p) for p in session_packets]},

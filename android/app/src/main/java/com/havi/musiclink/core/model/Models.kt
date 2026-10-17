@@ -172,6 +172,9 @@ enum class ArtQuality(val jpegQuality: Int) {
     SMALL(60),
 }
 
+/** Lyrics lookup state for the current track (shown in the app). */
+enum class LyricsStatus { UNKNOWN, LOADING, SYNCED, UNSYNCED, NONE, OFF }
+
 data class AppSettings(
     val onboardingComplete: Boolean = false,
     val savedDevice: BleDevice? = null,
@@ -183,4 +186,6 @@ data class AppSettings(
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,
     val haptics: Boolean = true,
+    /** Look up lyrics online (LRCLIB) and send them to devices that support lyrics. */
+    val sendLyrics: Boolean = true,
 )

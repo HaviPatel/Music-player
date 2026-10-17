@@ -3,8 +3,10 @@ package com.havi.musiclink.core
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
+import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaCommand
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PermissionStatus
@@ -26,6 +28,15 @@ interface MusicLinkFacade {
     /** Most recent first, capped (~500 entries). */
     val logs: StateFlow<List<LogEntry>>
     val permissions: StateFlow<PermissionStatus>
+
+    /**
+     * The connected ESP32's screen settings as last reported (DISPLAY_STATE), or null when not
+     * connected or the firmware doesn't support them. Edits go through [updateDisplay].
+     */
+    val display: StateFlow<DisplaySettings?>
+
+    /** Lyrics lookup for the current track. */
+    val lyrics: StateFlow<LyricsStatus>
 
     /** Re-check permissions/adapter state (call from Activity.onResume and after permission results). */
     fun refreshPermissions()
@@ -52,4 +63,10 @@ interface MusicLinkFacade {
     fun updateSettings(transform: (AppSettings) -> AppSettings)
 
     fun clearLogs()
+
+    /**
+     * Change the ESP32's screen settings. Applied optimistically to [display] and sent as
+     * SET_DISPLAY (rapid calls, e.g. a dragged slider, are coalesced). The device saves them.
+     */
+    fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings)
 }

@@ -249,3 +249,74 @@ final XOR `0xFFFFFFFF`. Check value: `CRC32("123456789") = 0xCBF43926`
 | Max device name (scan response) | 29 bytes |
 | PLAYBACK heartbeat while playing | 5 s |
 | MTU-request timeout | 2 s |
+
+---
+
+## 9. Additions (v1.1, backward compatible)
+
+`protocolVersion` stays **1**. Everything here is optional: old firmware ignores the new frame
+types (§3) and old apps ignore the new INFO bytes and feature bits.
+
+### 9.1 INFO additions
+* `features` bit2 = **display settings** supported (§9.2), bit3 = **lyrics** supported (§9.3).
+* New trailing field after `firmwareName`: `maxLyricsBytes u16` — the device's lyrics budget
+  (sum of all line strings' bytes). 0 or absent = no lyrics.
+
+### 9.2 Display settings
+The **device is the source of truth** and stores the settings itself (flash), so they survive
+power-off. The app shows them and edits them.
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x40` | phone → ESP32 | **SET_DISPLAY** | `DisplaySettings` |
+| `0x83` | ESP32 → phone | **DISPLAY_STATE** | `DisplaySettings` |
+
+`DisplaySettings` (12 bytes):
+
+| Field | Type | Meaning / range |
+|---|---|---|
+| `brightness` | u8 | backlight 0–255 |
+| `contrast` | u16 | × 1000, 500–2000 (1000 = unchanged) |
+| `blackLevel` | u16 | × 1000, 0–300 |
+| `gamma` | u16 | × 1000, 500–2000 |
+| `saturation` | u16 | × 1000, 0–2000 |
+| `rotation` | u8 | 0 portrait, 1 landscape, 2 portrait flipped, 3 landscape flipped |
+| `mode` | u8 | 0 NOW_PLAYING (cover + title + artist), 1 LYRICS (full-screen lyrics only) |
+| `flags` | u8 | bit0 LANDSCAPE_LYRICS (show lyrics beside the cover in landscape now-playing), bit1 SHOW_PROGRESS |
+
+* The device clamps out-of-range values and applies the settings immediately (layout change if
+  `rotation`/`mode` changed), saves them (debounced, ≈2 s) and answers with `DISPLAY_STATE`
+  carrying the values actually in effect.
+* The device also sends `DISPLAY_STATE` right after `HELLO`, and whenever its settings change for
+  another reason (Serial tuning, buttons).
+* The phone sends `SET_DISPLAY` only on user edits (it may coalesce rapid slider moves; only the
+  newest pending one is sent). It never pushes stored values on connect — the device wins.
+
+### 9.3 Lyrics
+The phone looks up lyrics for the current track (e.g. LRCLIB) and sends them as lines.
+
+| Type | Name | Payload |
+|---|---|---|
+| `0x50` | **LYRICS_BEGIN** | `trackId u32`, `lineCount u16`, `flags u8` (bit0 SYNCED) |
+| `0x51` | **LYRICS_LINES** | `trackId u32`, `firstIndex u16`, `count u8`, then `count` × (`startMs u32`, `text str`) |
+| `0x52` | **LYRICS_NONE** | `trackId u32` — no lyrics for this track |
+
+* Lines are in order; `startMs` is the line's start within the track (synced lyrics) or
+  `0xFFFFFFFF` (unsynced). An empty `text` is an instrumental gap.
+* The phone truncates each line to ≤ 120 bytes (code-point boundary) and drops lines from the end
+  so the total text fits `maxLyricsBytes`; `lineCount` is the number actually sent. Each
+  `LYRICS_LINES` frame must fit the 2048-byte frame limit.
+* `LYRICS_BEGIN` for a new trackId replaces any previous lyrics; lines for another trackId are
+  ignored. `TRACK` for a different track clears the device's lyrics until new ones arrive.
+* Sending order after a track change: `TRACK`, `PLAYBACK`, artwork, then lyrics (lyrics frames take
+  priority over art chunks only if art is already in flight for that track — i.e. control >
+  lyrics > art). A full sync (§6) re-sends the current lyrics (or `LYRICS_NONE`).
+* The device highlights the line whose `startMs` ≤ the live position (§3.1 extrapolation) and
+  keeps it in sync on seeks.
+
+### 9.4 Limits
+| Limit | Value |
+|---|---|
+| Lyrics line | ≤ 120 bytes |
+| Lyrics lines | ≤ 400 |
+| Lyrics total | ≤ INFO `maxLyricsBytes` |

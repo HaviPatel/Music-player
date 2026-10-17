@@ -25,7 +25,46 @@ data class DeviceInfo(
     /** 1–100, or 0 when the phone should decide. */
     val jpegQuality: Int,
     val firmwareName: String,
+    /** INFO features bit2: understands SET_DISPLAY / sends DISPLAY_STATE (PROTOCOL.md §9.2). */
+    val supportsDisplaySettings: Boolean = false,
+    /** INFO features bit3 + maxLyricsBytes > 0: accepts lyrics (§9.3). */
+    val supportsLyrics: Boolean = false,
+    /** INFO trailing field: budget for all lyric line texts together, in bytes. */
+    val maxLyricsBytes: Int = 0,
 ) {
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0
 }
+
+/** What the ESP32 screen shows (PROTOCOL.md §9.2 `mode`). */
+enum class DisplayMode(val wire: Int) {
+    NOW_PLAYING(0),
+    LYRICS(1);
+
+    companion object {
+        fun fromWire(value: Int): DisplayMode = entries.firstOrNull { it.wire == value } ?: NOW_PLAYING
+    }
+}
+
+/**
+ * The ESP32 screen's settings (PROTOCOL.md §9.2). The device stores them and is the source of
+ * truth; the app edits them via SET_DISPLAY and mirrors DISPLAY_STATE.
+ */
+data class DisplaySettings(
+    /** Backlight 0..255. */
+    val brightness: Int = 170,
+    /** 0.5..2.0, 1 = unchanged. */
+    val contrast: Float = 1.10f,
+    /** 0..0.3. */
+    val blackLevel: Float = 0.03f,
+    /** 0.5..2.0, >1 darker midtones. */
+    val gamma: Float = 1.05f,
+    /** 0..2.0, 0 = black and white. */
+    val saturation: Float = 1.10f,
+    /** 0 portrait, 1 landscape, 2 portrait flipped, 3 landscape flipped. */
+    val rotation: Int = 0,
+    val mode: DisplayMode = DisplayMode.NOW_PLAYING,
+    /** Landscape now-playing shows lyrics beside the cover. */
+    val landscapeLyrics: Boolean = true,
+    val showProgress: Boolean = false,
+)
