@@ -53,6 +53,15 @@ Scenario groups:
   sync, pause, heartbeat, seek, supersession, the CRC_MISMATCH retry and give-up, drop/dup/reorder
   recovery, TOO_LARGE, NO_MEMORY, RGB565, a device without artwork, reconnect, and the player closing
   and reopening.
+* **v11** (`v11/`, PROTOCOL.md §9) at MTU 23/185/517: `DisplayCodec.setDisplay` → firmware
+  `parseSetDisplay` + `clamp` → `DISPLAY_STATE` (firmware encoder) → Kotlin `DeviceMessage.decode`
+  must equal `DisplayCodec.clamp` of what was sent, also for raw out-of-range bytes, trailing bytes and
+  short frames; `DISPLAY_STATE` after `HELLO` once the sketch has reported (`REPORT`). Lyrics built by
+  `LyricsFrames.build` (multi-frame, 120-byte truncation on a code point, NUL removal, 8 KB and 500 B
+  budgets, unsynced lines, `LYRICS_NONE`) must arrive line for line in the firmware `LyricsStore`;
+  `lineAt` must match "last start ≤ position" for forward and backward seeks; lines for another track
+  are ignored, a TRACK for another track and a disconnect clear. INFO with feature bits 2/3 and the
+  trailing `maxLyricsBytes` is encoded by both sides byte-identically and decoded by Kotlin.
 
 Every session also checks the packet stream itself. Phone packets are at most min(MTU−3, 512) bytes,
 SEQ is continuous per direction, and frames never interleave. Each ART_CHUNK is exactly one packet

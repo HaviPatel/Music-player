@@ -4,7 +4,7 @@ import java.io.File
 import kotlin.system.exitProcess
 
 /**
- * Interop harness, phone side. Usage: PhoneSim <device_sim binary> <output dir> [d2p|raw|engine]
+ * Interop harness, phone side. Usage: PhoneSim <device_sim binary> <output dir> [d2p|raw|engine|v11]
  *
  * Writes one directory per session (transcript, intent.json, the device's event log, artwork
  * files) for tools/interop/check.py, and prints its own PASS/FAIL lines. Exit status 1 when any
@@ -12,7 +12,7 @@ import kotlin.system.exitProcess
  */
 fun main(args: Array<String>) {
     if (args.size < 2) {
-        System.err.println("usage: PhoneSim <device_sim> <out-dir> [d2p|raw|engine]")
+        System.err.println("usage: PhoneSim <device_sim> <out-dir> [d2p|raw|engine|v11]")
         exitProcess(2)
     }
     val exe = args[0]
@@ -29,6 +29,10 @@ fun main(args: Array<String>) {
     if (only == null || only == "engine") {
         println("-- closed loop (Kotlin LinkEngine <-> firmware Receiver)")
         engineScenarios(root, exe)
+    }
+    if (only == null || only == "v11") {
+        println("-- v1.1 (§9): display settings round trip, lyrics, INFO additions")
+        v11Scenarios(root, exe)
     }
     exitProcess(if (Report.summary() == 0) 0 else 1)
 }

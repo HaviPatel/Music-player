@@ -11,6 +11,9 @@
 //                     1000 ms ago: such gaps are ignored, not deferred (spec §6, kSyncQuietMs)
 //   * two artwork buffers of `max` bytes each, handed out alternately
 //   * INFO built like MusicLink::begin() (firmware name cut with utf8TruncatedLength)
+//   * v1.1 (§9): DISPLAY_STATE after HELLO and after every SET_DISPLAY (clamped, applied as
+//     is, like NowPlayingApp), lyrics kept in a real LyricsStore (--lyrics bytes), cleared on a
+//     TRACK for another track and on RESET
 //
 // Line protocol (stdin -> stdout). Every command is answered by zero or more lines and a
 // final "." line, so the caller can run it in lock step:
@@ -34,6 +37,11 @@
 //   TRACKID <hex> <hex> <hex>  computeTrackId (title, artist, album)    -> "K <8 hex>"
 //   CRC <hex>               crc32                                       -> "K <8 hex>"
 //   EXTRAP <state> <pos> <rate> <receivedAt> <now> <duration>           -> "X <n>"
+//   INFO11 <fmt> <w> <h> <max> <features> <q> <namehex> <maxLyrics>     -> "I <hex>" (v1.1 INFO)
+//   LYRICS                  the device's lyrics store: "L <state> <synced> <count> <announced>
+//                           <trackId hex8>" then one "Y <startMs> <texthex>" per stored line
+//   LYRICSAT <posMs>        LyricsStore::lineAt                         -> "A <index>"
+//   REPORT                  the sketch called reportDisplay() (DISPLAY_STATE after HELLO from now on)
 //   QUIT                    write final stats and exit
 //
 // Lines written by the device to the phone are "N <hex>" (one TX notification each).
@@ -140,7 +148,10 @@ class Json {
 
 class Device final : public ReceiverListener {
  public:
-  Device(FILE* events, std::string artDir) : events_(events), artDir_(std::move(artDir)), receiver_(*this) {}
+  Device(FILE* events, std::string artDir, uint16_t lyricsBytes)
+      : events_(events), artDir_(std::move(artDir)), receiver_(*this) {
+    if (lyricsBytes > 0) lyrics_.init(lyricsBytes);
+  }
 
   void connect(uint16_t mtu, ArtFormat fmt, uint32_t maxBytes) {
     mtu_ = mtu;
@@ -160,6 +171,8 @@ class Device final : public ReceiverListener {
     tx_.reset();
     syncEverSent_ = false;  // onConnect
     nextBuffer_ = 0;
+    helloSeen_ = false;
+    lyrics_.clear();
     log(Json("reset"));
   }
 
@@ -215,8 +228,54 @@ class Device final : public ReceiverListener {
   // ---- ReceiverListener (what MusicLink.cpp would publish to the sketch) ----
   void onHello(const HelloFrame& h) override {
     log(Json("hello").num("version", h.protocolVersion).num("flags", h.flags));
+    helloSeen_ = true;  // MusicLink: DISPLAY_STATE goes out after HELLO (§9.2), once the sketch
+    if (haveReported_) sendDisplayState("hello");  // has reported its settings (REPORT)
   }
+  // v1.1 §9.2: MusicLink clamps, the sketch applies and reportDisplay()s what is in effect.
+  void onSetDisplay(const DisplaySettings& ds) override {
+    DisplaySettings c = ds;
+    c.clamp();
+    log(Json("set_display")
+            .num("brightness", ds.brightness)
+            .num("contrast", ds.contrast)
+            .num("blackLevel", ds.blackLevel)
+            .num("gamma", ds.gamma)
+            .num("saturation", ds.saturation)
+            .num("rotation", ds.rotation)
+            .num("mode", ds.mode)
+            .num("flags", ds.flags));
+    reported_ = c;
+    haveReported_ = true;
+    if (helloSeen_) sendDisplayState("set_display");
+  }
+  // MusicLink::reportDisplay() with the defaults (what NowPlayingApp does in begin()).
+  void report() {
+    haveReported_ = true;
+    if (helloSeen_) sendDisplayState("report");
+  }
+  void sendDisplayState(const char* by) {
+    uint8_t f[kDisplayStateFrameSize];
+    const size_t n = encodeDisplayState(f, sizeof f, reported_);
+    sendFrame(f, n, "DISPLAY_STATE", by);
+  }
+  // v1.1 §9.3, as MusicLink::Impl does it (under its state mutex).
+  void onLyricsBegin(const LyricsBeginFrame& b) override {
+    log(Json("lyrics_begin").u32hex("trackId", b.trackId).num("lines", b.lineCount).num("flags", b.flags));
+    if (lyrics_.ready()) lyrics_.begin(b);
+  }
+  void onLyricsLines(const LyricsLinesFrame& f) override {
+    log(Json("lyrics_lines").u32hex("trackId", f.trackId).num("first", f.firstIndex).num("count", f.count));
+    lyrics_.addLines(f);
+  }
+  void onLyricsNone(uint32_t trackId) override {
+    log(Json("lyrics_none").u32hex("trackId", trackId));
+    if (lyrics_.ready()) lyrics_.setNone(trackId);
+  }
+  const LyricsStore& lyrics() const { return lyrics_; }
   void onTrack(const TrackInfo& t) override {
+    if (lyrics_.state() != LyricsStore::State::None && lyrics_.trackId() != t.id && lyrics_.clear()) {
+      log(Json("lyrics_cleared").u32hex("trackId", t.id));  // §9.3: TRACK for another track
+    }
     // The sketch sees NUL-terminated C strings: log exactly that (strlen bytes).
     log(Json("track")
             .u32hex("id", t.id)
@@ -333,10 +392,15 @@ class Device final : public ReceiverListener {
   uint32_t now_ = 0;
   unsigned artFiles_ = 0;
   std::vector<std::string> out_;
+  bool helloSeen_ = false;
+  bool haveReported_ = false;
+  DisplaySettings reported_;  // the settings "in effect" (defaults until a SET_DISPLAY)
+  LyricsStore lyrics_;
 };
 
 [[noreturn]] void usage() {
-  fputs("usage: device_sim --events FILE --art-dir DIR [--mtu N] [--format 0|1|2] [--max BYTES]\n", stderr);
+  fputs("usage: device_sim --events FILE --art-dir DIR [--mtu N] [--format 0|1|2] [--max BYTES] [--lyrics BYTES]\n",
+        stderr);
   exit(2);
 }
 
@@ -346,6 +410,7 @@ int main(int argc, char** argv) {
   std::string eventsPath, artDir = ".";
   unsigned mtu = 23, format = 1;
   unsigned long maxBytes = 32768;
+  unsigned long lyricsBytes = 8192;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (i + 1 >= argc) usage();
@@ -355,6 +420,7 @@ int main(int argc, char** argv) {
     else if (a == "--mtu") mtu = static_cast<unsigned>(strtoul(v, nullptr, 10));
     else if (a == "--format") format = static_cast<unsigned>(strtoul(v, nullptr, 10));
     else if (a == "--max") maxBytes = strtoul(v, nullptr, 10);
+    else if (a == "--lyrics") lyricsBytes = strtoul(v, nullptr, 10);
     else usage();
   }
   FILE* events = eventsPath.empty() ? stderr : fopen(eventsPath.c_str(), "w");
@@ -364,7 +430,7 @@ int main(int argc, char** argv) {
   }
   setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
 
-  static Device device(events, artDir);  // static: Receiver/Reassembler buffers are large
+  static Device device(events, artDir, static_cast<uint16_t>(lyricsBytes));  // static: Receiver/Reassembler buffers are large
   device.connect(static_cast<uint16_t>(mtu), static_cast<ArtFormat>(format), static_cast<uint32_t>(maxBytes));
 
   Reassembler standalone;  // REASM differential
@@ -468,6 +534,35 @@ int main(int argc, char** argv) {
                                                static_cast<uint32_t>(strtoul(t[5].c_str(), nullptr, 10)),
                                                static_cast<uint32_t>(strtoul(t[6].c_str(), nullptr, 10)));
       out.push_back("X " + std::to_string(v));
+    } else if (t[0] == "INFO11" && t.size() == 9 && fromHex(t[7], bytes)) {
+      const std::string name(bytes.begin(), bytes.end());
+      DeviceInfo info;
+      info.artFormat = static_cast<ArtFormat>(strtoul(t[1].c_str(), nullptr, 10));
+      info.artWidth = static_cast<uint16_t>(strtoul(t[2].c_str(), nullptr, 10));
+      info.artHeight = static_cast<uint16_t>(strtoul(t[3].c_str(), nullptr, 10));
+      info.maxArtBytes = static_cast<uint32_t>(strtoul(t[4].c_str(), nullptr, 10));
+      info.features = static_cast<uint8_t>(strtoul(t[5].c_str(), nullptr, 10));
+      info.jpegQuality = static_cast<uint8_t>(strtoul(t[6].c_str(), nullptr, 10));
+      info.firmwareName = name.c_str();
+      info.maxLyricsBytes = static_cast<uint16_t>(strtoul(t[8].c_str(), nullptr, 10));
+      uint8_t f[kMaxInfoSize];
+      const size_t n = encodeInfo(f, sizeof f, info);
+      out.push_back("I " + toHex(f, n));
+    } else if (t[0] == "REPORT") {
+      device.report();
+    } else if (t[0] == "LYRICS") {
+      const LyricsStore& l = device.lyrics();
+      char h[96];
+      snprintf(h, sizeof h, "L %u %u %u %u %08x", static_cast<unsigned>(l.state()), l.synced() ? 1u : 0u,
+               static_cast<unsigned>(l.lineCount()), static_cast<unsigned>(l.announced()), l.trackId());
+      out.push_back(h);
+      for (uint16_t i = 0; i < l.lineCount(); ++i) {
+        const char* txt = l.text(i);
+        const std::string th = toHex(reinterpret_cast<const uint8_t*>(txt), strlen(txt));
+        out.push_back("Y " + std::to_string(l.startMs(i)) + " " + (th.empty() ? "-" : th));
+      }
+    } else if (t[0] == "LYRICSAT" && t.size() == 2) {
+      out.push_back("A " + std::to_string(device.lyrics().lineAt(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 10)))));
     } else if (t[0] == "QUIT") {
       quit = true;  // stats are written below
     } else {
