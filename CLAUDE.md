@@ -34,8 +34,18 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - **Second board + display (NowPlayingC3):** ESP32-C3 SuperMini (native USB: Arduino board
   "ESP32C3 Dev Module", *USB CDC On Boot: Enabled*; BOOT = GPIO9, blue LED = GPIO8) with a 2.0"
   GMT020-02 (ST7789V, 240×320 IPS, 7- or 8-pin). Uses **LovyanGFX** (TFT_eSPI 2.5.43 crashes on
-  C3 + core 3.x), `invert = true`, `rgb_order = false`, SPI 40 MHz (27 MHz for long wires).
-  Wiring: SCL 4, SDA 6, RES 10, DC 5, CS 7 (7-pin module: none → SPI mode 3), BLK 3 (PWM).
+  C3 + core 3.x). Default example wiring: SCL 4, SDA 6, RES 10, DC 5, CS 7 (7-pin module: none
+  → SPI mode 3), BLK 3 (PWM).
+  **The user's actual, working C3 build** (their own `config.h`; `display_c3.h` reads these):
+  SCL 4, SDA 3, DC 1, RES 2, CS 0, BLK **21** (soldered; GPIO21 = UART0 TX, so a brief backlight
+  flicker at boot is expected), `PANEL_INVERT true`, **`PANEL_RGB_ORDER true`** (false swaps
+  red/blue), SPI 40 MHz (27 MHz fallback; 10 MHz is noticeably laggy).
+  Chip: ESP32-C3 (QFN32) rev v0.4, single core 160 MHz, 4 MB embedded flash (XMC), 40 MHz
+  crystal, USB mode USB-Serial/JTAG, MAC 44:bd:8d:4f:68:1c, shows up as COM5. NowPlayingC3 uses
+  930,452 B flash (70% of 1,310,720) and 32,612 B static RAM; runtime free heap ≈ 52 KB
+  (largest block ≈ 43 KB) once BLE + UI are up.
+  One of the user's two SuperMinis was flaky from the start (COM port dropping in a reset loop);
+  recovery: hold BOOT while plugging in, enable *Erase All Flash Before Sketch Upload*, re-upload.
   Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).
 - **IMU:** sold as MPU6050 but is an MPU6500 (WHO_AM_I = 0x70); the Adafruit MPU6050 library
   rejects it — use raw I2C or a library that accepts 0x70.
