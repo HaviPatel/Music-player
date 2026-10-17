@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -194,7 +195,8 @@ internal class LinkEngine(
             scope.launch { nowPlaying.collect { apply(it) } }
             scope.launch { lyrics.collect { updateLyrics() } }
             scope.launch {
-                settings.map { it.sendLyrics }.distinctUntilChanged().collect {
+                // drop(1): the current value was already handled by the full sync above.
+                settings.map { it.sendLyrics }.distinctUntilChanged().drop(1).collect {
                     lyricsQueued = null
                     updateLyrics()
                 }

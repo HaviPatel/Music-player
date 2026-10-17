@@ -154,4 +154,42 @@ class LinkSchedulerTest {
         assertEquals(Kind.ART_CLEAR, declining.next()!!.kind)
         assertNull(declining.next())
     }
+
+    @Test
+    fun setDisplayCoalescesAndRanksBelowPlayback() {
+        scheduler.queueSetDisplay(byteArrayOf(0x40, 1))
+        scheduler.queueSetDisplay(byteArrayOf(0x40, 2))
+        scheduler.queuePlayback()
+        val out = drain()
+        assertEquals(listOf(Kind.PLAYBACK, Kind.SET_DISPLAY), out.map { it.kind })
+        assertEquals(2, out[1].frame[1].toInt())
+    }
+
+    @Test
+    fun lyricsAfterAnUnstartedTransferButBeforeItsChunks() {
+        val lyrics = listOf(byteArrayOf(0x50), byteArrayOf(0x51))
+        // Fresh track: TRACK, PLAYBACK, ART_BEGIN, then lyrics, then the chunks (§9.3).
+        scheduler.queueTrack(track(1))
+        scheduler.queuePlayback()
+        scheduler.queueArtTransfer(transfer(1, size = 30))
+        scheduler.queueLyrics(lyrics)
+        assertEquals(
+            listOf(Kind.TRACK, Kind.PLAYBACK, Kind.ART_BEGIN, Kind.LYRICS, Kind.LYRICS, Kind.ART_CHUNK, Kind.ART_CHUNK, Kind.ART_CHUNK, Kind.ART_END),
+            drain().map { it.kind },
+        )
+        // No art pending: lyrics go right after control frames.
+        scheduler.queueLyrics(lyrics)
+        scheduler.queueArtClear(PhoneFrames.artClear(1))
+        assertEquals(listOf(Kind.ART_CLEAR, Kind.LYRICS, Kind.LYRICS), drain().map { it.kind })
+    }
+
+    @Test
+    fun newLyricsReplaceUnsentOnesAndSessionClearDropsThem() {
+        scheduler.queueLyrics(listOf(byteArrayOf(0x50), byteArrayOf(0x51)))
+        scheduler.queueLyrics(listOf(byteArrayOf(0x52)))
+        assertEquals(listOf(0x52), drain().map { it.frame[0].toInt() })
+        scheduler.queueLyrics(listOf(byteArrayOf(0x50)))
+        scheduler.queueSessionClear(PhoneFrames.sessionClear())
+        assertEquals(listOf(Kind.SESSION_CLEAR), drain().map { it.kind })
+    }
 }
