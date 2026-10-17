@@ -827,10 +827,11 @@ class NowPlayingUI {
       uint8_t* dst = band_ + (static_cast<size_t>(1 + j) * w + d->x) * 3;
       const uint32_t* src = px + j * d->iWidth;
       for (int i = 0; i < used; ++i) {
-        const uint32_t p = src[i];  // JPEGDEC's RGB8888: 0xAARRGGBB
-        dst[0] = static_cast<uint8_t>(p >> 16);
-        dst[1] = static_cast<uint8_t>(p >> 8);
-        dst[2] = static_cast<uint8_t>(p);
+        // JPEGDEC's RGB8888 is 0xAABBGGRR: red in the low byte (JPEGPixelRGB in jpeg.inl).
+        const uint32_t p = src[i];
+        dst[0] = static_cast<uint8_t>(p);        // R
+        dst[1] = static_cast<uint8_t>(p >> 8);   // G
+        dst[2] = static_cast<uint8_t>(p >> 16);  // B
         dst += 3;
       }
     }
