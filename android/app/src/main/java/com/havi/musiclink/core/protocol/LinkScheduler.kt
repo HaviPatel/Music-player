@@ -5,9 +5,11 @@ package com.havi.musiclink.core.protocol
  * coroutine context.
  *
  * Instead of a FIFO it keeps one slot per kind of message, which gives the spec's rules for free:
- * - **priority**: HELLO, SESSION_CLEAR, TRACK, PLAYBACK, then artwork (ART_CLEAR or the next frame
- *   of the current transfer), so control frames overtake art chunks;
- * - **coalescing**: only the newest pending TRACK and PLAYBACK exist;
+ * - **priority**: HELLO, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, then lyrics and
+ *   artwork: a transfer that hasn't started goes first (§9.3 "TRACK, PLAYBACK, artwork, then
+ *   lyrics"), but once its ART_BEGIN is out, lyrics frames overtake its chunks (control > lyrics > art);
+ * - **coalescing**: only the newest pending TRACK, PLAYBACK and SET_DISPLAY exist, and only one
+ *   track's lyrics;
  * - **supersession**: a new artwork job drops the unsent remainder of the old one.
  *
  * A frame is the scheduling unit; the transport sends all packets of a frame back-to-back.
@@ -16,7 +18,7 @@ class LinkScheduler(
     /** Builds the PLAYBACK frame when it is actually sent (live position); null skips it. */
     private val playbackFrame: () -> ByteArray?,
 ) {
-    enum class Kind { HELLO, SESSION_CLEAR, TRACK, PLAYBACK, ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END }
+    enum class Kind { HELLO, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS }
 
     class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null)
 
@@ -26,13 +28,15 @@ class LinkScheduler(
     private var playbackPending = false
     private var artClear: ByteArray? = null
     private var transfer: ArtTransfer? = null
+    private var setDisplay: ByteArray? = null
+    private val lyrics = ArrayDeque<ByteArray>()
 
     /** The artwork transfer that still has frames to send, if any. */
     val activeTransfer: ArtTransfer? get() = transfer
 
     val isIdle: Boolean
         get() = hello == null && sessionClear == null && track == null && !playbackPending &&
-            artClear == null && transfer == null
+            artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty()
 
     fun queueHello(frame: ByteArray) {
         hello = frame
@@ -54,6 +58,22 @@ class LinkScheduler(
         track = null
         playbackPending = false
         cancelArt()
+        cancelLyrics()
+    }
+
+    /** Replaces any pending SET_DISPLAY (only the newest settings matter). */
+    fun queueSetDisplay(frame: ByteArray) {
+        setDisplay = frame
+    }
+
+    /** Replaces any unsent lyrics frames (LYRICS_BEGIN + LYRICS_LINES…, or LYRICS_NONE). */
+    fun queueLyrics(frames: List<ByteArray>) {
+        lyrics.clear()
+        lyrics.addAll(frames)
+    }
+
+    fun cancelLyrics() {
+        lyrics.clear()
     }
 
     fun queueArtClear(frame: ByteArray) {
@@ -81,6 +101,8 @@ class LinkScheduler(
         playbackPending = false
         artClear = null
         transfer = null
+        setDisplay = null
+        lyrics.clear()
     }
 
     fun next(): Outgoing? {
@@ -100,9 +122,17 @@ class LinkScheduler(
             playbackPending = false
             playbackFrame()?.let { return Outgoing(Kind.PLAYBACK, it) }
         }
+        setDisplay?.let {
+            setDisplay = null
+            return Outgoing(Kind.SET_DISPLAY, it)
+        }
         artClear?.let {
             artClear = null
             return Outgoing(Kind.ART_CLEAR, it)
+        }
+        val pendingTransfer = transfer
+        if (lyrics.isNotEmpty() && (pendingTransfer == null || pendingTransfer.isStarted)) {
+            return Outgoing(Kind.LYRICS, lyrics.removeFirst())
         }
         transfer?.let { current ->
             val outgoing = current.nextFrame()

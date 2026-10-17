@@ -18,14 +18,17 @@ import com.havi.musiclink.core.ble.BleScanner
 import com.havi.musiclink.core.ble.BluetoothEnvironment
 import com.havi.musiclink.core.ble.ConnectionManager
 import com.havi.musiclink.core.link.LinkEngine
+import com.havi.musiclink.core.lyrics.LyricsService
 import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
 import com.havi.musiclink.core.media.MediaSessionMonitor
 import com.havi.musiclink.core.media.PlayerNotificationTracker
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
+import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaCommand
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PermissionStatus
@@ -38,11 +41,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -66,7 +72,15 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     internal val playerNotifications = PlayerNotificationTracker()
 
     private val media = MediaSessionMonitor(app, mainScope, log, settingsStore.settings, playerNotifications)
-    private val engine = LinkEngine(log, media.nowPlaying, settingsStore.settings, ArtEncoder(), ::onDeviceCommand)
+    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings)
+    private val engine = LinkEngine(
+        log = log,
+        nowPlaying = media.nowPlaying,
+        settings = settingsStore.settings,
+        artEncoder = ArtEncoder(),
+        lyrics = lyricsService.current,
+        onCommand = ::onDeviceCommand,
+    )
     private val connectionManager = ConnectionManager(
         context = app,
         scope = linkScope,
@@ -88,6 +102,21 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val stats: StateFlow<LinkStats> = engine.stats
     override val logs: StateFlow<List<LogEntry>> = log.entries
     override val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
+    override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
+
+    /**
+     * Live DISPLAY_STATE while connected to a device that supports it; while (re)connecting, the
+     * settings that device last reported, so the screen settings don't flash empty.
+     */
+    override val display: StateFlow<DisplaySettings?> =
+        combine(connection, engine.display, settingsStore.displayCache) { state, live, cache ->
+            when (state) {
+                is ConnectionState.Connected ->
+                    if (state.info.supportsDisplaySettings) live ?: cache[state.device.address] else null
+                is ConnectionState.Connecting -> cache[state.device.address]
+                else -> null
+            }
+        }.stateIn(mainScope, SharingStarted.Eagerly, null)
 
     /** True while the link is wanted (connected or reconnecting); the foreground service follows it. */
     internal val linkActive: StateFlow<Boolean> = connectionManager.active
@@ -106,6 +135,12 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         if (initial.notificationAccess) media.start()
 
         mainScope.launch { bluetooth.adapterOn.drop(1).collect { recomputePermissions() } }
+        mainScope.launch {
+            // Remember what each device reports (never pushed back to it: the device wins, §9.2).
+            combine(connection, engine.display, ::Pair).collect { (state, live) ->
+                if (state is ConnectionState.Connected && live != null) settingsStore.rememberDisplay(state.device.address, live)
+            }
+        }
         mainScope.launch {
             settings.map { it.autoReconnect }.distinctUntilChanged().drop(1).collect { enabled ->
                 if (enabled) autoStart("auto-reconnect turned on")
@@ -165,6 +200,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun updateSettings(transform: (AppSettings) -> AppSettings) = settingsStore.update(transform)
 
     override fun clearLogs() = log.clear()
+
+    override fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) = engine.updateDisplay(transform)
 
     // ---- hooks for the core's Android components -------------------------------------------------
 

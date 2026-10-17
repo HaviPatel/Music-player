@@ -8,6 +8,7 @@ import com.havi.musiclink.core.art.EncodedArt
 import com.havi.musiclink.core.ble.LinkSetup
 import com.havi.musiclink.core.ble.LinkTransport
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.LinkStats
@@ -19,7 +20,9 @@ import com.havi.musiclink.core.protocol.ArtStatusCode
 import com.havi.musiclink.core.protocol.ArtTransfer
 import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.protocol.DeviceMessage
+import com.havi.musiclink.core.protocol.DisplayCodec
 import com.havi.musiclink.core.protocol.LinkScheduler
+import com.havi.musiclink.core.protocol.LyricsFrames
 import com.havi.musiclink.core.protocol.PacketReader
 import com.havi.musiclink.core.protocol.PacketWriter
 import com.havi.musiclink.core.protocol.PhoneFrames
@@ -28,6 +31,7 @@ import com.havi.musiclink.core.protocol.PlaybackSync
 import com.havi.musiclink.core.protocol.PlaybackWire
 import com.havi.musiclink.core.protocol.Protocol
 import com.havi.musiclink.core.protocol.TrackIds
+import com.havi.musiclink.core.protocol.TrackLyrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,6 +47,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Speaks the MusicLink protocol over a connected link (PROTOCOL.md §5–6): HELLO + full sync,
@@ -56,6 +61,8 @@ internal class LinkEngine(
     private val nowPlaying: StateFlow<NowPlaying?>,
     private val settings: StateFlow<AppSettings>,
     private val artEncoder: ArtworkEncoder,
+    /** Lyrics for the current track once looked up (§9.3); matched to the track by trackId. */
+    private val lyrics: StateFlow<TrackLyrics?> = MutableStateFlow(null),
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
@@ -69,10 +76,29 @@ internal class LinkEngine(
         resyncRequests.trySend(Unit)
     }
 
+    private val _display = MutableStateFlow<DisplaySettings?>(null)
+
+    /** The device's screen settings (DISPLAY_STATE, plus optimistic local edits); null without a session that supports them. */
+    val display: StateFlow<DisplaySettings?> = _display.asStateFlow()
+
+    private val displayEdits = Channel<Unit>(Channel.CONFLATED)
+    private val displayEditCount = AtomicLong()
+
+    /**
+     * Applies [transform] to the device's settings at once (optimistic UI) and schedules a
+     * SET_DISPLAY. Thread-safe. No-op until the device has reported its settings.
+     */
+    fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) {
+        if (_display.value == null) return
+        _display.update { current -> current?.let { DisplayCodec.clamp(transform(it)) } }
+        displayEditCount.incrementAndGet()
+        displayEdits.trySend(Unit)
+    }
+
     /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
     suspend fun runSession(transport: LinkTransport, setup: LinkSetup): String {
         // A resync asked for while disconnected is covered by the full sync below: drain it.
-        while (resyncRequests.tryReceive().isSuccess) {
+        while (resyncRequests.tryReceive().isSuccess || displayEdits.tryReceive().isSuccess) {
             // drain
         }
         _stats.value = LinkStats(
@@ -88,6 +114,7 @@ internal class LinkEngine(
                 reason
             }
         } finally {
+            _display.value = null
             _stats.update { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
         }
     }
@@ -135,6 +162,14 @@ internal class LinkEngine(
         private var lastOk: Pair<Long, Long>? = null
         private var clearedTrackId: Long? = null
 
+        /** What was queued as lyrics for [lastTrackId]: the [TrackLyrics] object, or [LYRICS_OFF]. */
+        private var lyricsQueued: Any? = null
+
+        // SET_DISPLAY echo bookkeeping (each SET_DISPLAY is answered by one DISPLAY_STATE).
+        private var displayEditsSent = displayEditCount.get()
+        private var displayEchoesAwaited = 0
+        private var displaySentAt = 0L
+
         private var unflushedBytes = 0L
         private var unflushedPackets = 0L
         private var lastStatsFlush = 0L
@@ -157,6 +192,14 @@ internal class LinkEngine(
             scope.launch { pollRssi() }
             scope.launch { transport.phy.collect { phy -> _stats.update { it.copy(phy = phy) } } }
             scope.launch { nowPlaying.collect { apply(it) } }
+            scope.launch { lyrics.collect { updateLyrics() } }
+            scope.launch {
+                settings.map { it.sendLyrics }.distinctUntilChanged().collect {
+                    lyricsQueued = null
+                    updateLyrics()
+                }
+            }
+            if (info.supportsDisplaySettings) scope.launch { sendDisplayEdits() }
             scope.launch {
                 settings.map { it.sendArtwork to it.artQuality }.distinctUntilChanged().collect { updateArt() }
             }
@@ -180,6 +223,7 @@ internal class LinkEngine(
             clearedTrackId = null
             if (forgetDeliveredArt) lastOk = null
             dropArt()
+            dropLyrics()
             apply(nowPlaying.value)
         }
 
@@ -195,6 +239,7 @@ internal class LinkEngine(
                     lastOk = null
                     clearedTrackId = null
                     dropArt()
+                    dropLyrics()
                     scheduler.queueSessionClear(PhoneFrames.sessionClear())
                     wake()
                 }
@@ -205,6 +250,7 @@ internal class LinkEngine(
             if (trackId != lastTrackId) {
                 // The previous track's artwork must not finish arriving under the new title.
                 dropArt()
+                dropLyrics() // the device clears its lyrics on a new TRACK (§9.3)
                 lastTrackId = trackId
             }
             val trackFrame = PhoneFrames.track(trackId, np.durationMs, np.title, np.artist, np.album, np.appLabel)
@@ -218,7 +264,63 @@ internal class LinkEngine(
                 scheduler.queuePlayback()
             }
             updateArt()
+            updateLyrics()
             wake()
+        }
+
+        /** §9.3: queues the current track's lyrics (or LYRICS_NONE) once per track, after TRACK/PLAYBACK. */
+        private fun updateLyrics() {
+            if (!info.supportsLyrics) return
+            val trackId = lastTrackId ?: return
+            if (sessionCleared) return
+            val frames: List<ByteArray>
+            val queued: Any
+            if (!settings.value.sendLyrics) {
+                if (lyricsQueued === LYRICS_OFF) return
+                frames = listOf(LyricsFrames.none(trackId))
+                queued = LYRICS_OFF
+            } else {
+                val found = lyrics.value?.takeIf { it.trackId == trackId } ?: return
+                if (lyricsQueued === found) return
+                frames = LyricsFrames.build(found, info.maxLyricsBytes)
+                queued = found
+            }
+            lyricsQueued = queued
+            scheduler.queueLyrics(frames)
+            wake()
+        }
+
+        private fun dropLyrics() {
+            lyricsQueued = null
+            scheduler.cancelLyrics()
+        }
+
+        /** Sends the newest local display edit at most every [DISPLAY_SEND_INTERVAL_MS] (slider drags). */
+        private suspend fun sendDisplayEdits() {
+            while (true) {
+                displayEdits.receive()
+                delay(DISPLAY_SEND_INTERVAL_MS)
+                val settingsNow = _display.value ?: continue
+                displayEditsSent = displayEditCount.get()
+                displayEchoesAwaited++
+                displaySentAt = SystemClock.elapsedRealtime()
+                scheduler.queueSetDisplay(DisplayCodec.setDisplay(settingsNow))
+                wake()
+            }
+        }
+
+        /**
+         * Mirrors DISPLAY_STATE, except while local edits are newer than what the device has
+         * answered: an echo of an older SET_DISPLAY must not snap a dragged slider back.
+         */
+        private fun handleDisplayState(state: DisplaySettings) {
+            if (!info.supportsDisplaySettings) return
+            val now = SystemClock.elapsedRealtime()
+            if (displayEchoesAwaited > 0 && now - displaySentAt > DISPLAY_ECHO_TIMEOUT_MS) displayEchoesAwaited = 0
+            if (displayEchoesAwaited > 0) displayEchoesAwaited--
+            val unsentEdits = displayEditCount.get() != displayEditsSent
+            if (unsentEdits || displayEchoesAwaited > 0) return
+            _display.value = state
         }
 
         /** Decides what artwork the device should have for the current track. */
@@ -401,6 +503,7 @@ internal class LinkEngine(
                     null -> log.d(TAG, "Ignored unknown or short frame (${frame.size} B)")
                     is DeviceMessage.Command -> handleCommand(message)
                     is DeviceMessage.ArtStatus -> handleArtStatus(message)
+                    is DeviceMessage.DisplayState -> handleDisplayState(message.settings)
                     DeviceMessage.SyncRequest -> {
                         log.i(TAG, "Device requested a full sync")
                         fullSync(forgetDeliveredArt = true)
@@ -493,5 +596,10 @@ internal class LinkEngine(
         const val RSSI_INTERVAL_MS = 5_000L
         const val STATS_INTERVAL_MS = 200L
         const val STATUS_TIMEOUT_MS = 10_000L
+        const val DISPLAY_SEND_INTERVAL_MS = 100L
+        const val DISPLAY_ECHO_TIMEOUT_MS = 2_000L
+
+        /** Marker for "lyrics are off: LYRICS_NONE was queued". */
+        val LYRICS_OFF = Any()
     }
 }

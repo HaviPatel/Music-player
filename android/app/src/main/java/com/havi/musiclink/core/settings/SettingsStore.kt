@@ -14,6 +14,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.BleDevice
+import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.protocol.DeviceMessage
+import com.havi.musiclink.core.protocol.DisplayCodec
+import com.havi.musiclink.core.protocol.FrameType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,9 +57,17 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
 
         /** Not part of AppSettings: Settings.Global.BOOT_COUNT when the link was last started. */
         val LINK_BOOT_COUNT = intPreferencesKey("link_boot_count")
+
+        /** Not part of AppSettings: last DISPLAY_STATE per device, "address=hex;…" (§9.2). */
+        val DISPLAY_CACHE = stringPreferencesKey("display_cache")
     }
 
-    private data class Snapshot(val settings: AppSettings, val userDisconnected: Boolean, val linkBootCount: Int)
+    private data class Snapshot(
+        val settings: AppSettings,
+        val userDisconnected: Boolean,
+        val linkBootCount: Int,
+        val displayCache: Map<String, DisplaySettings>,
+    )
 
     private val dataStore = context.applicationContext.settingsDataStore
 
@@ -70,6 +82,11 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
     /** The boot (Settings.Global.BOOT_COUNT) during which the link was last started, or -1. */
     val linkBootCount: Int get() = _linkBootCount.value
 
+    private val _displayCache: MutableStateFlow<Map<String, DisplaySettings>>
+
+    /** Each device's last reported screen settings, by address (shown while reconnecting). */
+    val displayCache: StateFlow<Map<String, DisplaySettings>>
+
     init {
         // Synchronous first read so the UI never flashes onboarding for an already set-up app.
         val prefs = try {
@@ -82,11 +99,13 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         settings = _settings.asStateFlow()
         _userDisconnected = MutableStateFlow(prefs[Keys.USER_DISCONNECTED] ?: false)
         _linkBootCount = MutableStateFlow(prefs[Keys.LINK_BOOT_COUNT] ?: -1)
+        _displayCache = MutableStateFlow(decodeDisplayCache(prefs[Keys.DISPLAY_CACHE]))
+        displayCache = _displayCache.asStateFlow()
 
-        val loaded = Snapshot(_settings.value, _userDisconnected.value, _linkBootCount.value)
+        val loaded = Snapshot(_settings.value, _userDisconnected.value, _linkBootCount.value, _displayCache.value)
         scope.launch {
             var persisted = loaded
-            combine(_settings, _userDisconnected, _linkBootCount, ::Snapshot).collect { snapshot ->
+            combine(_settings, _userDisconnected, _linkBootCount, _displayCache, ::Snapshot).collect { snapshot ->
                 if (snapshot == persisted) return@collect
                 try {
                     dataStore.edit { it.write(snapshot) }
@@ -108,6 +127,18 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
 
     fun setLinkBootCount(value: Int) {
         _linkBootCount.value = value
+    }
+
+    /** Remembers [settings] for [address], keeping the [DISPLAY_CACHE_DEVICES] most recent devices. */
+    fun rememberDisplay(address: String, settings: DisplaySettings) {
+        _displayCache.update { cache ->
+            if (cache[address] == settings) {
+                cache
+            } else {
+                (cache - address).entries.toList().takeLast(DISPLAY_CACHE_DEVICES - 1).associate { it.key to it.value } +
+                    (address to settings)
+            }
+        }
     }
 
     private fun Preferences.toAppSettings(): AppSettings {
@@ -147,10 +178,27 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.HAPTICS] = s.haptics
         this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
         this[Keys.LINK_BOOT_COUNT] = snapshot.linkBootCount
+        this[Keys.DISPLAY_CACHE] = snapshot.displayCache.entries.joinToString(";") { (address, settings) ->
+            address + "=" + DisplayCodec.encode(FrameType.DISPLAY_STATE, settings).joinToString("") { "%02x".format(it) }
+        }
     }
 
     private companion object {
         const val TAG = "Settings"
+        const val DISPLAY_CACHE_DEVICES = 4
+
+        fun decodeDisplayCache(stored: String?): Map<String, DisplaySettings> {
+            if (stored.isNullOrEmpty()) return emptyMap()
+            val out = LinkedHashMap<String, DisplaySettings>()
+            for (entry in stored.split(';')) {
+                val address = entry.substringBefore('=', "")
+                val hex = entry.substringAfter('=', "")
+                if (address.isEmpty() || hex.length % 2 != 0) continue
+                val bytes = ByteArray(hex.length / 2) { i -> hex.substring(2 * i, 2 * i + 2).toIntOrNull(16)?.toByte() ?: 0 }
+                (DeviceMessage.decode(bytes) as? DeviceMessage.DisplayState)?.let { out[address] = it.settings }
+            }
+            return out
+        }
 
         inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
             name?.let { stored -> enumValues<T>().firstOrNull { it.name == stored } } ?: default
