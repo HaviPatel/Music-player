@@ -225,6 +225,9 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
   # landscape, progress hairline.
   compile "NowPlayingC3-variant" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
     --build-property "compiler.cpp.extra_flags=-DTFT_CS_PIN=-1 -DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1"
+  # v1.1: full-screen lyrics as the default mode, no lyrics beside the cover, no lyrics store.
+  compile "NowPlayingC3-lyrics-mode" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
+    --build-property "compiler.cpp.extra_flags=-DDISPLAY_MODE=1 -DLANDSCAPE_LYRICS=0 -DMAX_LYRICS_BYTES=0"
   compile "NowPlayingTFT-landscape-variant" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
     --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DPANEL_TUNING=2"
 fi

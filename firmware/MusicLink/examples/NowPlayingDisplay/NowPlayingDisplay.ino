@@ -121,6 +121,7 @@ void setup() {
   cfg.jpegQuality = 0;  // phone picks the best quality that fits
   cfg.hasDisplay = true;
   cfg.hasControls = BUTTON_PLAY_PIN >= 0 || BUTTON_NEXT_PIN >= 0 || BUTTON_PREV_PIN >= 0;
+  cfg.maxLyricsBytes = 0;  // this screen shows no lyrics (see NowPlayingC3 / NowPlayingTFT)
   if (!musicLink.begin(cfg)) Serial.println("MusicLink: BLE init failed");
 
   ui.setDeviceName(musicLink.deviceName());

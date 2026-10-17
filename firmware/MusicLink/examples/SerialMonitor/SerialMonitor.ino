@@ -214,6 +214,15 @@ void setup() {
 
   musicLink.onArtworkCleared([](uint32_t) { Serial.println("[artwork] none for this track (placeholder)"); });
   musicLink.onSessionCleared([]() { Serial.println("[session] nothing playing on the phone"); });
+  // v1.1 lyrics: how many lines arrived (the current line is printed from loop()).
+  musicLink.onLyricsChanged([](const MusicLinkLyricsInfo& l) {
+    if (l.state == MusicLinkLyricsInfo::State::NoLyrics) {
+      Serial.println("[lyrics] none for this track");
+    } else {
+      Serial.printf("[lyrics] %u/%u lines, %s\n", l.lineCount, l.announced, l.synced ? "synced" : "unsynced");
+    }
+  });
+  musicLink.onLyricsCleared([]() { Serial.println("[lyrics] cleared"); });
 
   MusicLinkConfig cfg;  // deviceName left empty -> "MusicLink-XXXX"
   cfg.artFormat = MusicLinkArtFormat::JPEG;
@@ -230,8 +239,26 @@ void setup() {
   printHelp();
 }
 
+// v1.1: print each synced lyrics line as it comes up.
+static void printLyricsLine() {
+  static int shown = -2;
+  static uint32_t version = 0;
+  const MusicLinkLyricsInfo info = musicLink.lyricsInfo();
+  if (info.version != version) {
+    version = info.version;
+    shown = -2;
+  }
+  if (!info.synced || info.lineCount == 0) return;
+  const int i = musicLink.lyricsLineAt(musicLink.positionMs());
+  if (i == shown || i < 0) return;
+  shown = i;
+  char line[128];
+  if (musicLink.lyricsLine(i, line, sizeof line)) Serial.printf("[lyric %d] %s\n", i, line[0] ? line : "(instrumental)");
+}
+
 void loop() {
   musicLink.loop();  // dispatches the callbacks above
+  printLyricsLine();
   handleSerial();
 
   switch (bootButton.poll()) {

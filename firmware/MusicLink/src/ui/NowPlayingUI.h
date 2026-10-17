@@ -143,7 +143,11 @@ class NowPlayingUI {
     lyInvalidate();
     if (!canDraw() || screen_ != Screen::NowPlaying) return;
     if (lyricsFull()) {
-      drawAll();
+      if (!lyMessage_ && hasTrack_ && lyReload()) {
+        lyRenderBox(true);  // more lines for what's on screen: no full repaint
+      } else {
+        drawAll();
+      }
     } else if (lyricsBeside() && hasTrack_) {
       lyReload();
       lyRenderBox(true);
@@ -267,6 +271,7 @@ class NowPlayingUI {
     const uint32_t now = millis();
     if (lyricsFull()) {  // full-screen lyrics: no cover, no marquee
       if (durationMs != 0) durationMs_ = durationMs;
+      positionMs_ = positionMs;
       if (screen_ == Screen::NowPlaying && hasTrack_) lyUpdate(now, positionMs);
       return;
     }
@@ -1719,7 +1724,7 @@ class NowPlayingUI {
     if (li.version != lyVersion_) {  // new lines / other lyrics: re-read
       const bool had = lyCount_ > 0;
       const bool has = lyReload();
-      if (lyricsFull() && had != has) {
+      if (lyricsFull() && (had != has || !has)) {  // message <-> lines, or another message
         drawAll();
         return;
       }

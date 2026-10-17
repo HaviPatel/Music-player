@@ -342,6 +342,35 @@ use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a
 presets, so Serial `p` isn't offered; everything else (`b c k g s t save reset mem help`) is the
 same as on NowPlayingTFT.
 
+### Settings from the phone, lyrics (v1.1)
+
+Both NowPlayingTFT and NowPlayingC3 take their display settings from the Music Link app
+(brightness, contrast, black level, gamma, saturation, rotation, mode, lyrics beside the cover,
+progress line), apply them at once (rotation re-lays out the screen and re-scales the cover),
+remember them in flash (written 2 s after the last change) and report them back. `config.h`
+only holds the defaults (`DISPLAY_ROTATION`, `DISPLAY_MODE`, `LANDSCAPE_LYRICS`,
+`SHOW_PROGRESS`, …). Serial gained `r <0-3>` rotation, `m <0|1>` mode and `f <0-3>` flags.
+
+* **Portrait now playing**: unchanged.
+* **Landscape now playing**: cover left; title + artist at the top right; with lyrics beside
+  the cover on, the current lyric line (white) and the next ones (dimmer) below them, sliding
+  up as the song goes on.
+* **Lyrics mode**: full screen, black and white. The current line is big (Inter SemiBold 24,
+  word-wrapped), the others smaller (SemiBold 20) and dimmer; a line change scrolls smoothly
+  (eased, ~0.5 s) while the outgoing line shrinks and the new one grows (a short cross-fade
+  between the two sizes) and lines fade out towards the edges. Instrumental gaps (and the intro)
+  show three breathing dots. Unsynced lyrics scroll at an even pace over the song; no lyrics →
+  title, artist and "No lyrics".
+
+![Full-screen lyrics mode](MusicLink/extras/preview/lyrics-preview.png)
+![Landscape with lyrics beside the cover](MusicLink/extras/preview/landscape-lyrics-preview.png)
+
+Drawing: the lyrics area is painted in 24-pixel strips through one sprite (≈10 KB at 208 px),
+so nothing full-screen is buffered; in lyrics mode the two text sprites are freed for it. At
+27 MHz a full-screen scroll frame takes ~45 ms (≈15–20 frames/s during the 0.5 s scroll); when
+nothing moves, nothing is sent. RAM: the lyrics store is `MAX_LYRICS_BYTES` (6 KB) + ~3 KB.
+Flash: the extra font is 135 KB (NowPlayingC3 ~1.07 MB = 81 % of the default app partition).
+
 Battery: the SuperMini's 5V pin feeds its 3.3 V low-dropout regulator, so a TP4056
 charger's OUT+ can go straight to **5V** (no extra regulator; it runs down to about 3.5 V).
 
@@ -366,6 +395,8 @@ void setup() {
   cfg.jpegQuality = 0;                          // 0 = phone picks the best that fits
   cfg.hasDisplay  = true;  cfg.hasControls = true;
   cfg.debug       = false;                      // protocol log on Serial
+  cfg.maxLyricsBytes = 8192;                    // v1.1 lyrics budget (0 = no lyrics)
+  cfg.displaySettings = false;                  // v1.1: true if you handle onDisplaySettings
 
   musicLink.onConnectionChanged([](bool connected) { /* ... */ });
   musicLink.onTrackChanged([](const MusicLinkTrack& t) { /* t.title, t.artist, t.album, t.durationMs, t.id */ });
@@ -400,6 +431,15 @@ void loop() {
   Compare `art.trackId` with `track().id`: art can arrive shortly after the track.
 * **RGB565** art is `width*height*2` bytes of little-endian RGB565 (e.g. 240×240 = 112.5 KB per
   buffer, two buffers): only sensible with PSRAM. `maxArtBytes` is raised automatically.
+* **v1.1 display settings** (PROTOCOL.md §9.2): set `cfg.displaySettings = true`, handle
+  `onDisplaySettings([](const MusicLinkDisplaySettings& wanted) {...})` (values already clamped),
+  and call `reportDisplay(inEffect)` with what you actually applied — the library sends
+  `DISPLAY_STATE` after the phone's `HELLO` and after every change.
+* **v1.1 lyrics** (§9.3): `cfg.maxLyricsBytes` (default 8 KB of text; RAM = that + ~3 KB, one
+  fixed pool) enables them. `onLyricsChanged(const MusicLinkLyricsInfo&)` /
+  `onLyricsCleared()` fire from `loop()`; read with `lyricsLineAt(positionMs)` (current line,
+  binary search, seek-safe) and `lyricsLine(i, buf, cap)`. A `TRACK` for another track,
+  `SESSION_CLEAR` and disconnects clear them.
 * `src/MusicLinkProtocol.h` (namespace `musiclink`) is the portable protocol layer
   (CRC-32, packetizer/reassembler, frame codecs, artwork state machine) if you want to build
   something else on top of it.
@@ -438,11 +478,11 @@ Debug logging from the BLE task stores arguments only; `loop()` formats and prin
 | NowPlayingDisplay — flash | 1,090,699 (83 %) | 1,027,975 (78 %) | 1,094,140 (83 %) | 1,206,462 (92 %) |
 | NowPlayingDisplay — RAM | 41,104 (12 %) | 37,416 (11 %) | 27,460 (8 %) | 27,764 (8 %) |
 
-NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 882,679 (67 %) flash / 44,480 RAM;
-`esp32:esp32:esp32` 882,663 (67 %) / 44,480; landscape / no backlight / progress / preset 2
-882,679 (67 %). NowPlayingC3 (`esp32:esp32:esp32c3`): 915,362 (69 %) / 31,644 RAM; 7-pin /
-landscape / no backlight / progress 915,384 (69 %). On arduino-esp32 **2.0.17** (`nodemcu-32s`):
-NowPlayingTFT 883,969 (67 %), SerialMonitor
+NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 1,034,671 (78 %) flash / 46,792 RAM;
+`esp32:esp32:esp32` 1,034,655 (78 %); landscape / no backlight / progress / preset 2 1,034,671.
+NowPlayingC3 (`esp32:esp32:esp32c3`): 1,073,620 (81 %) / 33,916 RAM (v1.1: +Inter SemiBold 24 for
+lyrics); 7-pin / landscape / no backlight / progress 1,073,642; lyrics mode default 1,073,620.
+On arduino-esp32 **2.0.17** (`nodemcu-32s`, v1.0 code): NowPlayingTFT 883,969 (67 %), SerialMonitor
 620,041 (47 %) — the library and that example also build there (C++11).
 
 Other display presets (CI): 240×320 / 320×240 / round on ESP32-C3 ≈ 1,094,000 (83 %);
