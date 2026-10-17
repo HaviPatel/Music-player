@@ -14,6 +14,8 @@ import androidx.core.app.ActivityOptionsCompat
 import com.havi.musiclink.core.MusicLinkFacade
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplayMode
+import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.PermissionStatus
 import com.havi.musiclink.core.model.PlaybackStatus
@@ -24,6 +26,7 @@ import com.havi.musiclink.ui.navigation.rememberAppNavigator
 import com.havi.musiclink.ui.screens.MainScreen
 import com.havi.musiclink.ui.screens.devices.DeviceDetailScreen
 import com.havi.musiclink.ui.screens.devices.DevicesScreen
+import com.havi.musiclink.ui.screens.display.DisplayScreen
 import com.havi.musiclink.ui.screens.nowplaying.NowPlayingScreen
 import com.havi.musiclink.ui.screens.onboarding.PermissionsScreen
 import com.havi.musiclink.ui.screens.onboarding.WelcomeScreen
@@ -168,6 +171,33 @@ private fun DeviceDetailPreview() {
 @Composable
 private fun SettingsPreview() {
     PreviewHost { SettingsScreen(onShowDiagnostics = {}) }
+}
+
+@ScreenPreviews
+@Composable
+private fun DisplayPreview() {
+    PreviewHost { DisplayScreen(onBack = {}, backTitle = "Settings") }
+}
+
+@ScreenPreviews
+@Composable
+private fun DisplayLandscapeLyricsPreview() {
+    val fake = remember {
+        FakeMusicLink(display = DisplaySettings(rotation = 1, mode = DisplayMode.LYRICS, brightness = 220))
+    }
+    PreviewHost(musicLink = fake) { DisplayScreen(onBack = {}, backTitle = "MusicLink-2B3C") }
+}
+
+@ScreenPreviews
+@Composable
+private fun DisplayUnavailablePreview() {
+    val fake = remember {
+        FakeMusicLink(
+            connection = ConnectionState.Disconnected(FakeMusicLink.SampleDevice),
+            display = null,
+        )
+    }
+    PreviewHost(musicLink = fake) { DisplayScreen(onBack = {}, backTitle = "Settings") }
 }
 
 @ScreenPreviews

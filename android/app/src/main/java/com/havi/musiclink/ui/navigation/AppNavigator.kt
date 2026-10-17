@@ -23,6 +23,7 @@ enum class Route {
     DeviceDetail,
     Settings,
     Diagnostics,
+    Display,
 }
 
 /**

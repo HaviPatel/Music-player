@@ -28,8 +28,11 @@ import com.havi.musiclink.ui.components.GroupedSection
 import com.havi.musiclink.ui.components.IOSActivityIndicator
 import com.havi.musiclink.ui.components.IOSAlertDialog
 import com.havi.musiclink.ui.components.LargeTitleScaffold
+import com.havi.musiclink.ui.components.RowAccessory
 import com.havi.musiclink.ui.components.SignalBars
 import com.havi.musiclink.ui.components.signalBarsFor
+import com.havi.musiclink.ui.components.tileIcon
+import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.util.formatByteCount
 import java.util.Date
@@ -39,7 +42,11 @@ import java.util.Date
  * Connect/Disconnect and "Forget This Device".
  */
 @Composable
-fun DeviceDetailScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun DeviceDetailScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onShowDisplay: () -> Unit = {},
+) {
     val musicLink = LocalMusicLink.current
     val settings by musicLink.settings.collectAsStateWithLifecycle()
     val connection by musicLink.connection.collectAsStateWithLifecycle()
@@ -99,6 +106,22 @@ fun DeviceDetailScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         enabled = bluetoothReady,
                     )
                 }
+            }
+        }
+        item(key = "display") {
+            GroupedSection(
+                footer = if (info != null && !info.supportsDisplaySettings) {
+                    stringResource(R.string.display_unavailable_firmware)
+                } else {
+                    null
+                },
+            ) {
+                GroupedRow(
+                    title = stringResource(R.string.display_title),
+                    icon = tileIcon(Symbols.Display, colors.systemBlue),
+                    accessory = RowAccessory.Chevron,
+                    onClick = onShowDisplay,
+                )
             }
         }
         item(key = "device") {

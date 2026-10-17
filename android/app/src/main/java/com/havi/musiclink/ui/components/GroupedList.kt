@@ -333,6 +333,7 @@ fun SwitchRow(
     subtitle: String? = null,
     icon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    value: String? = null,
 ) {
     val haptics = LocalAppHaptics.current
     val interaction = remember { MutableInteractionSource() }
@@ -340,6 +341,7 @@ fun SwitchRow(
         title = title,
         subtitle = subtitle,
         icon = icon,
+        value = value,
         enabled = enabled,
         modifier = modifier,
         toggleValue = checked,
@@ -393,10 +395,12 @@ fun CheckmarkRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     GroupedRow(
         title = title,
         subtitle = subtitle,
+        icon = icon,
         accessory = if (selected) RowAccessory.Checkmark else RowAccessory.None,
         enabled = enabled,
         role = Role.RadioButton,

@@ -15,6 +15,7 @@ import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.SourceFilter
 import com.havi.musiclink.ui.LocalMusicLink
 import com.havi.musiclink.ui.components.ActionRow
@@ -38,11 +39,16 @@ import com.havi.musiclink.ui.theme.LocalAppHaptics
 private const val ProtocolVersion = 1
 
 @Composable
-fun SettingsScreen(onShowDiagnostics: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(
+    onShowDiagnostics: () -> Unit,
+    modifier: Modifier = Modifier,
+    onShowDisplay: () -> Unit = {},
+) {
     val musicLink = LocalMusicLink.current
     val settings by musicLink.settings.collectAsStateWithLifecycle()
     val connection by musicLink.connection.collectAsStateWithLifecycle()
     val permissions by musicLink.permissions.collectAsStateWithLifecycle()
+    val lyrics by musicLink.lyrics.collectAsStateWithLifecycle()
     val systemActions = rememberSystemActions()
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
@@ -77,13 +83,20 @@ fun SettingsScreen(onShowDiagnostics: () -> Unit, modifier: Modifier = Modifier)
         item(key = "artwork") {
             GroupedSection(
                 header = stringResource(R.string.settings_artwork_header),
-                footer = artworkFooter(deviceInfo),
+                footer = artworkFooter(deviceInfo) + " " + stringResource(R.string.settings_lyrics_footer),
             ) {
                 SwitchRow(
                     title = stringResource(R.string.settings_send_artwork),
                     checked = settings.sendArtwork,
                     onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendArtwork = enabled) } },
                     icon = tileIcon(Symbols.Photo, colors.systemOrange),
+                )
+                SwitchRow(
+                    title = stringResource(R.string.settings_lyrics),
+                    checked = settings.sendLyrics,
+                    onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendLyrics = enabled) } },
+                    icon = tileIcon(Symbols.LyricsBubble, colors.systemPurple),
+                    value = if (settings.sendLyrics) lyricsStatusText(lyrics) else null,
                 )
             }
         }
@@ -183,6 +196,12 @@ fun SettingsScreen(onShowDiagnostics: () -> Unit, modifier: Modifier = Modifier)
         item(key = "app") {
             GroupedSection {
                 GroupedRow(
+                    title = stringResource(R.string.display_title),
+                    icon = tileIcon(Symbols.Display, colors.systemBlue),
+                    accessory = RowAccessory.Chevron,
+                    onClick = onShowDisplay,
+                )
+                GroupedRow(
                     title = stringResource(R.string.settings_diagnostics),
                     icon = tileIcon(Symbols.Cpu, colors.systemGray),
                     accessory = RowAccessory.Chevron,
@@ -245,6 +264,16 @@ private fun PermissionStatusRow(
             }
         },
     )
+}
+
+/** Lyrics lookup for the current song, shown beside the Lyrics switch (nothing when idle). */
+@Composable
+private fun lyricsStatusText(status: LyricsStatus): String? = when (status) {
+    LyricsStatus.SYNCED -> stringResource(R.string.settings_lyrics_synced)
+    LyricsStatus.UNSYNCED -> stringResource(R.string.settings_lyrics_plain)
+    LyricsStatus.NONE -> stringResource(R.string.settings_lyrics_not_found)
+    LyricsStatus.LOADING -> stringResource(R.string.settings_lyrics_searching)
+    LyricsStatus.UNKNOWN, LyricsStatus.OFF -> null
 }
 
 /** "Your ESP32 requested 240 × 240 JPEG." — or why there's nothing to say yet. */

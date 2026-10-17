@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.R
+import com.havi.musiclink.ui.LocalMusicLink
 import com.havi.musiclink.ui.components.IOSTabBar
 import com.havi.musiclink.ui.components.LocalBottomBarInset
 import com.havi.musiclink.ui.components.LocalTabBarScrollEdge
@@ -30,6 +33,7 @@ import com.havi.musiclink.ui.navigation.Route
 import com.havi.musiclink.ui.navigation.Tab
 import com.havi.musiclink.ui.screens.devices.DeviceDetailScreen
 import com.havi.musiclink.ui.screens.devices.DevicesScreen
+import com.havi.musiclink.ui.screens.display.DisplayScreen
 import com.havi.musiclink.ui.screens.nowplaying.NowPlayingScreen
 import com.havi.musiclink.ui.screens.settings.DiagnosticsScreen
 import com.havi.musiclink.ui.screens.settings.SettingsScreen
@@ -104,8 +108,33 @@ private fun RouteContent(route: Route, navigator: AppNavigator) {
     when (route) {
         Route.NowPlaying -> NowPlayingScreen(onShowDevices = { navigator.select(Tab.Devices) })
         Route.Devices -> DevicesScreen(onShowDeviceDetail = { navigator.push(Route.DeviceDetail) })
-        Route.DeviceDetail -> DeviceDetailScreen(onBack = { navigator.pop() })
-        Route.Settings -> SettingsScreen(onShowDiagnostics = { navigator.push(Route.Diagnostics) })
+        Route.DeviceDetail -> DeviceDetailScreen(
+            onBack = { navigator.pop() },
+            onShowDisplay = { navigator.push(Route.Display) },
+        )
+        Route.Settings -> SettingsScreen(
+            onShowDiagnostics = { navigator.push(Route.Diagnostics) },
+            onShowDisplay = { navigator.push(Route.Display) },
+        )
         Route.Diagnostics -> DiagnosticsScreen(onBack = { navigator.pop() })
+        Route.Display -> DisplayScreen(onBack = { navigator.pop() }, backTitle = displayBackTitle(navigator))
+    }
+}
+
+/**
+ * The back button names the page underneath: Settings, or the device's name when Display was
+ * opened from its detail page. Captured when the page appears, so it doesn't change while the
+ * page slides away (by then Display is no longer in the stack).
+ */
+@Composable
+private fun displayBackTitle(navigator: AppNavigator): String? {
+    val previous = remember {
+        navigator.currentStack.let { stack -> stack.getOrNull(stack.lastIndexOf(Route.Display) - 1) }
+    }
+    val settings by LocalMusicLink.current.settings.collectAsStateWithLifecycle()
+    return when (previous) {
+        Route.Settings -> stringResource(R.string.settings_title)
+        Route.DeviceDetail -> settings.savedDevice?.displayName ?: stringResource(R.string.devices_title)
+        else -> null
     }
 }

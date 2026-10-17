@@ -202,4 +202,45 @@
     <string name="acknowledgements_inter" translatable="false">Inter</string>
     <string name="acknowledgements_inter_detail">Typeface by Rasmus Andersson and the Inter Project Authors, used under the SIL Open Font License 1.1.</string>
     <string name="acknowledgements_license_header">SIL Open Font License 1.1</string>
+
+    <!-- Display (ESP32 screen settings, v1.1) -->
+    <string name="display_title">Display</string>
+    <string name="display_mock_title">Song Title</string>
+    <string name="display_mock_artist">Artist</string>
+    <string name="display_mock_description">Preview of your ESP32’s screen</string>
+    <string name="display_unavailable_disconnected">Connect your ESP32 to change its screen.</string>
+    <string name="display_unavailable_waiting">Waiting for your ESP32 to share its screen settings…</string>
+    <string name="display_unavailable_firmware">Your ESP32’s firmware doesn’t support screen settings yet. Update it to MusicLink 1.1 or newer.</string>
+    <string name="display_mode_header">Screen</string>
+    <string name="display_mode_now_playing">Now Playing</string>
+    <string name="display_mode_lyrics">Lyrics</string>
+    <string name="display_mode_footer_now_playing">Shows the cover, song and artist.</string>
+    <string name="display_mode_footer_lyrics">Shows the song’s words full-screen, following along as it plays.</string>
+    <string name="display_mode_footer_lyrics_off">Lyrics are turned off in Settings, so there won’t be any words to show until you turn them back on.</string>
+    <string name="display_orientation_header">Orientation</string>
+    <string name="display_orientation_portrait">Portrait</string>
+    <string name="display_orientation_landscape">Landscape</string>
+    <string name="display_orientation_portrait_flipped">Portrait (Flipped)</string>
+    <string name="display_orientation_landscape_flipped">Landscape (Flipped)</string>
+    <string name="display_landscape_lyrics">Lyrics in Landscape</string>
+    <string name="display_show_progress">Progress Line</string>
+    <string name="display_options_footer">Lyrics in Landscape shows the words next to the cover when the screen is sideways. Progress Line adds a thin bar showing how far into the song you are.</string>
+    <string name="display_brightness_header">Brightness</string>
+    <string name="display_color_header">Color</string>
+    <string name="display_color_footer">Deep Blacks lifts the darkest shades; Midtones above 1 makes the in-between shades darker.</string>
+    <string name="display_contrast">Contrast</string>
+    <string name="display_black_level">Deep Blacks</string>
+    <string name="display_gamma">Midtones</string>
+    <string name="display_saturation">Saturation</string>
+    <string name="display_percent_value">%1$d%%</string>
+    <string name="display_reset">Reset to Defaults</string>
+    <string name="display_saved_footer">Saved on the device automatically.</string>
+
+    <!-- Settings ▸ Lyrics -->
+    <string name="settings_lyrics">Lyrics</string>
+    <string name="settings_lyrics_synced">Synced</string>
+    <string name="settings_lyrics_plain">Plain</string>
+    <string name="settings_lyrics_not_found">Not Found</string>
+    <string name="settings_lyrics_searching">Searching…</string>
+    <string name="settings_lyrics_footer">Lyrics come from LRCLIB (lrclib.net), a free, community-made lyrics library.</string>
 </resources>
