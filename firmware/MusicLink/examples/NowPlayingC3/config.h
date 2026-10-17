@@ -47,8 +47,9 @@
 #define TFT_SPI_FREQ 40000000
 #endif
 
-// Colours look like a photo negative? Set PANEL_INVERT to false. Red and blue swapped? Set
-// PANEL_RGB_ORDER to true.
+// The defaults (invert true, RGB order false) are right for the GMT020-02. Only change them if
+// the WHOLE screen (text and background too) looks wrong: all of it a photo negative -> flip
+// PANEL_INVERT; red and blue swapped everywhere -> flip PANEL_RGB_ORDER.
 #ifndef PANEL_INVERT
 #define PANEL_INVERT true  // IPS panels need inversion
 #endif

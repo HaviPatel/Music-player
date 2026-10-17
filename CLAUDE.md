@@ -38,8 +38,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   → SPI mode 3), BLK 3 (PWM).
   **The user's actual, working C3 build** (their own `config.h`; `display_c3.h` reads these):
   SCL 4, SDA 3, DC 1, RES 2, CS 0, BLK **21** (soldered; GPIO21 = UART0 TX, so a brief backlight
-  flicker at boot is expected), `PANEL_INVERT true`, **`PANEL_RGB_ORDER true`** (false swaps
-  red/blue), SPI 40 MHz (27 MHz fallback; 10 MHz is noticeably laggy).
+  flicker at boot is expected), **`PANEL_INVERT true`, `PANEL_RGB_ORDER false`** (the defaults;
+  confirmed correct on hardware), SPI **27 MHz** (40 MHz possible; 10 MHz is noticeably laggy).
+  An earlier red/blue swap on album covers only was a code bug (JPEGDEC RGB8888 is 0xAABBGGRR),
+  fixed in cbc023f — not a panel setting; don't "fix" covers by flipping panel flags.
   Chip: ESP32-C3 (QFN32) rev v0.4, single core 160 MHz, 4 MB embedded flash (XMC), 40 MHz
   crystal, USB mode USB-Serial/JTAG, MAC 44:bd:8d:4f:68:1c, shows up as COM5. NowPlayingC3 uses
   930,452 B flash (70% of 1,310,720) and 32,612 B static RAM; runtime free heap ≈ 52 KB
