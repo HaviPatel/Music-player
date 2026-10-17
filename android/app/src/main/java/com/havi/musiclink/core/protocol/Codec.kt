@@ -61,9 +61,9 @@ internal class FrameBuilder(type: Int, capacity: Int = 32) {
 
     fun i32(value: Int): FrameBuilder = u32(value.toLong())
 
-    /** `u8 length` + UTF-8 without U+0000, truncated on a code-point boundary to 255 bytes. */
-    fun str(value: String): FrameBuilder = apply {
-        val bytes = Utf8.truncate(Utf8.withoutNul(value), Protocol.MAX_STRING_BYTES)
+    /** `u8 length` + UTF-8 without U+0000, truncated on a code-point boundary to [maxBytes] (≤ 255). */
+    fun str(value: String, maxBytes: Int = Protocol.MAX_STRING_BYTES): FrameBuilder = apply {
+        val bytes = Utf8.truncate(Utf8.withoutNul(value), maxBytes.coerceAtMost(Protocol.MAX_STRING_BYTES))
         out.write(bytes.size)
         out.write(bytes, 0, bytes.size)
     }

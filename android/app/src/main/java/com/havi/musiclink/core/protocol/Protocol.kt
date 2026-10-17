@@ -57,10 +57,17 @@ object FrameType {
     const val ART_CLEAR = 0x23
     const val SESSION_CLEAR = 0x30
 
+    // v1.1 (§9)
+    const val SET_DISPLAY = 0x40
+    const val LYRICS_BEGIN = 0x50
+    const val LYRICS_LINES = 0x51
+    const val LYRICS_NONE = 0x52
+
     // ESP32 → phone
     const val COMMAND = 0x80
     const val ART_STATUS = 0x81
     const val SYNC_REQUEST = 0x82
+    const val DISPLAY_STATE = 0x83
 }
 
 /** PLAYBACK.state values. */

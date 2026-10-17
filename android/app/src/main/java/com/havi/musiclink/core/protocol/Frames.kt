@@ -2,6 +2,7 @@ package com.havi.musiclink.core.protocol
 
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.DisplaySettings
 
 /** Encoders for every phone → ESP32 frame (§3.1). u32 arguments use their low 32 bits. */
 object PhoneFrames {
@@ -89,6 +90,11 @@ sealed interface DeviceMessage {
         override fun encode(): ByteArray = FrameBuilder(FrameType.SYNC_REQUEST).build()
     }
 
+    /** §9.2: the settings actually in effect on the device. */
+    data class DisplayState(val settings: DisplaySettings) : DeviceMessage {
+        override fun encode(): ByteArray = DisplayCodec.encode(FrameType.DISPLAY_STATE, settings)
+    }
+
     companion object {
         /**
          * Decodes one reassembled frame. Returns null for unknown frame types and for frames
@@ -101,6 +107,7 @@ sealed interface DeviceMessage {
                 FrameType.COMMAND -> if (reader.remaining >= 5) Command(reader.u8(), reader.i32()) else null
                 FrameType.ART_STATUS -> if (reader.remaining >= 5) ArtStatus(reader.u32(), reader.u8()) else null
                 FrameType.SYNC_REQUEST -> SyncRequest
+                FrameType.DISPLAY_STATE -> DisplayCodec.decodePayload(reader)?.let(::DisplayState)
                 else -> null
             }
         }
@@ -122,6 +129,9 @@ object DeviceInfoCodec {
         val maxBytes = reader.u32()
         val features = reader.u8()
         val jpegQuality = reader.u8()
+        val name = reader.strOrNull().orEmpty()
+        // §9.1: optional trailing u16 after the name (absent on v1.0 firmware).
+        val maxLyricsBytes = if (reader.remaining >= 2) reader.u16() else 0
         return DeviceInfo(
             protocolVersion = version,
             artFormat = format,
@@ -131,14 +141,18 @@ object DeviceInfoCodec {
             hasDisplay = features and 0x01 != 0,
             hasControls = features and 0x02 != 0,
             jpegQuality = if (jpegQuality in 1..100) jpegQuality else 0,
-            firmwareName = reader.strOrNull().orEmpty(),
+            firmwareName = name,
+            supportsDisplaySettings = features and 0x04 != 0,
+            supportsLyrics = features and 0x08 != 0 && maxLyricsBytes > 0,
+            maxLyricsBytes = maxLyricsBytes,
         )
     }
 
     fun encode(info: DeviceInfo): ByteArray {
-        val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0)
+        val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0) or
+            (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0)
         // FrameBuilder always starts with a "type" byte: protocolVersion takes that slot.
-        return FrameBuilder(info.protocolVersion)
+        val builder = FrameBuilder(info.protocolVersion)
             .u8(info.artFormat.wire)
             .u16(info.artWidth)
             .u16(info.artHeight)
@@ -146,6 +160,7 @@ object DeviceInfoCodec {
             .u8(features)
             .u8(info.jpegQuality)
             .str(info.firmwareName)
-            .build()
+        if (info.maxLyricsBytes > 0) builder.u16(info.maxLyricsBytes.coerceAtMost(0xFFFF))
+        return builder.build()
     }
 }
