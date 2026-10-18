@@ -1201,6 +1201,7 @@ class NowPlayingUI {
   }
 
   void fillSpriteBg(const Line& l) {
+    waitDma();
     uint16_t* p = spriteBuffer(*l.spr);
     for (int r = 0; r < l.h; ++r) {
       for (int c = 0; c < l.w; ++c) {
@@ -1637,6 +1638,7 @@ class NowPlayingUI {
     char tmp[kLyTextCap + 4];
     tft_.startWrite();
     for (int top = y0; top < y1; top += kLyBandH) {
+      waitDma();  // the previous strip may still be on its way to the panel
       uint16_t* buf = spriteBuffer(lyBand_);
       if (lyricsFull()) {
         memset(buf, 0, static_cast<size_t>(lyBandW_) * kLyBandH * 2);
@@ -1923,6 +1925,16 @@ class NowPlayingUI {
     return s.getBuffer();
   }
   static uint16_t* spriteBuffer(Sprite& s) { return static_cast<uint16_t*>(spriteBufferOf(s, 0)); }
+
+  // LovyanGFX's pushSprite() sends a sprite in DMA-capable RAM asynchronously: the buffer must
+  // not be touched until the transfer is done (waitDMA). TFT_eSPI's pushSprite() blocks.
+  template <class G>
+  static auto waitDmaOf(G& g, int) -> decltype(g.waitDMA(), void()) {
+    g.waitDMA();
+  }
+  template <class G>
+  static void waitDmaOf(G&, long) {}
+  void waitDma() { waitDmaOf(tft_, 0); }
 
   // ---------------------------------------------------------------------------
   Gfx& tft_;

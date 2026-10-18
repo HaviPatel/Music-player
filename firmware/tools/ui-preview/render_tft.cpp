@@ -1,17 +1,31 @@
 // Host preview of the NowPlayingTFT / NowPlayingC3 examples: renders the real shared NowPlayingUI (with the real
-// Inter VLW fonts, JPEGDEC and the config.h colour defaults) into the TFT_eSPI stand-in
-// (tft/TFT_eSPI.h), dumps PPMs. Built and driven by render_tft.sh (development aid only).
+// Inter VLW fonts, JPEGDEC and the config.h colour defaults) and dumps PPMs. Development aid only.
 //
-//   render_tft W H outprefix artdir [progress]     (artdir "-" = only print the art size)
+//   * render_tft.sh builds it against tft/TFT_eSPI.h, a TFT_eSPI stand-in (NowPlayingTFT);
+//   * render_c3.sh builds it with -DRENDER_LGFX against the REAL LovyanGFX (host build of
+//     LGFX_Sprite; the "screen" is a 240x320 sprite), i.e. exactly the C3's drawing code.
+//
+//   render W H outprefix artdir [portrait|landscape|lyrics]     (artdir "-" = only print the art size)
 #include <string>
 #include <vector>
 
+#ifdef RENDER_LGFX
+#define LGFX_USE_V1
+#include <LovyanGFX.hpp>
+#else
 #include <TFT_eSPI.h>  // the PC stand-in (tft/TFT_eSPI.h)
+#endif
 
 #include "config.h"
 #include "ui/NowPlayingUI.h"
 
+#ifdef RENDER_LGFX
+using Screen = LGFX_Sprite;
+using NowPlayingTFTUI = NowPlayingUI<LGFX_Sprite, LGFX_Sprite>;
+#else
+using Screen = TFT_eSPI;
 using NowPlayingTFTUI = NowPlayingUI<TFT_eSPI, TFT_eSprite>;
+#endif
 
 uint32_t g_fakeMillis = 1000;
 
@@ -27,11 +41,20 @@ static std::vector<uint8_t> readFile(const std::string& p) {
   return d;
 }
 
-static void dump(const TFT_eSPI& t, const std::string& path) {
+static void dump(Screen& t, const std::string& path) {
   FILE* f = fopen(path.c_str(), "wb");
-  fprintf(f, "P6\n%d %d\n255\n", t.fbWidth(), t.fbHeight());
+#ifdef RENDER_LGFX
+  const int w = static_cast<int>(t.width()), h = static_cast<int>(t.height());
+  std::vector<uint16_t> pix;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) pix.push_back(static_cast<uint16_t>(t.readPixel(x, y)));
+  const uint16_t* fb = pix.data();
+#else
+  const int w = t.fbWidth(), h = t.fbHeight();
   const uint16_t* fb = t.framebuffer();
-  for (int i = 0; i < t.fbWidth() * t.fbHeight(); ++i) {
+#endif
+  fprintf(f, "P6\n%d %d\n255\n", w, h);
+  for (int i = 0; i < w * h; ++i) {
     const uint16_t c = fb[i];
     const uint8_t px[3] = {static_cast<uint8_t>(((c >> 11) & 0x1F) * 255 / 31),
                            static_cast<uint8_t>(((c >> 5) & 0x3F) * 255 / 63), static_cast<uint8_t>((c & 0x1F) * 255 / 31)};
@@ -124,7 +147,13 @@ int main(int argc, char** argv) {
     fprintf(stderr, "usage: %s W H outprefix artdir|- [portrait|landscape|lyrics]\n", argv[0]);
     return 2;
   }
+#ifdef RENDER_LGFX
+  Screen tft;
+  tft.setColorDepth(16);
+  tft.createSprite(atoi(argv[1]), atoi(argv[2]));
+#else
   TFT_eSPI tft(static_cast<int16_t>(atoi(argv[1])), static_cast<int16_t>(atoi(argv[2])));
+#endif
   const std::string out = argv[3], artDir = argv[4];
   const std::string variant = argc > 5 ? argv[5] : "portrait";
   NowPlayingTFTUI ui(tft);
@@ -238,6 +267,31 @@ int main(int argc, char** argv) {
     ui.setView(3, 0, 1);  // landscape flipped, no progress
     run(ui, 200, 100, 31900, 200040);
     dump(tft, out + "_6flipped.ppm");
+    return 0;
+  }
+
+  if (variant == "anim-lyrics" || variant == "anim-landscape") {
+    // One frame every 1/30 s across line changes (for a GIF): position advances with time.
+    const bool full = variant == "anim-lyrics";
+    ui.setView(full ? 0 : 1, full ? 1 : 0, full ? 0 : 1);
+    ui.showConnected();
+    setTrack(t, 0x51319466, 200040, "Blinding Lights", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    ui.setPlaying(true);
+    if (!full) ui.setArtwork(loadArt(artBuf, artDir + "/red_" + std::to_string(art) + ".jpg", art, t.id));
+    lyrics.load(t.id, true, kLines);
+    ui.lyricsChanged();
+    uint32_t pos = full ? 13200 : 17000;
+    run(ui, 300, 33, pos, 200040);
+    const int frames = full ? 330 : 150;  // 11 s / 5 s
+    for (int i = 0; i < frames; ++i) {
+      g_fakeMillis += 33;
+      pos += 33;
+      ui.update(pos, 200040);
+      char name[32];
+      snprintf(name, sizeof name, "_%04d.ppm", i);
+      dump(tft, out + name);
+    }
     return 0;
   }
 
