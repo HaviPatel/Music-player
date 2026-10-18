@@ -31,6 +31,23 @@
 #include "PanelTuning.h"
 #include "config.h"
 
+// Defaults for options added in v1.1, so a config.h from an older version still compiles.
+#ifndef DISPLAY_ROTATION
+#define DISPLAY_ROTATION 0
+#endif
+#ifndef SHOW_PROGRESS
+#define SHOW_PROGRESS 0
+#endif
+#ifndef DISPLAY_MODE
+#define DISPLAY_MODE 0
+#endif
+#ifndef LANDSCAPE_LYRICS
+#define LANDSCAPE_LYRICS 1
+#endif
+#ifndef MAX_LYRICS_BYTES
+#define MAX_LYRICS_BYTES 6144
+#endif
+
 #if !defined(CONFIG_IDF_TARGET_ESP32)
 #error "NowPlayingTFT is set up for a classic ESP32 (NodeMCU-32S). For an ESP32-C3 SuperMini use the NowPlayingC3 example."
 #endif
