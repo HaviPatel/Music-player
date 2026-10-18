@@ -41,9 +41,5 @@ done
 echo "wrote $OUT/tft-portrait*.png and $OUT/tft-landscape*.png"
 if [[ "${UPDATE_README_IMAGE:-0}" == "1" ]]; then
   cp "$OUT/tft-portrait-main.png" "$FW/MusicLink/extras/preview/tft-preview.png"
-  # NowPlayingC3 (ST7789 240x320) runs the same UI code at the same size
-  cp "$OUT/tft-portrait-main.png" "$FW/MusicLink/extras/preview/c3-preview.png"
-  cp "$OUT/tft-landscape.png" "$FW/MusicLink/extras/preview/landscape-lyrics-preview.png"
-  cp "$OUT/tft-lyrics.png" "$FW/MusicLink/extras/preview/lyrics-preview.png"
-  echo "updated firmware/MusicLink/extras/preview/tft-preview.png and c3-preview.png"
+  echo "updated firmware/MusicLink/extras/preview/tft-preview.png (C3 previews: render_c3.sh)"
 fi

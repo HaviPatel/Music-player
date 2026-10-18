@@ -353,23 +353,31 @@ only holds the defaults (`DISPLAY_ROTATION`, `DISPLAY_MODE`, `LANDSCAPE_LYRICS`,
 
 * **Portrait now playing**: unchanged.
 * **Landscape now playing**: cover left; title + artist at the top right; with lyrics beside
-  the cover on, the current lyric line (white) and the next ones (dimmer) below them, sliding
-  up as the song goes on.
-* **Lyrics mode**: full screen, black and white. The current line is big (Inter SemiBold 24,
-  word-wrapped), the others smaller (SemiBold 20) and dimmer; a line change scrolls smoothly
-  (eased, ~0.5 s) while the outgoing line shrinks and the new one grows (a short cross-fade
-  between the two sizes) and lines fade out towards the edges. Instrumental gaps (and the intro)
-  show three breathing dots. Unsynced lyrics scroll at an even pace over the song; no lyrics →
-  title, artist and "No lyrics".
+  the cover on, the current lyric line (white, word-wrapped) at the top of the column and the
+  next one dimmer below it; on a line change they slide up while the old line fades out.
+* **Lyrics mode — a kinetic "poster"**: full screen, black and white. The current line's words
+  are packed into a centred block; each row uses the biggest Inter Bold size that fills the width
+  (48, 36 or 28 px; rows with characters beyond those fonts fall back to SemiBold 20), and the
+  layout changes from line to line (left stack, centred, one oversized key word). When a line
+  starts its words cascade in (each rises ~10 px and fades in over 180 ms with a slight
+  overshoot, 40 ms apart); then they light up one by one as they are sung — the time to the next
+  line is split by word length: the word being sung is bright white, sung words white, the rest
+  dim grey. On a line change the old block shrinks a size, drifts up and fades out. Instrumental
+  gaps and the intro show three big breathing dots; unsynced lyrics advance evenly over the song;
+  no lyrics → title, artist and "No lyrics".
 
 ![Full-screen lyrics mode](MusicLink/extras/preview/lyrics-preview.png)
 ![Landscape with lyrics beside the cover](MusicLink/extras/preview/landscape-lyrics-preview.png)
 
-Drawing: the lyrics area is painted in 24-pixel strips through one sprite (≈10 KB at 208 px),
-so nothing full-screen is buffered; in lyrics mode the two text sprites are freed for it. At
-27 MHz a full-screen scroll frame takes ~45 ms (≈15–20 frames/s during the 0.5 s scroll); when
-nothing moves, nothing is sent. RAM: the lyrics store is `MAX_LYRICS_BYTES` (6 KB) + ~3 KB.
-Flash: the extra font is 135 KB (NowPlayingC3 ~1.07 MB = 81 % of the default app partition).
+Animated: [`lyrics-animation.gif`](MusicLink/extras/preview/lyrics-animation.gif) (30 frames/s,
+rendered by the real LovyanGFX code on the PC: `tools/ui-preview/render_c3.sh`).
+
+Drawing: only the rows that changed since the last frame are repainted, in full-width 32-pixel
+strips through one sprite (15 KB at 240 px; the two text sprites are freed for it in lyrics
+mode), at most every 30 ms. A word lighting up repaints one row of text; a line change repaints
+the block (~100 KB at 27 MHz ≈ 30 ms). On LovyanGFX the strip waits for its DMA transfer
+(`waitDMA()`) before it is reused. RAM: the lyrics store is `MAX_LYRICS_BYTES` (6 KB) + ~3 KB.
+Flash: the lyrics fonts are 197 KB (NowPlayingC3 1,142,428 B = 87 % of the default app partition).
 
 Battery: the SuperMini's 5V pin feeds its 3.3 V low-dropout regulator, so a TP4056
 charger's OUT+ can go straight to **5V** (no extra regulator; it runs down to about 3.5 V).
@@ -478,10 +486,10 @@ Debug logging from the BLE task stores arguments only; `loop()` formats and prin
 | NowPlayingDisplay — flash | 1,090,699 (83 %) | 1,027,975 (78 %) | 1,094,140 (83 %) | 1,206,462 (92 %) |
 | NowPlayingDisplay — RAM | 41,104 (12 %) | 37,416 (11 %) | 27,460 (8 %) | 27,764 (8 %) |
 
-NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 1,034,671 (78 %) flash / 46,792 RAM;
-`esp32:esp32:esp32` 1,034,655 (78 %); landscape / no backlight / progress / preset 2 1,034,671.
-NowPlayingC3 (`esp32:esp32:esp32c3`): 1,073,620 (81 %) / 33,916 RAM (v1.1: +Inter SemiBold 24 for
-lyrics); 7-pin / landscape / no backlight / progress 1,073,642; lyrics mode default 1,073,620.
+NowPlayingTFT (classic ESP32 only): `esp32:esp32:nodemcu-32s` 1,101,931 (84 %) flash / 48,368 RAM;
+`esp32:esp32:esp32` 1,101,931 (84 %); landscape / no backlight / progress / preset 2 1,101,931.
+NowPlayingC3 (`esp32:esp32:esp32c3`): 1,142,428 (87 %) / 35,500 RAM (poster lyrics: Inter Bold
+48/36/28); 7-pin / landscape / no backlight / progress 1,142,458; lyrics mode default 1,142,428.
 On arduino-esp32 **2.0.17** (`nodemcu-32s`, v1.0 code): NowPlayingTFT 883,969 (67 %), SerialMonitor
 620,041 (47 %) — the library and that example also build there (C++11).
 
@@ -517,8 +525,10 @@ firmware/scripts/ci-build.sh        # install toolchain + compile all examples f
   local copy of the Espressif index without the upload-only `arduino:dfu-util` dependency,
   and Arduino's `ctags` is built from its GitHub source.
 * GitHub Actions: run it after `arduino/setup-arduino-cli@v2` on `ubuntu-latest`.
-* UI previews without hardware: `tools/ui-preview/render.sh` (LovyanGFX example) and
-  `tools/ui-preview/render_tft.sh` (TFT_eSPI example) render every screen to PNG.
+* UI previews without hardware: `tools/ui-preview/render.sh` (NowPlayingDisplay),
+  `tools/ui-preview/render_tft.sh` (NowPlayingTFT, TFT_eSPI stand-in) and
+  `tools/ui-preview/render_c3.sh` (the shared UI on a host build of the real LovyanGFX, as on the
+  C3: stills + GIFs of the lyrics animations) render every screen.
 
 ---
 

@@ -1818,7 +1818,7 @@ class NowPlayingUI {
   struct KDraw {
     int16_t x, y, w, h;
     uint8_t font, grey;
-    int8_t block, word;  // block 0 current, 1 old, 2 dots
+    int8_t block, word;  // block 0 current, 1 old, 2 dots, 3 old dots
   };
 
   static const uint8_t* kFont(int f) {
@@ -2017,7 +2017,16 @@ class NowPlayingUI {
     if (kOldActive_) {
       if (since >= kKOutMs) {
         kOldActive_ = false;
-      } else if (!kOld_.gap) {
+      } else if (kOld_.gap) {  // the dots fade out while the first words come in
+        const float p = static_cast<float>(since) / kKOutMs;
+        for (int k = 0; k < 3; ++k) {
+          const int r = 6;
+          KDraw& d = out[n++];
+          d = {static_cast<int16_t>(W_ / 2 - 30 + 30 * k - r), static_cast<int16_t>(kOld_.cy - r - 20.0f * p),
+               static_cast<int16_t>(2 * r + 1), static_cast<int16_t>(2 * r + 1), 0,
+               static_cast<uint8_t>(160.0f * (1.0f - p)), 3, static_cast<int8_t>(k)};
+        }
+      } else {
         float p = static_cast<float>(since) / kKOutMs;
         p = p * p * (3 - 2 * p);
         for (int k = 0; k < kOld_.n; ++k) {
@@ -2095,7 +2104,7 @@ class NowPlayingUI {
           const KDraw& d = items[i];
           if (d.grey < 4 || d.y + d.h <= top || d.y >= top + lyBandH_) continue;
           const uint16_t c = tft_.color565(d.grey, d.grey, d.grey);
-          if (d.block == 2) {
+          if (d.block >= 2) {  // dots
             if (f == 0) lyBand_.fillCircle(d.x + d.w / 2, d.y + d.h / 2 - top, d.w / 2, c);
             continue;
           }

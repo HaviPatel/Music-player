@@ -56,8 +56,10 @@ done
 echo "wrote $OUT/c3-{portrait,landscape,lyrics}.png and $OUT/c3-anim-{lyrics,landscape}.gif"
 if [[ "${UPDATE_README_IMAGE:-0}" == "1" ]]; then
   P="$FW/MusicLink/extras/preview"
+  montage "$OUT/frames/portrait"_2playing.ppm "$OUT/frames/portrait"_4paused.ppm "$OUT/frames/portrait"_1waiting.ppm \
+    -tile x1 -geometry +8+8 -background '#9a9a9a' "$P/c3-preview.png"
   cp "$OUT/c3-lyrics.png" "$P/lyrics-preview.png"
   cp "$OUT/c3-landscape.png" "$P/landscape-lyrics-preview.png"
   cp "$OUT/c3-anim-lyrics.gif" "$P/lyrics-animation.gif"
-  echo "updated $P/lyrics-preview.png, landscape-lyrics-preview.png, lyrics-animation.gif"
+  echo "updated $P/c3-preview.png, lyrics-preview.png, landscape-lyrics-preview.png, lyrics-animation.gif"
 fi
