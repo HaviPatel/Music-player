@@ -100,6 +100,9 @@ struct FakeLyrics : nptui::LyricsSource {
     snprintf(buf, cap, "%s", store.text(static_cast<uint16_t>(index)));
     return true;
   }
+  uint32_t startMs(int index) const override {
+    return index >= 0 && index < store.lineCount() ? store.startMs(static_cast<uint16_t>(index)) : 0xFFFFFFFFu;
+  }
   // Loads lines as the phone would send them (LYRICS_BEGIN + one LYRICS_LINES frame).
   void load(uint32_t trackId, bool synced, const std::vector<std::pair<uint32_t, std::string>>& lines) {
     musiclink::LyricsBeginFrame b;

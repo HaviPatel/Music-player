@@ -16,6 +16,7 @@ OUT="${1:-$FW/build/ui-preview-tft}"
 [[ -f "$JPEGDEC/JPEGDEC.h" ]] || { echo "JPEGDEC not found at $JPEGDEC (run ci-build.sh or set JPEGDEC_DIR)" >&2; exit 1; }
 mkdir -p "$OUT/art" "$OUT/frames"
 
+rm -f "$OUT/render_c3" "$OUT/render_tft"
 g++ -std=c++17 -O1 -Wall -Wextra -D__LINUX__ -DNO_SIMD -I"$HERE/tft" -I"$HERE" -I"$JPEGDEC" -I"$FW/MusicLink/src" \
   -I"$FW/MusicLink/examples/NowPlayingTFT" "$HERE/render_tft.cpp" "$JPEGDEC/JPEGDEC.cpp" \
   "$FW/MusicLink/src/MusicLinkProtocol.cpp" -o "$OUT/render_tft" 2>&1 | grep -v "$JPEGDEC" || true

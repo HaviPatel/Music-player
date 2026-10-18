@@ -73,6 +73,12 @@ class MusicLinkLyricsSource : public LyricsSource {
   MusicLinkLyricsInfo info() const override { return link_.lyricsInfo(); }
   int lineAt(uint32_t positionMs) const override { return link_.lyricsLineAt(positionMs); }
   bool line(int index, char* buf, size_t cap) const override { return link_.lyricsLine(index, buf, cap); }
+  uint32_t startMs(int index) const override {
+    char b[2];
+    uint32_t st = 0xFFFFFFFFu;
+    link_.lyricsLine(index, b, sizeof b, &st);
+    return st;
+  }
 
  private:
   MusicLink& link_;

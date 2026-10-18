@@ -45,9 +45,17 @@ TEXT_SET = (
     + [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2020, 0x2022, 0x2026,
        0x2030, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2212, 0x266A]
 )
+# Poster lyrics (full-screen lyrics mode): big bold sizes only carry what most lyrics use; rows
+# with other characters fall back to a smaller size (28 has Latin-1, SemiBold 20 everything).
+POSTER_PUNCT = [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x266A]
+POSTER_ASCII = rng(0x21, 0x7E) + POSTER_PUNCT
+POSTER_LATIN1 = rng(0x21, 0x7E) + [c for c in rng(0xA1, 0xFF) if c != 0xAD] + POSTER_PUNCT
+
 FONTS = [
     # C name, TTF, pixel size, code points, prefer tabular figures
-    ("InterSemiBold24", "inter_semibold.ttf", 24, TEXT_SET, False),  # current lyrics line
+    ("InterBold48", "inter_bold.ttf", 48, POSTER_ASCII, False),
+    ("InterBold36", "inter_bold.ttf", 36, POSTER_ASCII, False),
+    ("InterBold28", "inter_bold.ttf", 28, POSTER_LATIN1, False),
     ("InterSemiBold20", "inter_semibold.ttf", 20, TEXT_SET, False),
     ("InterRegular16", "inter_regular.ttf", 16, TEXT_SET, False),
     # For a clock (not used by NowPlayingTFT v2, which shows no times): tabular digits don't wobble.

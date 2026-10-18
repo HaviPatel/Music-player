@@ -29,6 +29,7 @@ for src in "${LGFX_SRC[@]}"; do
   fi
   OBJS+=("$o")
 done
+rm -f "$OUT/render_c3" "$OUT/render_tft"
 g++ -std=c++17 -O1 -Wall -Wextra -D__LINUX__ -DNO_SIMD -DRENDER_LGFX -DLGFX_LINUX_FB -I"$HERE" -I"$LGFX" -I"$JPEGDEC" \
   -I"$FW/MusicLink/src" -I"$FW/MusicLink/examples/NowPlayingC3" "$HERE/render_tft.cpp" "$JPEGDEC/JPEGDEC.cpp" \
   "$FW/MusicLink/src/MusicLinkProtocol.cpp" "${OBJS[@]}" -o "$OUT/render_c3" 2>&1 | grep -v -e "$JPEGDEC" -e "$LGFX" || true

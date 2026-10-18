@@ -116,6 +116,7 @@ class TFT_eSPI {
         if ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0)) drawPixel(x, y, c);
       }
   }
+  void fillCircle(int32_t cx, int32_t cy, int32_t r, uint32_t c) { fillEllipse(cx, cy, r, r, c); }
   void fillEllipse(int32_t cx, int32_t cy, int32_t rx, int32_t ry, uint32_t c) {
     for (int32_t y = -ry; y <= ry; ++y)
       for (int32_t x = -rx; x <= rx; ++x)

@@ -58,6 +58,8 @@ struct LyricsSource {
   virtual int lineAt(uint32_t positionMs) const = 0;
   // Copies line `index` ("" = instrumental gap); false if out of range.
   virtual bool line(int index, char* buf, size_t cap) const = 0;
+  // Start of line `index` in ms (0xFFFFFFFF for unsynced lyrics).
+  virtual uint32_t startMs(int index) const = 0;
 };
 }  // namespace nptui
 
@@ -144,7 +146,7 @@ class NowPlayingUI {
     if (!canDraw() || screen_ != Screen::NowPlaying) return;
     if (lyricsFull()) {
       if (!lyMessage_ && hasTrack_ && lyReload()) {
-        lyRenderBox(true);  // more lines for what's on screen: no full repaint
+        kRelayout_ = true;  // more lines for what's on screen: no full repaint
       } else {
         drawAll();
       }
@@ -272,7 +274,7 @@ class NowPlayingUI {
     if (lyricsFull()) {  // full-screen lyrics: no cover, no marquee
       if (durationMs != 0) durationMs_ = durationMs;
       positionMs_ = positionMs;
-      if (screen_ == Screen::NowPlaying && hasTrack_) lyUpdate(now, positionMs);
+      if (screen_ == Screen::NowPlaying && hasTrack_) kUpdate(now, positionMs);
       return;
     }
     if (screen_ == Screen::Waiting) {
@@ -474,7 +476,7 @@ class NowPlayingUI {
     L.lineY[1] = L.lineY[0] + titleH;
     L.progY = L.lineY[1] + bodyH + 7;
     if (lyricsFull()) {
-      const Rect full = {16, 0, W_ - 32, H_};
+      const Rect full = {0, 0, W_, H_};
       L.lyrics = full;
     }
     L.P = static_cast<int>(L.S * kPausedScale + 0.5f);
@@ -1378,14 +1380,21 @@ class NowPlayingUI {
     spritesOk_ = !text || textSprW_ != 0;
     if (bandW > 0 && lyBandW_ == 0) {
       lyBand_.setColorDepth(16);
-      if (lyBand_.createSprite(bandW, kLyBandH) != nullptr) lyBandW_ = bandW;
+      lyBandH_ = lyricsFull() ? kKStrip : kLyBandH;
+      if (lyBand_.createSprite(bandW, lyBandH_) != nullptr) lyBandW_ = bandW;
     }
-    if (lyBandW_ > 0) {  // row heights of the two lyrics fonts
+    if (lyBandW_ > 0) {  // row heights of the lyrics fonts
       for (int f = 0; f < 2; ++f) {
         lyBand_.loadFont(lyFont(f));
-        lyLh_[f] = lyBand_.fontHeight() + (lyricsFull() ? 4 : 1);
+        lyLh_[f] = lyBand_.fontHeight() + 1;
       }
+      for (int f = 0; f < kKFonts; ++f) {
+        lyBand_.loadFont(kFont(f));
+        kFh_[f] = lyBand_.fontHeight();
+      }
+      lyBand_.loadFont(lyFont(1));
       lyFontLoaded_ = 2;
+      lyFontPtr_ = lyFont(1);
     }
   }
 
@@ -1415,14 +1424,15 @@ class NowPlayingUI {
   };
 
   const uint8_t* lyFont(int big) const {
-    if (lyricsFull()) return big ? InterSemiBold24 : InterSemiBold20;
-    return InterRegular16;
+    (void)big;
+    return InterRegular16;  // landscape column: one size, brightness only
   }
 
-  void lyLoadFont(int f) {
-    if (lyFontLoaded_ == f + 1) return;
-    lyBand_.loadFont(lyFont(f));
-    lyFontLoaded_ = f + 1;
+  void lyLoadFont(int f) { lyLoadFontPtr(lyFont(f)); }
+  void lyLoadFontPtr(const uint8_t* font) {
+    if (lyFontPtr_ == font) return;
+    lyBand_.loadFont(font);
+    lyFontPtr_ = font;
   }
 
   void lyInvalidate() {
@@ -1564,14 +1574,17 @@ class NowPlayingUI {
   }
 
   // Layout with line `cur` highlighted: block centre, emphasis and brightness per cache slot.
+  // (Landscape column: the current line at the top in white, the next one dim; lines above
+  // and further below fade out as they slide.)
   void lyLayout(int cur, LyPos* out) const {
-    const float focus = L_.lyrics.y + L_.lyrics.h * (lyricsFull() ? 0.40f : 0.30f);
-    const float gap = lyLh_[0] * (lyricsFull() ? 0.55f : 0.25f);
-    for (int k = 0; k < kLyCache; ++k) out[k] = {-10000.0f, 0.0f, 0.0f};
     const int cs = lySlot(cur);
+    const float hc = cs >= 0 ? lyHeight(lyCache_[cs], true) : 0.0f;
+    const float focus = L_.lyrics.y + 2.0f + hc / 2;
+    const float gap = lyLh_[0] * 0.35f;
+    for (int k = 0; k < kLyCache; ++k) out[k] = {-10000.0f, 0.0f, 0.0f};
     float top = focus, bottom = focus;
     if (cs >= 0) {
-      const float h = lyHeight(lyCache_[cs], true);
+      const float h = hc;
       out[cs] = {focus, 1.0f, 1.0f};
       top = focus - h / 2;
       bottom = focus + h / 2;
@@ -1581,13 +1594,13 @@ class NowPlayingUI {
       if (k < 0) continue;
       const float h = lyHeight(lyCache_[k], false);
       top -= gap + h;
-      out[k] = {top + h / 2, 0.0f, d == 1 ? 0.48f : (d == 2 ? 0.34f : 0.26f)};
+      out[k] = {top + h / 2, 0.0f, 0.0f};  // already sung: fades out upwards
     }
     for (int i = cur + 1, d = 1; i <= cur + kLyCache; ++i, ++d) {  // downwards
       const int k = lySlot(i);
       if (k < 0) continue;
       const float h = lyHeight(lyCache_[k], false);
-      out[k] = {bottom + gap + h / 2, 0.0f, d == 1 ? 0.48f : (d == 2 ? 0.34f : 0.26f)};
+      out[k] = {bottom + gap + h / 2, 0.0f, d == 1 ? 0.45f : (d == 2 ? 0.16f : 0.0f)};
       bottom += gap + h;
     }
   }
@@ -1770,13 +1783,417 @@ class NowPlayingUI {
     }
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Full-screen "poster" lyrics (kinetic typography). The current line's words are packed into
+  // a centred block whose rows each use the biggest Inter Bold size that fits the width (one of
+  // three layouts per line: left stack, centred, one oversized key word). Words cascade in when
+  // the line starts (rise + fade, slight overshoot), then light up one by one as they are sung
+  // (the time to the next line split by word length). On a line change the old block shrinks,
+  // drifts up and fades. Instrumental gaps show breathing dots. Only the rows that change are
+  // redrawn, in full-width strips through lyBand_.
+  // ---------------------------------------------------------------------------
+  static constexpr int kKMaxWords = 24;
+  static constexpr int kKStrip = 32;
+  static constexpr int kKFonts = 4;
+  static constexpr int kKMaxDraw = 2 * kKMaxWords + 3;
+  static constexpr uint32_t kKPopMs = 180, kKStaggerMs = 40, kKOutMs = 320, kKFrameMs = 30;
+
+  struct KWord {
+    uint8_t start, len;  // in KBlock::text
+    uint8_t font;        // 0 Bold48, 1 Bold36, 2 Bold28, 3 SemiBold20
+    int16_t x, y, w;     // top-left (screen) and width
+    uint16_t at;         // when it is sung, in 1/1000 of the line
+  };
+  struct KBlock {
+    int index = -100;  // lyrics line (-1 = intro), -100 = none
+    bool gap = false;  // instrumental: breathing dots
+    char text[kLyTextCap] = {};
+    KWord w[kKMaxWords] = {};
+    uint8_t n = 0;
+    uint32_t t0 = 0, t1 = 0;  // line start / next line start (ms)
+    int16_t cx = 0, cy = 0;   // block centre
+    uint8_t greyAtEnd[kKMaxWords] = {};
+  };
+  struct KDraw {
+    int16_t x, y, w, h;
+    uint8_t font, grey;
+    int8_t block, word;  // block 0 current, 1 old, 2 dots
+  };
+
+  static const uint8_t* kFont(int f) {
+    return f == 0 ? InterBold48 : (f == 1 ? InterBold36 : (f == 2 ? InterBold28 : InterSemiBold20));
+  }
+
+  // Does font f have glyphs for all of t[0..n)? (48/36: ASCII + punctuation, 28: + Latin-1.)
+  static bool kCovers(int f, const char* t, int n) {
+    if (f >= 3) return true;
+    for (int i = 0; i < n;) {
+      const uint8_t c = static_cast<uint8_t>(t[i]);
+      uint32_t cp = c;
+      int len = 1;
+      if (c >= 0xF0) {
+        return false;
+      } else if (c >= 0xE0 && i + 2 < n) {
+        cp = ((c & 0x0Fu) << 12) | ((static_cast<uint8_t>(t[i + 1]) & 0x3Fu) << 6) | (static_cast<uint8_t>(t[i + 2]) & 0x3Fu);
+        len = 3;
+      } else if (c >= 0xC0 && i + 1 < n) {
+        cp = ((c & 0x1Fu) << 6) | (static_cast<uint8_t>(t[i + 1]) & 0x3Fu);
+        len = 2;
+      }
+      i += len;
+      if (cp < 0x80) continue;
+      if (cp == 0x2013 || cp == 0x2014 || cp == 0x2018 || cp == 0x2019 || cp == 0x201C || cp == 0x201D ||
+          cp == 0x2022 || cp == 0x2026 || cp == 0x266A)
+        continue;
+      if (f == 2 && cp >= 0xA0 && cp <= 0xFF) continue;
+      return false;
+    }
+    return true;
+  }
+
+  int kWidth(int f, const char* t, int n) {
+    char tmp[kLyTextCap];
+    memcpy(tmp, t, static_cast<size_t>(n));
+    tmp[n] = '\0';
+    lyLoadFontPtr(kFont(f));
+    return lyBand_.textWidth(tmp);
+  }
+  int kRowH(int f) const { return kFh_[f] * (f == 3 ? 100 : 84) / 100; }  // tight poster leading
+
+  void kReset() {
+    kCur_.index = -100;
+    kOldActive_ = false;
+    kPrevN_ = 0;
+    kFull_ = true;
+    kRelayout_ = false;
+  }
+
+  uint32_t kStart(int i) const {
+    if (i < 0) return 0;
+    if (lySynced_) return lySrc_->startMs(i);
+    const uint32_t dur = durationMs_ != 0 ? durationMs_ : static_cast<uint32_t>(lyCount_) * 4000u;
+    return static_cast<uint32_t>(static_cast<uint64_t>(dur) * static_cast<uint64_t>(i) / static_cast<uint64_t>(lyCount_));
+  }
+
+  // Lays out line `index` into block b (words, rows, fonts, positions, sing times).
+  void kLayout(KBlock& b, int index) {
+    b.index = index;
+    b.n = 0;
+    b.text[0] = '\0';
+    if (index >= 0) {
+      char raw[kLyTextCap];
+      if (lySrc_->line(index, raw, sizeof raw)) displayText(raw, b.text, sizeof b.text);
+    }
+    b.t0 = kStart(index);
+    b.t1 = index + 1 < lyCount_ ? kStart(index + 1) : b.t0 + 4000u;
+    if (b.t1 <= b.t0) b.t1 = b.t0 + 1500u;
+    b.cx = static_cast<int16_t>(W_ / 2);
+    b.cy = static_cast<int16_t>(H_ * 46 / 100);
+    // words
+    const char* t = b.text;
+    const int len = static_cast<int>(strlen(t));
+    int i = 0;
+    while (i < len) {
+      while (i < len && t[i] == ' ') ++i;
+      if (i >= len) break;
+      int j = i;
+      while (j < len && t[j] != ' ') ++j;
+      if (b.n == kKMaxWords) {  // too many words: the rest joins the last one
+        b.w[b.n - 1].len = static_cast<uint8_t>(j - b.w[b.n - 1].start);
+      } else {
+        KWord& w = b.w[b.n++];
+        w.start = static_cast<uint8_t>(i);
+        w.len = static_cast<uint8_t>(j - i);
+      }
+      i = j;
+    }
+    b.gap = b.n == 0;
+    if (b.gap) return;
+    // sing times: the line's time split by word length (the last 10% left for the final word)
+    int total = 0;
+    for (int k = 0; k < b.n; ++k) total += b.w[k].len + 1;
+    int acc = 0;
+    for (int k = 0; k < b.n; ++k) {
+      b.w[k].at = static_cast<uint16_t>(acc * 900 / total);
+      acc += b.w[k].len + 1;
+    }
+    // rows
+    const int boxW = W_ - 28;
+    const int style = ((index % 3) + 3) % 3;  // 0 left stack, 1 centred, 2 key word
+    int rowFirst[kKMaxWords + 1], rowFont[kKMaxWords];
+    int rows = 0;
+    int key = -1;
+    if (style == 2 && b.n >= 3) {  // the longest word gets its own oversized row
+      int best = 0;
+      for (int k = 0; k < b.n; ++k)
+        if (b.w[k].len > best) {
+          best = b.w[k].len;
+          key = k;
+        }
+      if (best < 4) key = -1;
+    }
+    auto packRows = [&](int from, int to, int maxFont) {  // words [from, to) into rows
+      if (from >= to) return;
+      int chars = 0;
+      for (int k = from; k < to; ++k) chars += b.w[k].len + 1;
+      const int perRow = boxW / 19 > 6 ? boxW / 19 : 6;  // ~11 characters at 212 px
+      for (int want = (chars + perRow - 1) / perRow; want <= 8; ++want) {
+        int r0 = rows;
+        int target = (chars + want - 1) / want;
+        int rowChars = 0;
+        rowFirst[rows++] = from;
+        for (int k = from; k < to; ++k) {
+          const int c = b.w[k].len + 1;
+          if (rowChars > 0 && rowChars + c > target + target / 5 && rows - r0 < want) {
+            rowFirst[rows++] = k;
+            rowChars = 0;
+          }
+          rowChars += c;
+        }
+        rowFirst[rows] = to;
+        bool fits = true;  // pick the biggest font per row
+        for (int r = r0; r < rows; ++r) {
+          const char* rt = t + b.w[rowFirst[r]].start;
+          const KWord& last = b.w[rowFirst[r + 1] - 1];
+          const int rn = last.start + last.len - b.w[rowFirst[r]].start;
+          int f = maxFont;
+          while (f < kKFonts - 1 && (!kCovers(f, rt, rn) || kWidth(f, rt, rn) > boxW)) ++f;
+          rowFont[r] = f;
+          if (kWidth(f, rt, rn) > boxW) fits = false;
+        }
+        if (fits || want == 8 || rows - r0 >= kKMaxWords) return;
+        rows = r0;  // try more rows
+      }
+    };
+    int blockH = 0;
+    for (int base = 0; base < kKFonts; ++base) {  // smaller sizes until the block fits the screen
+      rows = 0;
+      const int m0 = base, m1 = base > 1 ? base : 1;
+      if (key >= 0) {
+        packRows(0, key, m1);
+        packRows(key, key + 1, m0);
+        packRows(key + 1, b.n, m1);
+      } else {
+        packRows(0, b.n, m0);
+      }
+      rowFirst[rows] = b.n;
+      blockH = 0;
+      for (int r = 0; r < rows; ++r) blockH += kRowH(rowFont[r]);
+      if (blockH <= H_ - 24) break;
+    }
+    // positions
+    int y = b.cy - blockH / 2;
+    if (y < 10) y = 10;
+    if (y + blockH > H_ - 6) y = H_ - 6 - blockH;
+    for (int r = 0; r < rows; ++r) {
+      const int f = rowFont[r];
+      lyLoadFontPtr(kFont(f));
+      const int space = lyBand_.textWidth("a a") - lyBand_.textWidth("aa");
+      int rowW = 0;
+      for (int k = rowFirst[r]; k < rowFirst[r + 1]; ++k) {
+        b.w[k].w = static_cast<int16_t>(kWidth(f, t + b.w[k].start, b.w[k].len));
+        rowW += b.w[k].w + (k > rowFirst[r] ? space : 0);
+      }
+      int x = style == 0 ? 14 : (W_ - rowW) / 2;
+      if (x < 2) x = 2;
+      // tight rows: Bold ascent includes accents, so pull the row up a little
+      const int yOff = f < 3 ? -(kFh_[f] - kRowH(f)) / 2 : 0;
+      for (int k = rowFirst[r]; k < rowFirst[r + 1]; ++k) {
+        b.w[k].font = static_cast<uint8_t>(f);
+        b.w[k].x = static_cast<int16_t>(x);
+        b.w[k].y = static_cast<int16_t>(y + yOff);
+        x += b.w[k].w + space;
+      }
+      y += kRowH(f);
+    }
+  }
+
+  // Everything to draw at `now` / playback position `pos`.
+  int kScene(uint32_t now, uint32_t pos, KDraw* out) {
+    int n = 0;
+    const uint32_t since = now - kChangeAt_;
+    // the outgoing block: shrinks (one font size down), drifts up, fades
+    if (kOldActive_) {
+      if (since >= kKOutMs) {
+        kOldActive_ = false;
+      } else if (!kOld_.gap) {
+        float p = static_cast<float>(since) / kKOutMs;
+        p = p * p * (3 - 2 * p);
+        for (int k = 0; k < kOld_.n; ++k) {
+          const KWord& w = kOld_.w[k];
+          int f = w.font;
+          if (p > 0.35f && f < kKFonts - 1) ++f;
+          const float sc = 1.0f - 0.3f * p;
+          const int ww = f == w.font ? w.w : w.w * kFh_[f] / kFh_[w.font];
+          const float mx = kOld_.cx + (w.x + w.w / 2.0f - kOld_.cx) * sc;
+          const float my = kOld_.cy + (w.y + kFh_[w.font] / 2.0f - kOld_.cy) * sc - 46.0f * p;
+          KDraw& d = out[n++];
+          d = {static_cast<int16_t>(mx - ww / 2.0f), static_cast<int16_t>(my - kFh_[f] / 2.0f), static_cast<int16_t>(ww),
+               static_cast<int16_t>(kFh_[f]), static_cast<uint8_t>(f),
+               static_cast<uint8_t>(kOld_.greyAtEnd[k] * (1.0f - p)), 1, static_cast<int8_t>(k)};
+        }
+      }
+    }
+    if (kCur_.index == -100) return n;
+    if (kCur_.gap) {  // breathing dots
+      for (int k = 0; k < 3; ++k) {
+        const float ph = ((now % 1600u) / 1600.0f - k / 6.0f) * 6.2832f;
+        const float pulse = 0.5f + 0.5f * cosf(ph);
+        float in = static_cast<float>(static_cast<int32_t>(since) - 120 - 60 * k) / kKPopMs;
+        in = in < 0 ? 0 : (in > 1 ? 1 : in);
+        const int r = 5 + static_cast<int>(3 * pulse + 0.5f);
+        KDraw& d = out[n++];
+        d = {static_cast<int16_t>(W_ / 2 - 30 + 30 * k - r), static_cast<int16_t>(kCur_.cy - r), static_cast<int16_t>(2 * r + 1),
+             static_cast<int16_t>(2 * r + 1), 0, static_cast<uint8_t>((70 + 185 * pulse) * in), 2, static_cast<int8_t>(k)};
+      }
+      return n;
+    }
+    // which word is being sung
+    const uint32_t lineMs = kCur_.t1 - kCur_.t0;
+    int sungLast = -1;
+    for (int k = 0; k < kCur_.n; ++k)
+      if (pos >= kCur_.t0 + static_cast<uint32_t>(static_cast<uint64_t>(lineMs) * kCur_.w[k].at / 1000u)) sungLast = k;
+    for (int k = 0; k < kCur_.n; ++k) {
+      const KWord& w = kCur_.w[k];
+      // cascade in
+      float q = static_cast<float>(static_cast<int32_t>(since) - 80 - static_cast<int32_t>(kKStaggerMs) * k) / kKPopMs;
+      if (q <= 0) continue;
+      q = q > 1 ? 1 : q;
+      float dy = 10.0f * (1.0f - easeOutBack(q));
+      // sung: pop (a little lift) and brighten
+      float grey = 72.0f;
+      if (k <= sungLast) {
+        const uint32_t at = kCur_.t0 + static_cast<uint32_t>(static_cast<uint64_t>(lineMs) * w.at / 1000u);
+        float s = static_cast<float>(pos - at) / kKPopMs;
+        s = s > 1 ? 1 : s;
+        dy -= 4.0f * sinf(3.1416f * s);
+        const float target = k == sungLast ? 255.0f : 200.0f;
+        grey = 72.0f + (target - 72.0f) * (k == sungLast ? s : 1.0f);
+      }
+      KDraw& d = out[n++];
+      d = {w.x, static_cast<int16_t>(w.y + dy), w.w, static_cast<int16_t>(kFh_[w.font]), w.font,
+           static_cast<uint8_t>(grey * q), 0, static_cast<int8_t>(k)};
+    }
+    return n;
+  }
+
+  // Draws rows [y0, y1) of the screen: black, then every item of the scene overlapping it.
+  void kDrawRows(int y0, int y1, const KDraw* items, int n) {
+    if (y0 < 0) y0 = 0;
+    if (y1 > H_) y1 = H_;
+    if (y1 <= y0 || lyBandW_ == 0) return;
+    char tmp[kLyTextCap];
+    tft_.startWrite();
+    for (int top = y0; top < y1; top += lyBandH_) {
+      waitDma();  // the previous strip may still be on its way to the panel (LovyanGFX DMA)
+      uint16_t* buf = spriteBuffer(lyBand_);
+      memset(buf, 0, static_cast<size_t>(lyBandW_) * lyBandH_ * 2);
+      lyBand_.setTextDatum(0);
+      for (int f = 0; f < kKFonts; ++f) {
+        for (int i = 0; i < n; ++i) {
+          const KDraw& d = items[i];
+          if (d.grey < 4 || d.y + d.h <= top || d.y >= top + lyBandH_) continue;
+          const uint16_t c = tft_.color565(d.grey, d.grey, d.grey);
+          if (d.block == 2) {
+            if (f == 0) lyBand_.fillCircle(d.x + d.w / 2, d.y + d.h / 2 - top, d.w / 2, c);
+            continue;
+          }
+          if (d.font != f) continue;
+          const KBlock& b = d.block == 0 ? kCur_ : kOld_;
+          const KWord& w = b.w[d.word];
+          memcpy(tmp, b.text + w.start, w.len);
+          tmp[w.len] = '\0';
+          lyLoadFontPtr(kFont(f));
+          lyBand_.setTextColor(c);
+          lyBand_.drawString(tmp, d.x, d.y - top);
+        }
+      }
+      lyBand_.pushSprite(0, top);
+    }
+    tft_.endWrite();
+  }
+
+  static bool kSame(const KDraw& a, const KDraw& b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.font == b.font && a.grey == b.grey;
+  }
+
+  void kUpdate(uint32_t now, uint32_t pos) {
+    if (lyBandW_ == 0 || lySrc_ == nullptr) return;
+    const MusicLinkLyricsInfo li = lySrc_->info();
+    if (li.version != lyVersion_ || kRelayout_) {
+      const bool had = lyCount_ > 0;
+      const bool has = lyReload();
+      if (had != has || !has) {
+        drawAll();
+        return;
+      }
+      if (kCur_.index != -100) kLayout(kCur_, kCur_.index);
+      kRelayout_ = false;
+      kFull_ = true;
+    }
+    if (lyCount_ == 0) return;
+    const int target = lyTarget(pos);
+    if (target != kCur_.index) {
+      if (kCur_.index != -100) {
+        kOld_ = kCur_;  // freeze its colours for the fade-out
+        const uint32_t lineMs = kOld_.t1 - kOld_.t0;
+        for (int k = 0; k < kOld_.n; ++k) {
+          const bool sung = pos >= kOld_.t0 + static_cast<uint32_t>(static_cast<uint64_t>(lineMs) * kOld_.w[k].at / 1000u);
+          kOld_.greyAtEnd[k] = sung || target > kOld_.index ? 200 : 72;
+        }
+        kOldActive_ = true;
+      }
+      kLayout(kCur_, target);
+      kChangeAt_ = now;
+    }
+    if (!kFull_ && now - kLastFrame_ < kKFrameMs) return;
+    kLastFrame_ = now;
+    KDraw scene[kKMaxDraw];
+    const int n = kScene(now, pos, scene);
+    // dirty rows: everything that moved / changed / appeared / disappeared
+    int y0 = H_, y1 = 0;
+    auto grow = [&](const KDraw& d) {
+      if (d.y < y0) y0 = d.y;
+      if (d.y + d.h > y1) y1 = d.y + d.h;
+    };
+    if (kFull_) {
+      y0 = 0;
+      y1 = H_;
+    } else {
+      for (int i = 0; i < n; ++i) {
+        const KDraw& d = scene[i];
+        bool same = false;
+        for (int j = 0; j < kPrevN_; ++j) {
+          const KDraw& p = kPrev_[j];
+          if (p.block == d.block && p.word == d.word && kSame(p, d)) {
+            same = true;
+            break;
+          }
+        }
+        if (!same) grow(d);
+      }
+      for (int j = 0; j < kPrevN_; ++j) {
+        const KDraw& p = kPrev_[j];
+        bool same = false;
+        for (int i = 0; i < n; ++i)
+          if (p.block == scene[i].block && p.word == scene[i].word && kSame(p, scene[i])) same = true;
+        if (!same) grow(p);
+      }
+    }
+    kFull_ = false;
+    if (y1 > y0) kDrawRows(y0, y1, scene, n);
+    memcpy(kPrev_, scene, sizeof(KDraw) * static_cast<size_t>(n));
+    kPrevN_ = n;
+  }
+
   // Full-screen lyrics mode: lyrics, or a centred message (title, artist, status).
   void drawLyricsScreen() {
     tft_.fillScreen(0);
     const bool lines = screen_ == Screen::NowPlaying && hasTrack_ && lyReload();
     lyMessage_ = !lines;
     if (lines) {
-      lyRenderBox(true);
+      kReset();  // the poster lyrics draw themselves from the next update()
       return;
     }
     const char* status = "";
@@ -1955,6 +2372,15 @@ class NowPlayingUI {
   float lyT_ = 0.0f;
   uint32_t lyAnimStart_ = 0, lyLastFrame_ = 0;
   bool lyMessage_ = false;
+  const uint8_t* lyFontPtr_ = nullptr;  // font loaded in lyBand_
+  int lyBandH_ = kLyBandH;
+  // poster lyrics
+  KBlock kCur_, kOld_;
+  KDraw kPrev_[kKMaxDraw] = {};
+  int kPrevN_ = 0;
+  uint32_t kChangeAt_ = 0, kLastFrame_ = 0;
+  bool kOldActive_ = false, kFull_ = true, kRelayout_ = false;
+  int kFh_[kKFonts] = {59, 44, 36, 26};
   bool fontsLoaded_ = false;
   bool spritesOk_ = false;
   bool showProgress_ = false;
