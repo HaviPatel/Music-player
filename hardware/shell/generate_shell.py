@@ -74,10 +74,14 @@ def cyl(x, y, d, z0, z1):
     return Manifold.cylinder(z1 - z0, d / 2, d / 2, SEG).translate([x, y, z0])
 
 
-def rounded_slab(z0, z1):
-    r = CORNER_R
-    cs = CrossSection.square([L - 2 * r, W - 2 * r]).translate([r, r]).offset(r, JoinType.Round, 2.0, SEG)
+def rounded_rect(x0, y0, x1, y1, r, z0, z1):
+    cs = CrossSection.square([x1 - x0 - 2 * r, y1 - y0 - 2 * r]).translate([x0 + r, y0 + r])
+    cs = cs.offset(r, JoinType.Round, 2.0, SEG)
     return Manifold.extrude(cs, z1 - z0).translate([0, 0, z0])
+
+
+def rounded_slab(z0, z1):
+    return rounded_rect(0, 0, L, W, CORNER_R, z0, z1)
 
 
 def build():
@@ -101,7 +105,9 @@ def build():
         pockets.append((ix0, iy0, ix0 + BTN, iy0 + BTN))
 
     # ---- tray ----
-    tray = rounded_slab(0, TRAY_H) - box(WALL, WALL, FLOOR, L - WALL, W - WALL, TRAY_H + 1)
+    # cavity corners concentric with the outside ones, so the corner walls stay WALL thick
+    tray = rounded_slab(0, TRAY_H) - rounded_rect(WALL, WALL, L - WALL, W - WALL,
+                                                  max(CORNER_R - WALL, 0.1), FLOOR, TRAY_H + 1)
     for hx, hy in holes:
         tray = tray + cyl(hx, hy, POST_D, FLOOR - 0.01, pcb_bottom)
     for hx, hy in holes:

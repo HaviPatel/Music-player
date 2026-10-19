@@ -98,8 +98,9 @@ def run(context):
             sk.sketchCurves.sketchCircles.addByCenterRadius(P(x, y), cm(d / 2))
             return extrude(sk, z0, z1, op, body)
 
-        def round_corners(body):
-            if CORNER_R <= 0:
+        def round_corners(body, inset=0.0, r=CORNER_R):
+            # fillets the vertical edges at the corners of the rectangle inset from the outline
+            if r <= 0:
                 return
             edges = adsk.core.ObjectCollection.create()
             for e in body.edges:
@@ -107,13 +108,13 @@ def run(context):
                 if isinstance(g, adsk.core.Line3D):
                     s, t = g.startPoint, g.endPoint
                     vertical = abs(s.x - t.x) < 1e-5 and abs(s.y - t.y) < 1e-5
-                    on_x = abs(s.x) < 1e-5 or abs(s.x - cm(L)) < 1e-5
-                    on_y = abs(s.y) < 1e-5 or abs(s.y - cm(W)) < 1e-5
+                    on_x = abs(s.x - cm(inset)) < 1e-5 or abs(s.x - cm(L - inset)) < 1e-5
+                    on_y = abs(s.y - cm(inset)) < 1e-5 or abs(s.y - cm(W - inset)) < 1e-5
                     if vertical and on_x and on_y:
                         edges.add(e)
             if edges.count:
                 fi = root.features.filletFeatures.createInput()
-                fi.addConstantRadiusEdgeSet(edges, adsk.core.ValueInput.createByReal(cm(CORNER_R)), True)
+                fi.addConstantRadiusEdgeSet(edges, adsk.core.ValueInput.createByReal(cm(r)), True)
                 root.features.filletFeatures.add(fi)
 
         # ================= TRAY =================
@@ -121,6 +122,9 @@ def run(context):
         tray.name = "Tray"
         round_corners(tray)
         box(WALL, WALL, FLOOR, L - WALL, W - WALL, TRAY_H, F.CutFeatureOperation, tray)
+        # round the cavity corners concentric with the outside ones, otherwise the sharp inner
+        # corner breaks through the rounded outer wall and leaves a slit in each corner
+        round_corners(tray, WALL, max(CORNER_R - WALL, 0.1))
 
         # display posts
         dx0 = (L - DISP_PCB_W) / 2
