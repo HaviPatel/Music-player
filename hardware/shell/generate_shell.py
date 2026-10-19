@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""MusicLink shell: tray + one-piece faceplate with flexure button tabs -> print-ready STLs.
+
+Same design as hardware/shell/MusicLinkShell.py (the Fusion 360 script), sized for fast printing
+on an Ender-3 V3 KE (0.4 nozzle, 0.5 mm lines, 0.25 mm layers): walls are whole line widths,
+floors/plates whole layers, no overhangs that need supports.
+
+  pip install manifold3d trimesh numpy matplotlib
+  python3 hardware/shell/generate_shell.py [outdir]
+
+Writes MusicLink_Tray.stl (floor down), MusicLink_Faceplate.stl (front face down, nubs up),
+MusicLink_Assembly.stl (check only) and a preview PNG. All sizes in mm.
+"""
+import math
+import os
+import sys
+
+import numpy as np
+from manifold3d import CrossSection, JoinType, Manifold
+import trimesh
+
+# ---------------- SETTINGS (mm) ----------------
+L = 62.0            # west-east
+W = 94.0            # north-south
+H = 10.0            # total thickness (tray + faceplate)
+FACE_T = 1.0        # faceplate (4 layers @ 0.25)
+WALL = 1.0          # tray side walls (2 lines @ 0.5)
+FLOOR = 1.0         # tray base (4 layers)
+CORNER_R = 3.0      # rounded outside corners
+
+DISP_PCB_W = 58.0   # display board long side (W-E)       <-- measure
+DISP_PCB_H = 37.0   # display board short side (N-S)
+DISP_T = 4.0        # board 1 + panel 3; glass top flush with faceplate top
+HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
+HOLE_INSET_X = 2.5  # hole centre from board left/right edge  <-- measure
+TOP_GAP = 0.5       # board to north inner wall
+POST_D = 4.5
+PILOT_D = 1.7       # M2
+GLASS_W = 43.0      # glass (W-E), measured
+GLASS_H = 33.0      # glass (N-S), measured
+GLASS_OFF_X = 0.0
+GLASS_OFF_Y = 0.0
+WINDOW_CLEAR = 0.3
+
+BTN = 12.2          # pocket inside (12 mm switch + 0.2)
+BTN_WALL_T = 1.0    # pocket walls, shared between pockets
+BTN_WALL_H = 5.0    # pocket wall height
+BTN_FROM_SOUTH = 6.0
+WIRE_SLOT_W = 2.5
+WIRE_SLOT_D = 3.0
+BTN_H = 5.0         # switch height without cap (base to top of stem)  <-- measure
+
+TAB_INSET = 0.5
+TAB_SLOT = 0.6      # > one line width so the gap stays open
+HINGE_EXT = 3.0
+NUB_D = 4.0
+NUB_GAP = 0.2
+
+USB_BELOW_DISP = 10.0
+USB_Z = 2.0         # above the floor
+USB_W = 9.5
+USB_H = 3.8
+# -----------------------------------------------
+
+SEG = 64
+TRAY_H = H - FACE_T
+
+
+def box(x0, y0, z0, x1, y1, z1):
+    return Manifold.cube([x1 - x0, y1 - y0, z1 - z0]).translate([x0, y0, z0])
+
+
+def cyl(x, y, d, z0, z1):
+    return Manifold.cylinder(z1 - z0, d / 2, d / 2, SEG).translate([x, y, z0])
+
+
+def rounded_slab(z0, z1):
+    r = CORNER_R
+    cs = CrossSection.square([L - 2 * r, W - 2 * r]).translate([r, r]).offset(r, JoinType.Round, 2.0, SEG)
+    return Manifold.extrude(cs, z1 - z0).translate([0, 0, z0])
+
+
+def build():
+    # display + pockets layout (shared by both parts)
+    dx0 = (L - DISP_PCB_W) / 2
+    dx1 = dx0 + DISP_PCB_W
+    dy1 = W - WALL - TOP_GAP
+    dy0 = dy1 - DISP_PCB_H
+    pcb_bottom = H - DISP_T
+    holes = [(dx0 + HOLE_INSET_X, dy0 + HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy0 + HOLE_INSET_Y),
+             (dx0 + HOLE_INSET_X, dy1 - HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy1 - HOLE_INSET_Y)]
+    n = 3
+    px0, py0 = WALL, WALL + BTN_FROM_SOUTH
+    pw = n * BTN + (n + 1) * BTN_WALL_T
+    ph = BTN + 2 * BTN_WALL_T
+    wall_top = FLOOR + BTN_WALL_H
+    pockets = []
+    for i in range(n):
+        ix0 = px0 + BTN_WALL_T + i * (BTN + BTN_WALL_T)
+        iy0 = py0 + BTN_WALL_T
+        pockets.append((ix0, iy0, ix0 + BTN, iy0 + BTN))
+
+    # ---- tray ----
+    tray = rounded_slab(0, TRAY_H) - box(WALL, WALL, FLOOR, L - WALL, W - WALL, TRAY_H + 1)
+    for hx, hy in holes:
+        tray = tray + cyl(hx, hy, POST_D, FLOOR - 0.01, pcb_bottom)
+    for hx, hy in holes:
+        tray = tray - cyl(hx, hy, PILOT_D, FLOOR + 0.6, pcb_bottom + 1)
+    tray = tray + box(px0 - 0.01, py0, FLOOR - 0.01, px0 + pw, py0 + ph, wall_top)
+    for ix0, iy0, ix1, iy1 in pockets:
+        tray = tray - box(ix0, iy0, FLOOR, ix1, iy1, wall_top + 1)
+        for f in (1 / 3, 2 / 3):
+            cx = ix0 + BTN * f
+            tray = tray - box(cx - WIRE_SLOT_W / 2, iy1 - 0.1, wall_top - WIRE_SLOT_D,
+                              cx + WIRE_SLOT_W / 2, py0 + ph + 0.1, wall_top + 1)
+    uy = dy0 - USB_BELOW_DISP
+    uz0 = FLOOR + USB_Z
+    tray = tray - box(L - WALL - 1, uy - USB_W / 2, uz0, L + 1, uy + USB_W / 2, uz0 + USB_H)
+
+    # ---- faceplate (assembled position) ----
+    face = rounded_slab(TRAY_H, H)
+    gcx, gcy = (dx0 + dx1) / 2 + GLASS_OFF_X, (dy0 + dy1) / 2 + GLASS_OFF_Y
+    gw, gh = GLASS_W / 2 + WINDOW_CLEAR, GLASS_H / 2 + WINDOW_CLEAR
+    face = face - box(gcx - gw, gcy - gh, TRAY_H - 1, gcx + gw, gcy + gh, H + 1)
+    s = TAB_SLOT
+    for ix0, iy0, ix1, iy1 in pockets:
+        tx0, tx1, ty0, ty1 = ix0 + TAB_INSET, ix1 - TAB_INSET, iy0 + TAB_INSET, iy1 + HINGE_EXT
+        face = face - box(tx0 - s, ty0 - s, TRAY_H - 1, tx0, ty1, H + 1)
+        face = face - box(tx1, ty0 - s, TRAY_H - 1, tx1 + s, ty1, H + 1)
+        face = face - box(tx0 - s, ty0 - s, TRAY_H - 1, tx1 + s, ty0, H + 1)
+    nub_len = TRAY_H - (FLOOR + BTN_H) - NUB_GAP
+    if nub_len >= 0.3:
+        for ix0, iy0, ix1, iy1 in pockets:
+            face = face + cyl((ix0 + ix1) / 2, (iy0 + iy1) / 2, NUB_D, TRAY_H - nub_len, TRAY_H + 0.01)
+
+    info = dict(under_display=pcb_bottom - FLOOR, side_room=dx0 - WALL, nub_len=nub_len,
+                usb_center_y=uy, usb_bottom=uz0, pockets_w=pw, free_right=(L - WALL) - (px0 + pw))
+    return tray, face, info
+
+
+def to_trimesh(m):
+    mesh = m.to_mesh()
+    return trimesh.Trimesh(vertices=np.asarray(mesh.vert_properties)[:, :3],
+                           faces=np.asarray(mesh.tri_verts), process=True)
+
+
+def preview(parts, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    fig = plt.figure(figsize=(14, 7), facecolor="white")
+    for k, (title, mesh, color) in enumerate(parts):
+        ax = fig.add_subplot(1, len(parts), k + 1, projection="3d")
+        tris = mesh.vertices[mesh.faces]
+        light = np.array([0.3, -0.5, 0.8]) / np.linalg.norm([0.3, -0.5, 0.8])
+        shade = 0.45 + 0.55 * np.clip(mesh.face_normals @ light, 0, 1)
+        base = np.array(matplotlib.colors.to_rgb(color))
+        pc = Poly3DCollection(tris, facecolors=np.clip(base[None, :] * shade[:, None], 0, 1), linewidths=0)
+        ax.add_collection3d(pc)
+        lo, hi = mesh.bounds
+        span = (hi - lo).max()
+        c = (lo + hi) / 2
+        ax.set_xlim(c[0] - span / 2, c[0] + span / 2)
+        ax.set_ylim(c[1] - span / 2, c[1] + span / 2)
+        ax.set_zlim(c[2] - span / 2, c[2] + span / 2)
+        ax.view_init(elev=55, azim=-60)
+        ax.set_axis_off()
+        ax.set_title(title, fontsize=13)
+    plt.tight_layout()
+    plt.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
+    os.makedirs(out, exist_ok=True)
+    tray, face, info = build()
+
+    tray_m = to_trimesh(tray)
+    # faceplate for printing: flip front-face-down (rotation, not a mirror), rest on z = 0
+    face_print = face.rotate([180, 0, 0])
+    face_print = face_print.translate([0, 0, -face_print.bounding_box()[2]])
+    face_m = to_trimesh(face_print)
+    asm_m = to_trimesh(tray + face.translate([0, 0, 0.0]))
+
+    tray_m.export(os.path.join(out, "MusicLink_Tray.stl"))
+    face_m.export(os.path.join(out, "MusicLink_Faceplate.stl"))
+    asm_m.export(os.path.join(out, "MusicLink_Assembly.stl"))
+
+    exploded = to_trimesh(tray + face.translate([0, 0, 14]))
+    preview([("Tray (print floor down)", tray_m, "#8a8f98"),
+             ("Faceplate (print face down)", face_m, "#9aa0a8"),
+             ("Assembled (faceplate lifted)", exploded, "#7d838c")],
+            os.path.join(out, "MusicLink_Shell_preview.png"))
+
+    fil_area = math.pi * (1.75 / 2) ** 2
+    for name, m in (("Tray", tray_m), ("Faceplate", face_m)):
+        vol = m.volume
+        print("%-9s watertight=%s  size=%s mm  volume=%.0f mm3  filament~%.2f m  %.1f g"
+              % (name, m.is_watertight, np.round(m.extents, 2), vol, vol / fil_area / 1000, vol * 1.24e-3))
+    for k, v in info.items():
+        print("%-14s %.2f" % (k, v))
+
+
+if __name__ == "__main__":
+    main()

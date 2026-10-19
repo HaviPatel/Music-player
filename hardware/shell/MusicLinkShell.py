@@ -1,0 +1,208 @@
+# MusicLink shell v2 — tray + one-piece faceplate with flexure button tabs
+# 62 (W-E) x 94 (N-S) x 10 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
+# Fusion 360: Utilities > Add-Ins > Scripts and Add-Ins > select > Run (in a NEW design)
+# All sizes in mm. Same design and numbers as generate_shell.py (which writes the STLs);
+# thicknesses are whole line widths / layers for fast printing (0.5 mm lines, 0.25 mm layers).
+
+import adsk.core, adsk.fusion, traceback
+
+# ---------------- SETTINGS (mm) ----------------
+L = 62.0            # west-east
+W = 94.0            # north-south
+H = 10.0            # total thickness (tray + faceplate)
+FACE_T = 1.0        # faceplate thickness (4 layers)
+WALL = 1.0          # tray side walls (2 lines)
+FLOOR = 1.0         # tray base (4 layers)
+CORNER_R = 3.0      # rounded outside corners (0 = sharp)
+
+# Display board (landscape) and its glass
+DISP_PCB_W = 58.0   # board long side (W-E)            <-- MEASURE
+DISP_PCB_H = 37.0   # board short side (N-S)
+DISP_T = 4.0        # board 1 mm + glass/panel 3 mm; glass top flush with faceplate top
+HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
+HOLE_INSET_X = 2.5  # hole centre from board left/right edge   <-- MEASURE
+TOP_GAP = 0.5       # board to north inner wall
+POST_D = 4.5        # screw post diameter
+PILOT_D = 1.7       # M2 pilot hole
+GLASS_W = 43.0      # glass width (W-E), measured
+GLASS_H = 33.0      # glass height (N-S), measured
+GLASS_OFF_X = 0.0   # glass centre offset from board centre (+ = east)
+GLASS_OFF_Y = 0.0   # glass centre offset from board centre (+ = north)
+WINDOW_CLEAR = 0.3  # gap around the glass in the faceplate window
+
+# Button pockets (bottom-left cluster)
+BTN = 12.2          # pocket inside size (12 mm switch + 0.2)
+BTN_WALL_T = 1.0    # pocket wall thickness (also the wall shared between pockets)
+BTN_WALL_H = 5.0    # pocket wall height
+BTN_FROM_SOUTH = 6.0  # gap from the south inner wall to the pockets
+WIRE_SLOT_W = 2.5   # U-shaped wire slots in each pocket's north wall
+WIRE_SLOT_D = 3.0   # slot depth from the top of the pocket wall
+BTN_H = 5.0         # switch height WITHOUT cap, from its base to the top of the stem <-- MEASURE
+
+# Faceplate press tabs
+TAB_INSET = 0.5     # tab edge inset from the pocket inside edge
+TAB_SLOT = 0.6      # gap cut around each tab (west, south, east)
+HINGE_EXT = 3.0     # tab extends this far north past the pocket (longer = softer press)
+NUB_D = 4.0         # nub diameter under each tab
+NUB_GAP = 0.2       # gap between nub and switch at rest
+
+# USB-C cutout, right (east) wall
+USB_BELOW_DISP = 10.0
+USB_Z = 2.0         # above the floor
+USB_W = 9.5
+USB_H = 3.8
+# -----------------------------------------------
+
+def run(context):
+    ui = None
+    try:
+        app = adsk.core.Application.get()
+        ui = app.userInterface
+        design = adsk.fusion.Design.cast(app.activeProduct)
+        root = design.rootComponent
+        ext = root.features.extrudeFeatures
+        F = adsk.fusion.FeatureOperations
+        TRAY_H = H - FACE_T
+
+        def cm(v):
+            return v / 10.0
+
+        def P(x, y):
+            return adsk.core.Point3D.create(cm(x), cm(y), 0)
+
+        def plane_at(z):
+            if abs(z) < 1e-6:
+                return root.xYConstructionPlane
+            pi = root.constructionPlanes.createInput()
+            pi.setByOffset(root.xYConstructionPlane, adsk.core.ValueInput.createByReal(cm(z)))
+            pl = root.constructionPlanes.add(pi)
+            pl.isLightBulbOn = False
+            return pl
+
+        def extrude(sk, z0, z1, op, body):
+            inp = ext.createInput(sk.profiles.item(0), op)
+            inp.setDistanceExtent(False, adsk.core.ValueInput.createByReal(cm(z1 - z0)))
+            if body is not None and op != F.NewBodyFeatureOperation:
+                inp.participantBodies = [body]
+            feat = ext.add(inp)
+            sk.isVisible = False
+            return feat
+
+        def box(x0, y0, z0, x1, y1, z1, op, body=None):
+            sk = root.sketches.add(plane_at(z0))
+            sk.sketchCurves.sketchLines.addTwoPointRectangle(P(x0, y0), P(x1, y1))
+            return extrude(sk, z0, z1, op, body)
+
+        def cyl(x, y, d, z0, z1, op, body=None):
+            sk = root.sketches.add(plane_at(z0))
+            sk.sketchCurves.sketchCircles.addByCenterRadius(P(x, y), cm(d / 2))
+            return extrude(sk, z0, z1, op, body)
+
+        def round_corners(body):
+            if CORNER_R <= 0:
+                return
+            edges = adsk.core.ObjectCollection.create()
+            for e in body.edges:
+                g = e.geometry
+                if isinstance(g, adsk.core.Line3D):
+                    s, t = g.startPoint, g.endPoint
+                    vertical = abs(s.x - t.x) < 1e-5 and abs(s.y - t.y) < 1e-5
+                    on_x = abs(s.x) < 1e-5 or abs(s.x - cm(L)) < 1e-5
+                    on_y = abs(s.y) < 1e-5 or abs(s.y - cm(W)) < 1e-5
+                    if vertical and on_x and on_y:
+                        edges.add(e)
+            if edges.count:
+                fi = root.features.filletFeatures.createInput()
+                fi.addConstantRadiusEdgeSet(edges, adsk.core.ValueInput.createByReal(cm(CORNER_R)), True)
+                root.features.filletFeatures.add(fi)
+
+        # ================= TRAY =================
+        tray = box(0, 0, 0, L, W, TRAY_H, F.NewBodyFeatureOperation).bodies.item(0)
+        tray.name = "Tray"
+        round_corners(tray)
+        box(WALL, WALL, FLOOR, L - WALL, W - WALL, TRAY_H, F.CutFeatureOperation, tray)
+
+        # display posts
+        dx0 = (L - DISP_PCB_W) / 2
+        dx1 = dx0 + DISP_PCB_W
+        dy1 = W - WALL - TOP_GAP
+        dy0 = dy1 - DISP_PCB_H
+        pcb_bottom = H - DISP_T
+        holes = [(dx0 + HOLE_INSET_X, dy0 + HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy0 + HOLE_INSET_Y),
+                 (dx0 + HOLE_INSET_X, dy1 - HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy1 - HOLE_INSET_Y)]
+        for (hx, hy) in holes:
+            cyl(hx, hy, POST_D, FLOOR, pcb_bottom, F.JoinFeatureOperation, tray)
+        for (hx, hy) in holes:
+            cyl(hx, hy, PILOT_D, FLOOR + 0.6, pcb_bottom, F.CutFeatureOperation, tray)
+
+        # button pockets: bottom-left, shared 1 mm walls
+        px0 = WALL
+        py0 = WALL + BTN_FROM_SOUTH
+        n = 3
+        pw = n * BTN + (n + 1) * BTN_WALL_T
+        ph = BTN + 2 * BTN_WALL_T
+        wall_top = FLOOR + BTN_WALL_H
+        box(px0, py0, FLOOR, px0 + pw, py0 + ph, wall_top, F.JoinFeatureOperation, tray)
+        pockets = []
+        for i in range(n):
+            ix0 = px0 + BTN_WALL_T + i * (BTN + BTN_WALL_T)
+            iy0 = py0 + BTN_WALL_T
+            pockets.append((ix0, iy0, ix0 + BTN, iy0 + BTN))
+            box(ix0, iy0, FLOOR, ix0 + BTN, iy0 + BTN, wall_top + 0.1, F.CutFeatureOperation, tray)
+            # two U-shaped wire slots in the north wall
+            ny0 = iy0 + BTN - 0.1
+            ny1 = py0 + ph + 0.1
+            for f in (1.0 / 3.0, 2.0 / 3.0):
+                cx = ix0 + BTN * f
+                box(cx - WIRE_SLOT_W / 2, ny0, wall_top - WIRE_SLOT_D, cx + WIRE_SLOT_W / 2, ny1,
+                    wall_top + 0.1, F.CutFeatureOperation, tray)
+
+        # USB-C cutout
+        uy = dy0 - USB_BELOW_DISP
+        uz0 = FLOOR + USB_Z
+        box(L - WALL - 1.0, uy - USB_W / 2, uz0, L + 1.0, uy + USB_W / 2, uz0 + USB_H,
+            F.CutFeatureOperation, tray)
+
+        # ================= FACEPLATE =================
+        face = box(0, 0, TRAY_H, L, W, H, F.NewBodyFeatureOperation).bodies.item(0)
+        face.name = "Faceplate"
+        round_corners(face)
+
+        # display window
+        gcx = (dx0 + dx1) / 2 + GLASS_OFF_X
+        gcy = (dy0 + dy1) / 2 + GLASS_OFF_Y
+        gw = GLASS_W / 2 + WINDOW_CLEAR
+        gh = GLASS_H / 2 + WINDOW_CLEAR
+        box(gcx - gw, gcy - gh, TRAY_H - 0.1, gcx + gw, gcy + gh, H + 0.1, F.CutFeatureOperation, face)
+
+        # press tabs: U-shaped gap (west, south, east), hinged on the north
+        for (ix0, iy0, ix1, iy1) in pockets:
+            tx0, tx1 = ix0 + TAB_INSET, ix1 - TAB_INSET
+            ty0, ty1 = iy0 + TAB_INSET, iy1 + HINGE_EXT
+            s = TAB_SLOT
+            box(tx0 - s, ty0 - s, TRAY_H - 0.1, tx0, ty1, H + 0.1, F.CutFeatureOperation, face)      # west
+            box(tx1, ty0 - s, TRAY_H - 0.1, tx1 + s, ty1, H + 0.1, F.CutFeatureOperation, face)      # east
+            box(tx0 - s, ty0 - s, TRAY_H - 0.1, tx1 + s, ty0, H + 0.1, F.CutFeatureOperation, face)  # south
+
+        # nubs under the tabs
+        nub_len = TRAY_H - (FLOOR + BTN_H) - NUB_GAP
+        nub_note = "Nub length: %.1f mm" % nub_len
+        if nub_len >= 0.3:
+            for (ix0, iy0, ix1, iy1) in pockets:
+                cyl((ix0 + ix1) / 2, (iy0 + iy1) / 2, NUB_D, TRAY_H - nub_len, TRAY_H,
+                    F.JoinFeatureOperation, face)
+        else:
+            nub_note = ("NO NUBS: switches are too tall (%.1f mm, max %.1f mm).\n"
+                        "Remove the caps or use shorter switches, then set BTN_H."
+                        % (BTN_H, TRAY_H - FLOOR - NUB_GAP - 0.3))
+
+        ui.messageBox(
+            "Created 'Tray' + 'Faceplate' (%.0f x %.0f x %.0f mm)\n"
+            "Space under display: %.1f mm\n"
+            "Room beside display board: %.1f mm each side\n"
+            "Buttons block: %.1f mm wide, free space to its right: %.1f mm\n"
+            "USB-C centre: %.1f mm up from the south edge\n%s"
+            % (L, W, H, pcb_bottom - FLOOR, dx0 - WALL, pw, (L - WALL) - (px0 + pw), uy, nub_note))
+    except:
+        if ui:
+            ui.messageBox("Failed:\n{}".format(traceback.format_exc()))
