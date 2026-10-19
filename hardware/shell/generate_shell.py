@@ -20,7 +20,6 @@ from manifold3d import CrossSection, JoinType, Manifold
 import trimesh
 
 # ---------------- SETTINGS (mm) ----------------
-L = 62.0            # west-east
 W = 94.0            # north-south
 H = 10.0            # total thickness (tray + faceplate)
 FACE_T = 1.0        # faceplate (4 layers @ 0.25)
@@ -28,11 +27,14 @@ WALL = 1.0          # tray side walls (2 lines @ 0.5)
 FLOOR = 1.0         # tray base (4 layers)
 CORNER_R = 3.0      # rounded outside corners
 
-DISP_PCB_W = 58.0   # display board long side (W-E)       <-- measure
+DISP_PCB_W = 62.0   # display board long side (W-E), measured
 DISP_PCB_H = 37.0   # display board short side (N-S)
+PCB_CLEAR = 0.2     # gap each side between board and wall (0 = inside exactly DISP_PCB_W)
+L = DISP_PCB_W + 2 * PCB_CLEAR + 2 * WALL   # west-east, follows the board (64.4)
 DISP_T = 4.0        # board 1 + panel 3; glass top flush with faceplate top
 HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
-HOLE_INSET_X = 2.5  # hole centre from board left/right edge  <-- measure
+HOLE_SPAN_X = 60.5  # hole centres apart along the long side, measured
+HOLE_INSET_X = (DISP_PCB_W - HOLE_SPAN_X) / 2
 TOP_GAP = 0.5       # board to north inner wall
 POST_D = 4.5
 PILOT_D = 1.7       # M2
@@ -106,10 +108,10 @@ def build():
 
     # ---- tray ----
     # cavity corners concentric with the outside ones, so the corner walls stay WALL thick
-    tray = rounded_slab(0, TRAY_H) - rounded_rect(WALL, WALL, L - WALL, W - WALL,
-                                                  max(CORNER_R - WALL, 0.1), FLOOR, TRAY_H + 1)
-    for hx, hy in holes:
-        tray = tray + cyl(hx, hy, POST_D, FLOOR - 0.01, pcb_bottom)
+    cavity = rounded_rect(WALL, WALL, L - WALL, W - WALL, max(CORNER_R - WALL, 0.1), FLOOR - 0.02, TRAY_H + 1)
+    tray = rounded_slab(0, TRAY_H) - cavity
+    for hx, hy in holes:  # posts near the walls fuse into them, clipped so they never poke outside
+        tray = tray + (cyl(hx, hy, POST_D, FLOOR - 0.01, pcb_bottom) ^ cavity)
     for hx, hy in holes:
         tray = tray - cyl(hx, hy, PILOT_D, FLOOR + 0.6, pcb_bottom + 1)
     tray = tray + box(px0 - 0.01, py0, FLOOR - 0.01, px0 + pw, py0 + ph, wall_top)

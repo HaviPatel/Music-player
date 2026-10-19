@@ -7,7 +7,6 @@
 import adsk.core, adsk.fusion, traceback
 
 # ---------------- SETTINGS (mm) ----------------
-L = 62.0            # west-east
 W = 94.0            # north-south
 H = 10.0            # total thickness (tray + faceplate)
 FACE_T = 1.0        # faceplate thickness (4 layers)
@@ -16,11 +15,14 @@ FLOOR = 1.0         # tray base (4 layers)
 CORNER_R = 3.0      # rounded outside corners (0 = sharp)
 
 # Display board (landscape) and its glass
-DISP_PCB_W = 58.0   # board long side (W-E)            <-- MEASURE
+DISP_PCB_W = 62.0   # board long side (W-E), measured
 DISP_PCB_H = 37.0   # board short side (N-S)
+PCB_CLEAR = 0.2     # gap each side between board and wall (0 = inside exactly DISP_PCB_W)
+L = DISP_PCB_W + 2 * PCB_CLEAR + 2 * WALL   # west-east, follows the board (64.4)
 DISP_T = 4.0        # board 1 mm + glass/panel 3 mm; glass top flush with faceplate top
 HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
-HOLE_INSET_X = 2.5  # hole centre from board left/right edge   <-- MEASURE
+HOLE_SPAN_X = 60.5  # hole centres apart along the long side, measured
+HOLE_INSET_X = (DISP_PCB_W - HOLE_SPAN_X) / 2
 TOP_GAP = 0.5       # board to north inner wall
 POST_D = 4.5        # screw post diameter
 PILOT_D = 1.7       # M2 pilot hole
@@ -134,8 +136,25 @@ def run(context):
         pcb_bottom = H - DISP_T
         holes = [(dx0 + HOLE_INSET_X, dy0 + HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy0 + HOLE_INSET_Y),
                  (dx0 + HOLE_INSET_X, dy1 - HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy1 - HOLE_INSET_Y)]
+        # posts sit close to the walls: clip each one to the cavity so it fuses into the wall
+        # but never pokes through the outside
+        cav = box(WALL, WALL, FLOOR, L - WALL, W - WALL, pcb_bottom, F.NewBodyFeatureOperation).bodies.item(0)
+        round_corners(cav, WALL, max(CORNER_R - WALL, 0.1))
+        combines = root.features.combineFeatures
         for (hx, hy) in holes:
-            cyl(hx, hy, POST_D, FLOOR, pcb_bottom, F.JoinFeatureOperation, tray)
+            post = cyl(hx, hy, POST_D, FLOOR, pcb_bottom, F.NewBodyFeatureOperation).bodies.item(0)
+            tools = adsk.core.ObjectCollection.create()
+            tools.add(cav)
+            ci = combines.createInput(post, tools)
+            ci.operation = F.IntersectFeatureOperation
+            ci.isKeepToolBodies = True
+            combines.add(ci)
+            tools = adsk.core.ObjectCollection.create()
+            tools.add(post)
+            ci = combines.createInput(tray, tools)
+            ci.operation = F.JoinFeatureOperation
+            combines.add(ci)
+        root.features.removeFeatures.add(cav)
         for (hx, hy) in holes:
             cyl(hx, hy, PILOT_D, FLOOR + 0.6, pcb_bottom, F.CutFeatureOperation, tray)
 
