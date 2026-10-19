@@ -14,9 +14,12 @@ data class LyricsQuery(val title: String, val artist: String, val album: String,
         get() = listOf(artist, title, album).joinToString("\u0001") { it.trim().lowercase() } + "\u0001$durationSec"
 }
 
-/** Lyrics as found (or not): empty [lines] = no lyrics for this track. */
-data class LyricsBody(val synced: Boolean, val lines: List<LyricLine>) {
+/** Lyrics as found (or not): empty [lines] = no lyrics for this track. [converted] = romanized by us. */
+data class LyricsBody(val synced: Boolean, val lines: List<LyricLine>, val converted: Boolean = false) {
     val found: Boolean get() = lines.isNotEmpty()
+
+    /** Mostly Latin letters (what the ESP32 fonts can draw); true for lyrics without letters. */
+    val isLatin: Boolean get() = Scripts.dominant(lines.map { it.text }).let { it == Script.LATIN || it == Script.NONE }
 
     companion object {
         val NONE = LyricsBody(synced = false, lines = emptyList())
@@ -69,18 +72,25 @@ object LrcLib {
 
     /**
      * Best search result for [durationSec]: among results with lyrics (within
-     * [DURATION_TOLERANCE_SEC] when the duration is known), synced first, then closest duration.
+     * [DURATION_TOLERANCE_SEC] when the duration is known), Latin-script first (the ESP32 fonts
+     * can't draw Devanagari or Urdu), then synced, then closest duration.
      */
     fun pickBest(results: List<Record>, durationSec: Long): LyricsBody {
         val candidates = results
-            .filter { it.body.found }
-            .filter { durationSec <= 0 || abs(it.duration - durationSec) <= DURATION_TOLERANCE_SEC }
+            .map { it to it.body }
+            .filter { (_, body) -> body.found }
+            .filter { (record, _) -> durationSec <= 0 || abs(record.duration - durationSec) <= DURATION_TOLERANCE_SEC }
         val best = candidates.minWithOrNull(
-            compareBy<Record> { if (it.body.synced) 0 else 1 }
-                .thenBy { if (durationSec > 0) abs(it.duration - durationSec) else 0.0 },
+            compareBy<Pair<Record, LyricsBody>> { (_, body) -> if (body.isLatin) 0 else 1 }
+                .thenBy { (_, body) -> if (body.synced) 0 else 1 }
+                .thenBy { (record, _) -> if (durationSec > 0) abs(record.duration - durationSec) else 0.0 },
         )
-        return best?.body ?: LyricsBody.NONE
+        return best?.second ?: LyricsBody.NONE
     }
+
+    /** A Latin-script search result within the duration tolerance, if any (used when the exact match isn't Latin). */
+    fun pickLatin(results: List<Record>, durationSec: Long): LyricsBody? =
+        pickBest(results, durationSec).takeIf { it.found && it.isLatin }
 
     /** Whole seconds for LRCLIB's `duration` parameter. */
     fun durationSec(durationMs: Long): Long = if (durationMs <= 0) 0 else (durationMs / 1000.0).roundToLong()

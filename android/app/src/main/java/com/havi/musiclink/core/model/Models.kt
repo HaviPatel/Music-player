@@ -173,7 +173,17 @@ enum class ArtQuality(val jpegQuality: Int) {
 }
 
 /** Lyrics lookup state for the current track (shown in the app). */
-enum class LyricsStatus { UNKNOWN, LOADING, SYNCED, UNSYNCED, NONE, OFF }
+enum class LyricsStatus {
+    UNKNOWN,
+    LOADING,
+    SYNCED,
+    UNSYNCED,
+    NONE,
+    OFF,
+
+    /** Found in Hindi/Urdu script and romanized for the ESP32's Latin fonts. */
+    CONVERTED,
+}
 
 data class AppSettings(
     val onboardingComplete: Boolean = false,

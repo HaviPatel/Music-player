@@ -271,6 +271,7 @@ private fun PermissionStatusRow(
 private fun lyricsStatusText(status: LyricsStatus): String? = when (status) {
     LyricsStatus.SYNCED -> stringResource(R.string.settings_lyrics_synced)
     LyricsStatus.UNSYNCED -> stringResource(R.string.settings_lyrics_plain)
+    LyricsStatus.CONVERTED -> stringResource(R.string.core_lyrics_romanized)
     LyricsStatus.NONE -> stringResource(R.string.settings_lyrics_not_found)
     LyricsStatus.LOADING -> stringResource(R.string.settings_lyrics_searching)
     LyricsStatus.UNKNOWN, LyricsStatus.OFF -> null

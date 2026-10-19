@@ -12,4 +12,7 @@
     <string name="core_notification_track">%1$s · %2$s</string>
     <string name="core_notification_nothing_playing">Nothing playing</string>
     <string name="core_notification_action_disconnect">Disconnect</string>
+
+    <!-- Lyrics status beside the Lyrics switch (Settings) when Hindi/Urdu lyrics were converted. -->
+    <string name="core_lyrics_romanized">Romanized</string>
 </resources>

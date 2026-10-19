@@ -38,6 +38,7 @@ internal class LyricsService(
     private val log: CoreLog,
     nowPlaying: StateFlow<NowPlaying?>,
     settings: StateFlow<AppSettings>,
+    private val transliteration: Transliteration = IcuTransliteration(),
 ) {
     private data class Request(val trackId: Long, val query: LyricsQuery)
 
@@ -52,7 +53,8 @@ internal class LyricsService(
     private val memory = object : LinkedHashMap<String, LyricsBody>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsBody>?): Boolean = size > MEMORY_ENTRIES
     }
-    private val diskDir = File(context.applicationContext.filesDir, "lyrics")
+    // "lyrics2": entries are stored after romanization / the glyph guard (v1 stored raw text).
+    private val diskDir = File(context.applicationContext.filesDir, "lyrics2")
 
     init {
         val requests = nowPlaying.map { np ->
@@ -84,7 +86,7 @@ internal class LyricsService(
         setState(null, LyricsStatus.LOADING)
         delay(LOOKUP_DEBOUNCE_MS) // skipping through tracks: only look up the one that stays
         val body = withContext(Dispatchers.IO) {
-            readDisk(key) ?: fetch(request.query)?.also { writeDisk(key, it) }
+            readDisk(key) ?: fetch(request.query)?.let { Romanizer.prepare(it, transliteration) }?.also { writeDisk(key, it) }
         }
         if (body == null) {
             // Offline or LRCLIB trouble: tell the device "none" for now, but don't remember it.
@@ -92,7 +94,8 @@ internal class LyricsService(
             return
         }
         synchronized(memory) { memory[key] = body }
-        val kind = if (!body.found) "none" else if (body.synced) "synced" else "unsynced"
+        val kind = (if (!body.found) "none" else if (body.synced) "synced" else "unsynced") +
+            if (body.converted) ", romanized" else ""
         log.i(TAG, "Lyrics for “${request.query.title}”: $kind (${body.lines.size} lines)")
         publish(request, body)
     }
@@ -101,6 +104,7 @@ internal class LyricsService(
         _current.value = request?.let { TrackLyrics(it.trackId, body.synced, body.lines) }
         _status.value = when {
             !body.found -> LyricsStatus.NONE
+            body.converted -> LyricsStatus.CONVERTED
             body.synced -> LyricsStatus.SYNCED
             else -> LyricsStatus.UNSYNCED
         }
@@ -119,22 +123,36 @@ internal class LyricsService(
         data object Failed : Http
     }
 
-    /** The lyrics, [LyricsBody.NONE] if LRCLIB has none, or null when the lookup failed. */
+    /**
+     * The lyrics as LRCLIB has them, [LyricsBody.NONE] if it has none, or null when the lookup
+     * failed. An exact match in another script (Hindi/Urdu) is kept only if search has no
+     * Latin-script version of the same recording.
+     */
     private fun fetch(query: LyricsQuery): LyricsBody? {
+        var exact: LyricsBody? = null
         LrcLib.getUrl(query)?.let { url ->
             when (val response = get(url)) {
                 is Http.Ok -> {
                     val record = parseOrNull { LrcLib.parseRecord(response.body) }
-                    if (record != null && (record.instrumental || record.body.found)) return record.body
+                    if (record != null && record.instrumental) return LyricsBody.NONE
+                    val body = record?.body
+                    if (body != null && body.found) {
+                        if (body.isLatin) return body
+                        exact = body
+                    }
                 }
                 Http.NotFound -> Unit
                 Http.Failed -> return null
             }
         }
+        val found = exact
         return when (val response = get(LrcLib.searchUrl(query))) {
-            is Http.Ok -> parseOrNull { LrcLib.pickBest(LrcLib.parseSearch(response.body), query.durationSec) }
-            Http.NotFound -> LyricsBody.NONE
-            Http.Failed -> null
+            is Http.Ok -> parseOrNull {
+                val results = LrcLib.parseSearch(response.body)
+                if (found != null) LrcLib.pickLatin(results, query.durationSec) ?: found else LrcLib.pickBest(results, query.durationSec)
+            } ?: found
+            Http.NotFound -> found ?: LyricsBody.NONE
+            Http.Failed -> found
         }
     }
 
@@ -178,7 +196,7 @@ internal class LyricsService(
     }
 
     // ---- disk cache: one small text file per track -------------------------------------------
-    // Line 1: "SYNCED|PLAIN|NONE <savedAtMillis>"; then one "startMs<TAB>text" per lyric line.
+    // Line 1: "SYNCED|PLAIN|NONE <savedAtMillis> [R]" (R = romanized); then "startMs<TAB>text" per line.
 
     private fun fileFor(key: String): File {
         val digest = MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8))
@@ -193,10 +211,12 @@ internal class LyricsService(
             val lines = file.readLines(Charsets.UTF_8)
             val header = lines.firstOrNull()?.split(' ').orEmpty()
             val savedAt = header.getOrNull(1)?.toLongOrNull() ?: 0L
+            val converted = header.getOrNull(2) == "R"
             when (header.firstOrNull()) {
                 "NONE" -> if (System.currentTimeMillis() - savedAt < NONE_TTL_MS) LyricsBody.NONE else null
                 "SYNCED", "PLAIN" -> LyricsBody(
                     synced = header[0] == "SYNCED",
+                    converted = converted,
                     lines = lines.drop(1).map { line ->
                         val tab = line.indexOf('\t')
                         LyricLine(line.substring(0, tab).toLong(), line.substring(tab + 1))
@@ -216,7 +236,9 @@ internal class LyricsService(
             diskDir.mkdirs()
             val kind = if (!body.found) "NONE" else if (body.synced) "SYNCED" else "PLAIN"
             val text = buildString {
-                append(kind).append(' ').append(System.currentTimeMillis()).append('\n')
+                append(kind).append(' ').append(System.currentTimeMillis())
+                if (body.converted) append(" R")
+                append('\n')
                 for (line in body.lines) {
                     append(line.startMs).append('\t').append(line.text.replace('\n', ' ').replace('\r', ' ')).append('\n')
                 }
