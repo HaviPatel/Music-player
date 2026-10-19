@@ -50,9 +50,9 @@ WIRE_SLOT_W = 2.5
 WIRE_SLOT_D = 3.0
 BTN_H = 5.0         # switch height without cap (base to top of stem)  <-- measure
 
-TAB_INSET = 0.5
-TAB_SLOT = 0.6      # > one line width so the gap stays open
-HINGE_EXT = 3.0
+TAB_SLOT = 0.6      # slit between keys (> one line width so the gap stays open)
+HINGE_EXT = 3.0     # keys hinge this far north of the pockets (longer = softer press)
+KEY_RELIEF = 0.8    # tray rim lowered under the keys' free south/west edges (travel)
 NUB_D = 4.0
 NUB_GAP = 0.2
 
@@ -123,17 +123,22 @@ def build():
     uz0 = FLOOR + USB_Z
     tray = tray - box(L - WALL - 1, uy - USB_W / 2, uz0, L + 1, uy + USB_W / 2, uz0 + USB_H)
 
+    # keys: three long cantilevers hinged on the north, separated by single slits centred on the
+    # pocket walls, free along the faceplate's south edge (key 1 also along the west edge)
+    hinge_y = pockets[0][3] + HINGE_EXT
+    slits = [WALL + BTN_WALL_T / 2 + i * (BTN + BTN_WALL_T) for i in (1, 2, 3)]
+    keys_x1 = slits[-1] + TAB_SLOT / 2
+    # lower the tray rim under the keys' free edges so they can move
+    tray = tray - box(-1, -1, TRAY_H - KEY_RELIEF, keys_x1, WALL + 0.01, TRAY_H + 1)   # south rim
+    tray = tray - box(-1, -1, TRAY_H - KEY_RELIEF, WALL + 0.01, hinge_y, TRAY_H + 1)   # west rim
+
     # ---- faceplate (assembled position) ----
     face = rounded_slab(TRAY_H, H)
     gcx, gcy = (dx0 + dx1) / 2 + GLASS_OFF_X, (dy0 + dy1) / 2 + GLASS_OFF_Y
     gw, gh = GLASS_W / 2 + WINDOW_CLEAR, GLASS_H / 2 + WINDOW_CLEAR
     face = face - box(gcx - gw, gcy - gh, TRAY_H - 1, gcx + gw, gcy + gh, H + 1)
-    s = TAB_SLOT
-    for ix0, iy0, ix1, iy1 in pockets:
-        tx0, tx1, ty0, ty1 = ix0 + TAB_INSET, ix1 - TAB_INSET, iy0 + TAB_INSET, iy1 + HINGE_EXT
-        face = face - box(tx0 - s, ty0 - s, TRAY_H - 1, tx0, ty1, H + 1)
-        face = face - box(tx1, ty0 - s, TRAY_H - 1, tx1 + s, ty1, H + 1)
-        face = face - box(tx0 - s, ty0 - s, TRAY_H - 1, tx1 + s, ty0, H + 1)
+    for sx in slits:
+        face = face - box(sx - TAB_SLOT / 2, -1, TRAY_H - 1, sx + TAB_SLOT / 2, hinge_y, H + 1)
     nub_len = TRAY_H - (FLOOR + BTN_H) - NUB_GAP
     if nub_len >= 0.3:
         for ix0, iy0, ix1, iy1 in pockets:

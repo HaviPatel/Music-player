@@ -39,10 +39,10 @@ WIRE_SLOT_W = 2.5   # U-shaped wire slots in each pocket's north wall
 WIRE_SLOT_D = 3.0   # slot depth from the top of the pocket wall
 BTN_H = 5.0         # switch height WITHOUT cap, from its base to the top of the stem <-- MEASURE
 
-# Faceplate press tabs
-TAB_INSET = 0.5     # tab edge inset from the pocket inside edge
-TAB_SLOT = 0.6      # gap cut around each tab (west, south, east)
-HINGE_EXT = 3.0     # tab extends this far north past the pocket (longer = softer press)
+# Faceplate keys: three long keys hinged on the north, free along the south edge
+TAB_SLOT = 0.6      # single slit between keys
+HINGE_EXT = 3.0     # keys hinge this far north past the pockets (longer = softer press)
+KEY_RELIEF = 0.8    # tray rim lowered under the keys' free south/west edges (travel)
 NUB_D = 4.0         # nub diameter under each tab
 NUB_GAP = 0.2       # gap between nub and switch at rest
 
@@ -167,6 +167,16 @@ def run(context):
         box(L - WALL - 1.0, uy - USB_W / 2, uz0, L + 1.0, uy + USB_W / 2, uz0 + USB_H,
             F.CutFeatureOperation, tray)
 
+        # keys: single slits centred on the pocket walls, running out through the south edge
+        hinge_y = pockets[0][3] + HINGE_EXT
+        slits = [WALL + BTN_WALL_T / 2 + i * (BTN + BTN_WALL_T) for i in (1, 2, 3)]
+        keys_x1 = slits[-1] + TAB_SLOT / 2
+        # lower the tray rim under the keys' free edges so they can move
+        box(-1.0, -1.0, TRAY_H - KEY_RELIEF, keys_x1, WALL + 0.01, TRAY_H + 0.1,
+            F.CutFeatureOperation, tray)   # south rim
+        box(-1.0, -1.0, TRAY_H - KEY_RELIEF, WALL + 0.01, hinge_y, TRAY_H + 0.1,
+            F.CutFeatureOperation, tray)   # west rim
+
         # ================= FACEPLATE =================
         face = box(0, 0, TRAY_H, L, W, H, F.NewBodyFeatureOperation).bodies.item(0)
         face.name = "Faceplate"
@@ -179,14 +189,10 @@ def run(context):
         gh = GLASS_H / 2 + WINDOW_CLEAR
         box(gcx - gw, gcy - gh, TRAY_H - 0.1, gcx + gw, gcy + gh, H + 0.1, F.CutFeatureOperation, face)
 
-        # press tabs: U-shaped gap (west, south, east), hinged on the north
-        for (ix0, iy0, ix1, iy1) in pockets:
-            tx0, tx1 = ix0 + TAB_INSET, ix1 - TAB_INSET
-            ty0, ty1 = iy0 + TAB_INSET, iy1 + HINGE_EXT
-            s = TAB_SLOT
-            box(tx0 - s, ty0 - s, TRAY_H - 0.1, tx0, ty1, H + 0.1, F.CutFeatureOperation, face)      # west
-            box(tx1, ty0 - s, TRAY_H - 0.1, tx1 + s, ty1, H + 0.1, F.CutFeatureOperation, face)      # east
-            box(tx0 - s, ty0 - s, TRAY_H - 0.1, tx1 + s, ty0, H + 0.1, F.CutFeatureOperation, face)  # south
+        # keys: one slit between neighbours (and east of key 3), from the hinge out through the south edge
+        for sx in slits:
+            box(sx - TAB_SLOT / 2, -1.0, TRAY_H - 0.1, sx + TAB_SLOT / 2, hinge_y, H + 0.1,
+                F.CutFeatureOperation, face)
 
         # nubs under the tabs
         nub_len = TRAY_H - (FLOOR + BTN_H) - NUB_GAP
