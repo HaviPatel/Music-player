@@ -21,7 +21,7 @@ import trimesh
 
 # ---------------- SETTINGS (mm) ----------------
 W = 94.0            # north-south
-H = 10.0            # total thickness (tray + faceplate)
+H = 12.0            # total thickness (tray + faceplate): 7 mm under the display board
 FACE_T = 1.0        # faceplate (4 layers @ 0.25)
 WALL = 1.0          # tray side walls (2 lines @ 0.5)
 FLOOR = 1.0         # tray base (4 layers)

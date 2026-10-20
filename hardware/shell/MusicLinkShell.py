@@ -1,5 +1,5 @@
 # MusicLink shell v2 — tray + one-piece faceplate with flexure button tabs
-# 62 (W-E) x 94 (N-S) x 10 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
+# 64.4 (W-E) x 94 (N-S) x 12 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
 # Fusion 360: Utilities > Add-Ins > Scripts and Add-Ins > select > Run (in a NEW design)
 # All sizes in mm. Same design and numbers as generate_shell.py (which writes the STLs);
 # thicknesses are whole line widths / layers for fast printing (0.5 mm lines, 0.25 mm layers).
@@ -8,7 +8,7 @@ import adsk.core, adsk.fusion, traceback
 
 # ---------------- SETTINGS (mm) ----------------
 W = 94.0            # north-south
-H = 10.0            # total thickness (tray + faceplate)
+H = 12.0            # total thickness (tray + faceplate): 7 mm under the display board
 FACE_T = 1.0        # faceplate thickness (4 layers)
 WALL = 1.0          # tray side walls (2 lines)
 FLOOR = 1.0         # tray base (4 layers)
