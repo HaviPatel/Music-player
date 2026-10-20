@@ -1,5 +1,5 @@
 # MusicLink shell v2 — tray + one-piece faceplate with flexure button tabs
-# 64.4 (W-E) x 94 (N-S) x 13 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
+# 64.4 (W-E) x 94 (N-S) x 14 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
 # Fusion 360: Utilities > Add-Ins > Scripts and Add-Ins > select > Run (in a NEW design)
 # All sizes in mm. Same design and numbers as generate_shell.py (which writes the STLs);
 # thicknesses are whole line widths / layers for fast printing (0.5 mm lines, 0.25 mm layers).
@@ -8,8 +8,9 @@ import adsk.core, adsk.fusion, traceback
 
 # ---------------- SETTINGS (mm) ----------------
 W = 94.0            # north-south
-H = 13.0            # total thickness (tray + faceplate): 8 mm under the display board
-FACE_T = 1.0        # faceplate thickness (4 layers)
+H = 14.0            # total thickness (tray 12 + faceplate 2): 8 mm under the display board
+FACE_T = 2.0        # faceplate: covers the glass border (8 layers)
+KEY_T = 1.0         # keys and their hinge stay this thin so they flex
 WALL = 1.0          # tray side walls (2 lines)
 FLOOR = 1.0         # tray base (4 layers)
 CORNER_R = 3.0      # rounded outside corners (0 = sharp)
@@ -19,7 +20,8 @@ DISP_PCB_W = 62.0   # board long side (W-E), measured
 DISP_PCB_H = 37.0   # board short side (N-S)
 PCB_CLEAR = 0.2     # gap each side between board and wall (0 = inside exactly DISP_PCB_W)
 L = DISP_PCB_W + 2 * PCB_CLEAR + 2 * WALL   # west-east, follows the board (64.4)
-DISP_T = 4.0        # board 1 mm + glass/panel 3 mm; glass top flush with faceplate top
+DISP_T = 4.0        # board 1 mm + glass/panel 3 mm
+GLASS_PROUD = 1.0   # glass top sits this far above the tray rim (into the faceplate pocket)
 HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
 HOLE_SPAN_X = 60.5  # hole centres apart along the long side, measured
 POST_SHIFT_X = 1.5  # posts moved this far toward the centre (W-E), clear of the walls
@@ -29,9 +31,15 @@ POST_D = 4.5        # screw post diameter
 PILOT_D = 1.7       # M2 pilot hole
 GLASS_W = 43.0      # glass width (W-E), measured
 GLASS_H = 33.0      # glass height (N-S), measured
-GLASS_OFF_X = 0.0   # glass centre offset from board centre (+ = east)
-GLASS_OFF_Y = 0.0   # glass centre offset from board centre (+ = north)
-WINDOW_CLEAR = 0.3  # gap around the glass in the faceplate window
+ACTIVE_W = 40.8     # lit picture area of a 2.0" 240x320 panel, landscape (W-E)
+ACTIVE_H = 30.6     # (N-S)
+WIN_X0 = 13.7       # picture's left edge from the outer left wall, measured (display flipped)
+ACTIVE_OFF_Y = 0.0  # picture centre offset from the board centre (+ = north)
+POCKET_MARGIN_X = 2.5   # glass pocket under the faceplate: picture area + this each side (W-E)
+POCKET_MARGIN_Y = 2.2   # (N-S); fits the 43 x 33 glass wherever it sits around the picture
+LIP_T = 1.0         # locking lip under the faceplate, plugs inside the tray walls
+LIP_D = 2.0         # lip depth
+LIP_CLEAR = 0.15    # gap between lip and tray wall (snug press fit)
 
 # Button pockets (bottom-left cluster)
 BTN = 12.2          # pocket inside size (12 mm switch + 0.2)
@@ -133,7 +141,7 @@ def run(context):
         dx1 = dx0 + DISP_PCB_W
         dy1 = W - WALL - TOP_GAP
         dy0 = dy1 - DISP_PCB_H
-        pcb_bottom = H - DISP_T
+        pcb_bottom = TRAY_H + GLASS_PROUD - DISP_T
         holes = [(dx0 + HOLE_INSET_X, dy0 + HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy0 + HOLE_INSET_Y),
                  (dx0 + HOLE_INSET_X, dy1 - HOLE_INSET_Y), (dx1 - HOLE_INSET_X, dy1 - HOLE_INSET_Y)]
         # posts sit close to the walls: clip each one to the cavity so it fuses into the wall
@@ -197,12 +205,18 @@ def run(context):
         face.name = "Faceplate"
         round_corners(face)
 
-        # display window
-        gcx = (dx0 + dx1) / 2 + GLASS_OFF_X
-        gcy = (dy0 + dy1) / 2 + GLASS_OFF_Y
-        gw = GLASS_W / 2 + WINDOW_CLEAR
-        gh = GLASS_H / 2 + WINDOW_CLEAR
-        box(gcx - gw, gcy - gh, TRAY_H - 0.1, gcx + gw, gcy + gh, H + 0.1, F.CutFeatureOperation, face)
+        # window = lit picture only; a pocket underneath covers the glass and its black border
+        wx0, wx1 = WIN_X0, WIN_X0 + ACTIVE_W
+        wcy = (dy0 + dy1) / 2 + ACTIVE_OFF_Y
+        wy0, wy1 = wcy - ACTIVE_H / 2, wcy + ACTIVE_H / 2
+        box(wx0, wy0, TRAY_H - 0.1, wx1, wy1, H + 0.1, F.CutFeatureOperation, face)
+        pocket_top = TRAY_H + GLASS_PROUD + 0.2
+        box(wx0 - POCKET_MARGIN_X, wy0 - POCKET_MARGIN_Y, TRAY_H - 0.1,
+            wx1 + POCKET_MARGIN_X, wy1 + POCKET_MARGIN_Y, pocket_top, F.CutFeatureOperation, face)
+
+        # keys: thin (KEY_T) from underneath so they still flex
+        key_ceiling = H - KEY_T
+        box(-1.0, -1.0, TRAY_H - 0.1, keys_x1, hinge_y + 1.0, key_ceiling, F.CutFeatureOperation, face)
 
         # keys: one slit between neighbours (and east of key 3), from the hinge out through the south edge
         for sx in slits:
@@ -214,12 +228,23 @@ def run(context):
         nub_note = "Nub length: %.1f mm" % nub_len
         if nub_len >= 0.3:
             for (ix0, iy0, ix1, iy1) in pockets:
-                cyl((ix0 + ix1) / 2, (iy0 + iy1) / 2, NUB_D, TRAY_H - nub_len, TRAY_H,
+                cyl((ix0 + ix1) / 2, (iy0 + iy1) / 2, NUB_D, TRAY_H - nub_len, key_ceiling,
                     F.JoinFeatureOperation, face)
         else:
             nub_note = ("NO NUBS: switches are too tall (%.1f mm, max %.1f mm).\n"
                         "Remove the caps or use shorter switches, then set BTN_H."
                         % (BTN_H, TRAY_H - FLOOR - NUB_GAP - 0.3))
+
+        # locking lip: straight segments inside the tray walls (clear of the rounded corners),
+        # left out where the keys must move freely
+        lo, li = WALL + LIP_CLEAR, WALL + LIP_CLEAR + LIP_T
+        c = WALL + CORNER_R
+        z0 = TRAY_H - LIP_D
+        for (x0, y0, x1, y1) in [(c, W - li, L - c, W - lo),                # north
+                                 (L - li, c, L - lo, W - c),                # east
+                                 (lo, hinge_y + 1.0, li, W - c),            # west (above the keys)
+                                 (keys_x1 + 0.5, lo, L - c, li)]:           # south (right of the keys)
+            box(x0, y0, z0, x1, y1, TRAY_H, F.JoinFeatureOperation, face)
 
         ui.messageBox(
             "Created 'Tray' + 'Faceplate' (%.0f x %.0f x %.0f mm)\n"
