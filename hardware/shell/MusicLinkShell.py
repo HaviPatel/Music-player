@@ -1,5 +1,5 @@
 # MusicLink shell v2 — tray + one-piece faceplate with flexure button tabs
-# 64.4 (W-E) x 94 (N-S) x 12 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
+# 64.4 (W-E) x 94 (N-S) x 13 mm. Landscape 2.0" display on top, 3 buttons bottom-left.
 # Fusion 360: Utilities > Add-Ins > Scripts and Add-Ins > select > Run (in a NEW design)
 # All sizes in mm. Same design and numbers as generate_shell.py (which writes the STLs);
 # thicknesses are whole line widths / layers for fast printing (0.5 mm lines, 0.25 mm layers).
@@ -8,7 +8,7 @@ import adsk.core, adsk.fusion, traceback
 
 # ---------------- SETTINGS (mm) ----------------
 W = 94.0            # north-south
-H = 12.0            # total thickness (tray + faceplate): 7 mm under the display board
+H = 13.0            # total thickness (tray + faceplate): 8 mm under the display board
 FACE_T = 1.0        # faceplate thickness (4 layers)
 WALL = 1.0          # tray side walls (2 lines)
 FLOOR = 1.0         # tray base (4 layers)
@@ -22,7 +22,8 @@ L = DISP_PCB_W + 2 * PCB_CLEAR + 2 * WALL   # west-east, follows the board (64.4
 DISP_T = 4.0        # board 1 mm + glass/panel 3 mm; glass top flush with faceplate top
 HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
 HOLE_SPAN_X = 60.5  # hole centres apart along the long side, measured
-HOLE_INSET_X = (DISP_PCB_W - HOLE_SPAN_X) / 2
+POST_SHIFT_X = 1.5  # posts moved this far toward the centre (W-E), clear of the walls
+HOLE_INSET_X = (DISP_PCB_W - HOLE_SPAN_X) / 2 + POST_SHIFT_X
 TOP_GAP = 0.5       # board to north inner wall
 POST_D = 4.5        # screw post diameter
 PILOT_D = 1.7       # M2 pilot hole
@@ -37,8 +38,7 @@ BTN = 12.2          # pocket inside size (12 mm switch + 0.2)
 BTN_WALL_T = 1.0    # pocket wall thickness (also the wall shared between pockets)
 BTN_WALL_H = 5.0    # pocket wall height
 BTN_FROM_SOUTH = 6.0  # gap from the south inner wall to the pockets
-WIRE_SLOT_W = 2.5   # U-shaped wire slots in each pocket's north wall
-WIRE_SLOT_D = 3.0   # slot depth from the top of the pocket wall
+GATE_STUB = 2.0     # pocket north wall: only these stubs remain at each corner (wire gate)
 BTN_H = 5.0         # switch height WITHOUT cap, from its base to the top of the stem <-- MEASURE
 
 # Faceplate keys: three long keys hinged on the north, free along the south edge
@@ -172,13 +172,9 @@ def run(context):
             iy0 = py0 + BTN_WALL_T
             pockets.append((ix0, iy0, ix0 + BTN, iy0 + BTN))
             box(ix0, iy0, FLOOR, ix0 + BTN, iy0 + BTN, wall_top + 0.1, F.CutFeatureOperation, tray)
-            # two U-shaped wire slots in the north wall
-            ny0 = iy0 + BTN - 0.1
-            ny1 = py0 + ph + 0.1
-            for f in (1.0 / 3.0, 2.0 / 3.0):
-                cx = ix0 + BTN * f
-                box(cx - WIRE_SLOT_W / 2, ny0, wall_top - WIRE_SLOT_D, cx + WIRE_SLOT_W / 2, ny1,
-                    wall_top + 0.1, F.CutFeatureOperation, tray)
+            # gate: north wall removed down to the floor, short stubs left at both corners
+            box(ix0 + GATE_STUB, iy0 + BTN - 0.1, FLOOR, ix0 + BTN - GATE_STUB, py0 + ph + 0.1,
+                wall_top + 0.1, F.CutFeatureOperation, tray)
 
         # USB-C cutout
         uy = dy0 - USB_BELOW_DISP

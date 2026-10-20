@@ -21,7 +21,7 @@ import trimesh
 
 # ---------------- SETTINGS (mm) ----------------
 W = 94.0            # north-south
-H = 12.0            # total thickness (tray + faceplate): 7 mm under the display board
+H = 13.0            # total thickness (tray + faceplate): 8 mm under the display board
 FACE_T = 1.0        # faceplate (4 layers @ 0.25)
 WALL = 1.0          # tray side walls (2 lines @ 0.5)
 FLOOR = 1.0         # tray base (4 layers)
@@ -34,7 +34,8 @@ L = DISP_PCB_W + 2 * PCB_CLEAR + 2 * WALL   # west-east, follows the board (64.4
 DISP_T = 4.0        # board 1 + panel 3; glass top flush with faceplate top
 HOLE_INSET_Y = 4.0  # hole centre from board top/bottom edge (29 mm apart)
 HOLE_SPAN_X = 60.5  # hole centres apart along the long side, measured
-HOLE_INSET_X = (DISP_PCB_W - HOLE_SPAN_X) / 2
+POST_SHIFT_X = 1.5  # posts moved this far toward the centre (W-E), clear of the walls
+HOLE_INSET_X = (DISP_PCB_W - HOLE_SPAN_X) / 2 + POST_SHIFT_X
 TOP_GAP = 0.5       # board to north inner wall
 POST_D = 4.5
 PILOT_D = 1.7       # M2
@@ -48,8 +49,7 @@ BTN = 12.2          # pocket inside (12 mm switch + 0.2)
 BTN_WALL_T = 1.0    # pocket walls, shared between pockets
 BTN_WALL_H = 5.0    # pocket wall height
 BTN_FROM_SOUTH = 6.0
-WIRE_SLOT_W = 2.5
-WIRE_SLOT_D = 3.0
+GATE_STUB = 2.0     # pocket north wall: only these stubs remain at each corner (wire gate)
 BTN_H = 5.0         # switch height without cap (base to top of stem)  <-- measure
 
 TAB_SLOT = 0.6      # slit between keys (> one line width so the gap stays open)
@@ -117,10 +117,8 @@ def build():
     tray = tray + box(px0 - 0.01, py0, FLOOR - 0.01, px0 + pw, py0 + ph, wall_top)
     for ix0, iy0, ix1, iy1 in pockets:
         tray = tray - box(ix0, iy0, FLOOR, ix1, iy1, wall_top + 1)
-        for f in (1 / 3, 2 / 3):
-            cx = ix0 + BTN * f
-            tray = tray - box(cx - WIRE_SLOT_W / 2, iy1 - 0.1, wall_top - WIRE_SLOT_D,
-                              cx + WIRE_SLOT_W / 2, py0 + ph + 0.1, wall_top + 1)
+        # gate: north wall removed down to the floor, short stubs left at both corners
+        tray = tray - box(ix0 + GATE_STUB, iy1 - 0.1, FLOOR, ix1 - GATE_STUB, py0 + ph + 0.1, wall_top + 1)
     uy = dy0 - USB_BELOW_DISP
     uz0 = FLOOR + USB_Z
     tray = tray - box(L - WALL - 1, uy - USB_W / 2, uz0, L + 1, uy + USB_W / 2, uz0 + USB_H)
