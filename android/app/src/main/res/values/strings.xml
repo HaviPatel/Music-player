@@ -243,4 +243,28 @@
     <string name="settings_lyrics_not_found">Not Found</string>
     <string name="settings_lyrics_searching">Searching…</string>
     <string name="settings_lyrics_footer">Lyrics come from LRCLIB (lrclib.net), a free, community-made lyrics library.</string>
+
+    <!-- Home-screen widgets -->
+    <string name="widget_prism_label">Now Playing</string>
+    <string name="widget_prism_description">The song that’s playing, with its cover, progress and controls, on clear glass.</string>
+    <string name="widget_droplet_label">Mini Player</string>
+    <string name="widget_droplet_description">A slim bar of clear glass with the cover and controls.</string>
+    <string name="widget_not_playing">Not Playing</string>
+    <string name="widget_setup_title">Music Link</string>
+    <string name="widget_setup_subtitle">Tap to set up</string>
+    <string name="widget_mark_music">Music</string>
+    <string name="widget_remaining_format" formatted="false">−%s</string>
+    <string name="widget_cd_play">Play</string>
+    <string name="widget_cd_pause">Pause</string>
+    <string name="widget_cd_next">Next track</string>
+    <string name="widget_cd_previous">Previous track</string>
+    <string name="widget_cd_track">%1$s, %2$s. Opens %3$s.</string>
+    <string name="widget_cd_track_no_artist">%1$s. Opens %2$s.</string>
+    <string name="widget_cd_open">Opens %1$s.</string>
+    <string name="widget_cd_setup">Music Link needs access to your music. Tap to set up.</string>
+    <string name="widget_apple_music">Apple Music</string>
+    <string name="widget_sample_title" translatable="false">Neon Rivers</string>
+    <string name="widget_sample_artist" translatable="false">Lumen &amp; Sol</string>
+    <string name="widget_sample_elapsed" translatable="false">01:24</string>
+    <string name="widget_sample_remaining" translatable="false">−01:58</string>
 </resources>

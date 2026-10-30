@@ -3,6 +3,7 @@ package com.havi.musiclink
 import android.app.Application
 import com.havi.musiclink.core.MusicLinkFacade
 import com.havi.musiclink.core.MusicLinkRepository
+import com.havi.musiclink.ui.widget.WidgetController
 
 /**
  * Process-wide entry point. Owns the single [MusicLinkFacade] instance shared by the UI,
@@ -17,6 +18,8 @@ class MusicLinkApp : Application() {
         super.onCreate()
         instance = this
         musicLink = MusicLinkRepository(this)
+        // Keeps the home-screen widgets in step with what's playing.
+        WidgetController.start(this, musicLink)
     }
 
     companion object {

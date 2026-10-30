@@ -81,6 +81,36 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Home-screen widgets (ui/widget): "Now Playing" 4x2 and "Mini Player" 4x1. -->
+        <receiver
+            android:name=".ui.widget.PrismWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_prism_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_prism_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.DropletWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_droplet_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_droplet_info" />
+        </receiver>
+
+        <!-- The widgets' previous / play-pause / next taps (explicit PendingIntents only). -->
+        <receiver
+            android:name=".ui.widget.WidgetActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".core.service.BootReceiver"
             android:exported="true">
