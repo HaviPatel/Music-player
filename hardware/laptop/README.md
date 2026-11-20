@@ -7,8 +7,13 @@ A clamshell case:
 - **Base:** the 3 buttons, battery, TP4056 and MT3608.
 - **Hinges:** two filament-pin hinges plus a hollow centre barrel that carries the wires.
 
-Size: 74 × 61 mm, 24 mm thick closed (base 10 + lid 14). The hinge barrels add 8 mm at the back.
-The lid opens to about 150°, where it rests on the table.
+Size: base 74 × 61 × 10 mm, lid 74 × 40 × 14 mm. The hinge barrels add 8 mm at the back.
+- The lid is only as deep as the screen board. Closed, it covers the back 40 mm of the base and
+  leaves the **3 keys free**, so the music can be controlled without opening it.
+- Closed it's 24 mm thick at the back and 10 mm at the front (over the keys).
+- The lid opens to about 150°, where it rests on the table.
+
+![Closed, keys free](MusicLink_Laptop_closed.png)
 
 | File | Pieces (already laid out and oriented for printing) |
 |---|---|
@@ -41,9 +46,9 @@ Made by `generate_laptop.py`. The display, button, key and lip numbers are share
 | Fan | 100 % from layer 2 |
 
 PrusaSlicer, set up with these values, gives:
-- about **50 min** for all 4 pieces;
-- **13.5 m / 43 g** of filament;
-- about 56 min if the first layer stays at 50 mm/s everywhere.
+- about **45 min** for all 4 pieces;
+- **11.4 m / 36 g** of filament;
+- about 50 min if the first layer stays at 50 mm/s everywhere.
 
 Two things set the speed:
 - **The first layer.** Four large flat faces, so first-layer infill speed matters most.
@@ -66,7 +71,7 @@ Two things set the speed:
 
 | Part | Where | Notes |
 |---|---|---|
-| Display | 4 posts (M2 self-tapping) | The picture sits centred left-to-right. 8 mm under the board, as in the shell, so the pin header can stay |
+| Display | 4 posts (M2 self-tapping) | Fills the lid. The picture sits centred, with a 4.7 mm border above and below. 8 mm under the board, as in the shell, so the pin header can stay |
 | C3 SuperMini | Under the display, stuck on | No USB hole: pop the faceplate off to upload code |
 
 **Wires through the centre barrel:** 5 thin silicone wires (26–28 AWG):
@@ -75,7 +80,8 @@ Two things set the speed:
 - prev → **GPIO 8**, play → **GPIO 7**, next → **GPIO 10**.
 
 The switches' other legs go to GND in the base. Thread the wires through the barrel **before**
-soldering: in from the base's back wall, along the barrel, out into the lid.
+soldering: in from the base's back wall, along the barrel, then through the lid's hinge-side wall,
+where they come in under the display board next to the C3.
 
 There's no power switch: TP4056 OUT+/OUT− go straight to MT3608 VIN+/VIN−.
 

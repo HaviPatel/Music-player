@@ -8,7 +8,8 @@ The lid and base are joined by two pin hinges (a 1.75 mm piece of filament each)
 centre barrel that carries the 5 wires (3.6 V, GND, 3 buttons) from the base into the lid.
 Display, button, key and lip numbers come from hardware/shell/generate_shell.py (measured on the
 real parts), so both cases stay in sync. The lid has the shell's stack (tray 12 + faceplate 2,
-8 mm under the display board for the C3 and its wiring).
+8 mm under the display board for the C3 and its wiring) and is only as deep as the display board
+(DL), so the closed lid covers the back of the base and leaves the 3 keys usable.
 
 Made for fast printing on an Ender-3 V3 KE (0.4 nozzle, 0.5 mm lines, 0.25 mm layers): walls are
 2 lines, floors 4 layers, plates 8 layers, every hinge barrel sits on a 45 deg gusset, and nothing
@@ -36,7 +37,8 @@ from generate_shell import box, cyl, rounded_rect, to_trimesh  # noqa: E402
 
 # ---------------- SETTINGS (mm) ----------------
 L = 74.0            # width (left-right), same for lid and base
-D = 61.0            # depth (front-back) without the hinge barrels
+D = 61.0            # base depth (front-back) without the hinge barrels
+DL = 40.0           # lid depth: just the display board, so the closed lid leaves the keys free
 CORNER_R = 3.0
 WALL = 1.0          # 2 lines @ 0.5
 FLOOR = 1.0         # 4 layers @ 0.25
@@ -66,6 +68,7 @@ WIRE_BORE = 4.4     # 5 x 28 AWG silicone wires
 WIRE_END = 1.2      # closed end of each half
 CHAN_W = 5.4        # wire channel from the bore into the case
 CHAN_DZ0, CHAN_DZ1 = 5.4, 1.4   # channel spans (part height - DZ0) .. (part height - DZ1)
+LID_WIRE_Z0 = 5.6   # lid wall opening starts here (under the display board, above the gusset)
 
 # base parts
 BTN_FROM_SOUTH = 2.5
@@ -86,17 +89,17 @@ ENGRAVE = 0.5                # 2 layers
 SEG = 64
 
 
-def slab(z0, z1, chamfer_bottom=False, chamfer_top=False):
-    """Rounded L x D slab with optional 45 deg chamfers on the bottom/top outer edge."""
+def slab(z0, z1, chamfer_bottom=False, chamfer_top=False, depth=D):
+    """Rounded L x depth slab with optional 45 deg chamfers on the bottom/top outer edge."""
     c = CHAMFER
     a, b = z0 + (c if chamfer_bottom else 0), z1 - (c if chamfer_top else 0)
-    m = rounded_rect(0, 0, L, D, CORNER_R, a, b)
+    m = rounded_rect(0, 0, L, depth, CORNER_R, a, b)
     if chamfer_bottom:
-        m = m + Manifold.batch_hull([rounded_rect(c, c, L - c, D - c, CORNER_R - c, z0, z0 + 0.01),
-                                     rounded_rect(0, 0, L, D, CORNER_R, a - 0.01, a)])
+        m = m + Manifold.batch_hull([rounded_rect(c, c, L - c, depth - c, CORNER_R - c, z0, z0 + 0.01),
+                                     rounded_rect(0, 0, L, depth, CORNER_R, a - 0.01, a)])
     if chamfer_top:
-        m = m + Manifold.batch_hull([rounded_rect(0, 0, L, D, CORNER_R, b, b + 0.01),
-                                     rounded_rect(c, c, L - c, D - c, CORNER_R - c, z1 - 0.01, z1)])
+        m = m + Manifold.batch_hull([rounded_rect(0, 0, L, depth, CORNER_R, b, b + 0.01),
+                                     rounded_rect(c, c, L - c, depth - c, CORNER_R - c, z1 - 0.01, z1)])
     return m
 
 
@@ -177,15 +180,15 @@ def pockets_layout():
     return px0, py0, pw, ph, pockets, hinge_y, slits, keys_x1
 
 
-def lip(tray_h):
+def lip(tray_h, depth=D):
     lo, li = WALL + S.LIP_CLEAR, WALL + S.LIP_CLEAR + S.LIP_T
     ri = max(CORNER_R - WALL - S.LIP_CLEAR, 0.1)
-    return (rounded_rect(lo, lo, L - lo, D - lo, ri, tray_h - S.LIP_D, tray_h + 0.01)
-            - rounded_rect(li, li, L - li, D - li, max(ri - S.LIP_T, 0.1), tray_h - S.LIP_D - 1, tray_h + 1))
+    return (rounded_rect(lo, lo, L - lo, depth - lo, ri, tray_h - S.LIP_D, tray_h + 0.01)
+            - rounded_rect(li, li, L - li, depth - li, max(ri - S.LIP_T, 0.1), tray_h - S.LIP_D - 1, tray_h + 1))
 
 
-def cavity(z0, z1):
-    return rounded_rect(WALL, WALL, L - WALL, D - WALL, max(CORNER_R - WALL, 0.1), z0, z1)
+def cavity(z0, z1, depth=D):
+    return rounded_rect(WALL, WALL, L - WALL, depth - WALL, max(CORNER_R - WALL, 0.1), z0, z1)
 
 
 # ---------------------------------------------------------------- base
@@ -276,21 +279,21 @@ def build_lid():
     pic_off = S.WIN_X0 - shell_dx0                       # picture left edge from the board's left edge
     dx0 = L / 2 - (pic_off + S.ACTIVE_W / 2)
     dx1 = dx0 + S.DISP_PCB_W
-    dy1 = D - WALL - S.TOP_GAP
+    dy1 = DL - WALL - S.TOP_GAP
     dy0 = dy1 - S.DISP_PCB_H
     pcb_bottom = TRAY_L + S.GLASS_PROUD - S.DISP_T
     holes = [(dx0 + S.HOLE_INSET_X, dy0 + S.HOLE_INSET_Y), (dx1 - S.HOLE_INSET_X, dy0 + S.HOLE_INSET_Y),
              (dx0 + S.HOLE_INSET_X, dy1 - S.HOLE_INSET_Y), (dx1 - S.HOLE_INSET_X, dy1 - S.HOLE_INSET_Y)]
 
-    tray = slab(0, TRAY_L, chamfer_bottom=True) - cavity(FLOOR, TRAY_L + 1)
-    cav = cavity(FLOOR - 0.05, TRAY_L + 1)   # posts overlap the floor, clipped to the inside
+    tray = slab(0, TRAY_L, chamfer_bottom=True, depth=DL) - cavity(FLOOR, TRAY_L + 1, DL)
+    cav = cavity(FLOOR - 0.05, TRAY_L + 1, DL)   # posts overlap the floor, clipped to the inside
     for hx, hy in holes:
         tray = tray + (cyl(hx, hy, S.POST_D, FLOOR - 0.05, pcb_bottom) ^ cav)
     for hx, hy in holes:
         tray = tray - cyl(hx, hy, S.PILOT_D, FLOOR + 0.6, pcb_bottom + 1)
 
     if LOGO:  # record: ring + centre dot, engraved into the back
-        lx, ly = L / 2, D / 2
+        lx, ly = L / 2, DL / 2
         logo = (Manifold.cylinder(ENGRAVE + 0.01, 8.0, 8.0, SEG) - Manifold.cylinder(1, 7.0, 7.0, SEG).translate([0, 0, -0.5])
                 + Manifold.cylinder(ENGRAVE + 0.01, 1.8, 1.8, SEG))
         tray = tray - logo.translate([lx, ly, -0.01])
@@ -305,10 +308,12 @@ def build_lid():
     tray = tray + lid_fin(wl0, wl1, ly_ax)
     tray = tray - teardrop_x(wl0 - 1, wl1 - WIRE_END, ly_ax, HL, WIRE_BORE, KN_R - 1.3)
     cxw = (wl0 + wl1) / 2
-    tray = tray - box(cxw - CHAN_W / 2, ly_ax + 1, HL - CHAN_DZ0, cxw + CHAN_W / 2, WALL + 1, HL - CHAN_DZ1)
+    tray = tray - box(cxw - CHAN_W / 2, ly_ax + 1, HL - CHAN_DZ0, cxw + CHAN_W / 2, 0.5, HL - CHAN_DZ1)
+    # the board sits right above the hinge wall: wires drop through the wall and enter under the board
+    tray = tray - box(cxw - CHAN_W / 2, -0.3, LID_WIRE_Z0, cxw + CHAN_W / 2, WALL + 1, HL - CHAN_DZ1)
 
     # ---- faceplate (assembled position, lid frame) ----
-    face = slab(TRAY_L, HL, chamfer_top=True)
+    face = slab(TRAY_L, HL, chamfer_top=True, depth=DL)
     wx0 = dx0 + pic_off
     wx1 = wx0 + S.ACTIVE_W
     wcy = (dy0 + dy1) / 2 + S.ACTIVE_OFF_Y
@@ -317,13 +322,13 @@ def build_lid():
     pocket_top = TRAY_L + S.GLASS_PROUD + 0.2
     face = face - box(wx0 - S.POCKET_MARGIN_X, wy0 - S.POCKET_MARGIN_Y, TRAY_L - 1,
                       wx1 + S.POCKET_MARGIN_X, wy1 + S.POCKET_MARGIN_Y, pocket_top)
-    lp = lip(TRAY_L)
+    lp = lip(TRAY_L, DL)
     lp = lp - box(wl0 - 0.5, -1, TRAY_L - S.LIP_D - 1, wl1 + 0.5, 4, TRAY_L + 1)   # wire entry
     face = face + lp
 
     info.update(board_x0=dx0, board_x1=dx1, board_y0=dy0, under_display=pcb_bottom - FLOOR,
                 pic_from_board_left=pic_off, window_x0=wx0, window_x1=wx1, window_y0=wy0, window_y1=wy1,
-                window_margin_left=wx0, window_margin_right=L - wx1, window_margin_top=D - wy1,
+                window_margin_left=wx0, window_margin_right=L - wx1, window_margin_top=DL - wy1, window_margin_bottom=wy0,
                 chin=dy0 - WALL, closed_thickness=HB + HL)
     return tray, face, info
 

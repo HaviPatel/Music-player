@@ -12,6 +12,7 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 - `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
+  Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.
   The laptop imports the shell's measured display/button/lip numbers; regenerate with
   `python3 hardware/laptop/generate_laptop.py` (it also checks the hinge sweep 0–180°).
 
