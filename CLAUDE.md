@@ -11,6 +11,9 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
+- `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
+  The laptop imports the shell's measured display/button/lip numbers; regenerate with
+  `python3 hardware/laptop/generate_laptop.py` (it also checks the hinge sweep 0–180°).
 
 ## Checks
 - `bash firmware/test/run_tests.sh` — firmware protocol tests
