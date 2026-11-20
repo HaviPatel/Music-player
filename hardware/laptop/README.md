@@ -3,11 +3,12 @@
 ![Real STL render](MusicLink_Laptop_preview.png)
 
 A clamshell case:
-- **Lid:** the 2.0" display and the C3 SuperMini.
+- **Lid:** the 2.0" display with the C3 SuperMini under it. Same 14 mm stack as the shell: tray 12 + faceplate 2, with 8 mm under the display board.
 - **Base:** the 3 buttons, battery, TP4056 and MT3608.
 - **Hinges:** two filament-pin hinges plus a hollow centre barrel that carries the wires.
 
-Size: 74 × 61 mm, 20 mm thick closed (the hinge barrels add 8 mm at the back).
+Size: 74 × 61 mm, 24 mm thick closed (base 10 + lid 14). The hinge barrels add 8 mm at the back.
+The lid opens to about 150°, where it rests on the table.
 
 | File | Pieces (already laid out and oriented for printing) |
 |---|---|
@@ -40,9 +41,9 @@ Made by `generate_laptop.py`. The display, button, key and lip numbers are share
 | Fan | 100 % from layer 2 |
 
 PrusaSlicer, set up with these values, gives:
-- about **48 min** for all 4 pieces;
-- **13.0 m / 41 g** of filament;
-- about 54 min if the first layer stays at 50 mm/s everywhere.
+- about **50 min** for all 4 pieces;
+- **13.5 m / 43 g** of filament;
+- about 56 min if the first layer stays at 50 mm/s everywhere.
 
 Two things set the speed:
 - **The first layer.** Four large flat faces, so first-layer infill speed matters most.
@@ -65,8 +66,8 @@ Two things set the speed:
 
 | Part | Where | Notes |
 |---|---|---|
-| Display | 4 posts (M2 self-tapping) | The picture sits centred left-to-right. The pin header must come off (4 mm under the board) |
-| C3 SuperMini | Chin strip, against the right wall | Its USB-C lines up with the lid's right-side cutout for code uploads |
+| Display | 4 posts (M2 self-tapping) | The picture sits centred left-to-right. 8 mm under the board, as in the shell, so the pin header can stay |
+| C3 SuperMini | Under the display, stuck on | No USB hole: pop the faceplate off to upload code |
 
 **Wires through the centre barrel:** 5 thin silicone wires (26–28 AWG):
 - MT3608 OUT+ (3.6 V) → C3 **5V**;

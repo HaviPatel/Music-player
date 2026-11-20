@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MusicLink mini laptop: lid (display + C3) and base (3 keys + battery + charger) -> 2 print-ready STLs.
+"""MusicLink mini laptop: lid (display, C3 under it) and base (3 keys + battery + charger) -> 2 print-ready STLs.
 
   Top    = lid tray (prints back down)  + flush faceplate (prints face down)
   Bottom = base tray (prints floor down) + key deck       (prints face down)
@@ -7,12 +7,13 @@
 The lid and base are joined by two pin hinges (a 1.75 mm piece of filament each) and a hollow
 centre barrel that carries the 5 wires (3.6 V, GND, 3 buttons) from the base into the lid.
 Display, button, key and lip numbers come from hardware/shell/generate_shell.py (measured on the
-real parts), so both cases stay in sync.
+real parts), so both cases stay in sync. The lid has the shell's stack (tray 12 + faceplate 2,
+8 mm under the display board for the C3 and its wiring).
 
 Made for fast printing on an Ender-3 V3 KE (0.4 nozzle, 0.5 mm lines, 0.25 mm layers): walls are
 2 lines, floors 4 layers, plates 8 layers, every hinge barrel sits on a 45 deg gusset, and nothing
-needs supports. The lid swings from closed to flat (0-180 deg) without touching the base; the
-script checks that on every run.
+needs supports. The lid never touches the base from closed to flat (0-180 deg; the script checks
+that on every run); on a table it comes to rest at about 150 deg.
 
   pip install manifold3d trimesh numpy
   python3 hardware/laptop/generate_laptop.py [outdir]
@@ -44,7 +45,7 @@ CHAMFER = 0.5       # 45 deg on every bed-side outer edge (hides the first-layer
 TRAY_B = 8.0        # base tray height
 DECK_T = 2.0        # key deck (8 layers)
 HB = TRAY_B + DECK_T
-TRAY_L = 8.0        # lid tray height -> 4 mm under the display board for wires
+TRAY_L = 12.0       # lid tray height, as the shell: 8 mm under the display board for the C3
 FACE_T = 2.0        # flush faceplate (8 layers)
 HL = TRAY_L + FACE_T
 
@@ -64,8 +65,7 @@ WIRE_X0 = L / 2 - WIRE_LEN / 2
 WIRE_BORE = 4.4     # 5 x 28 AWG silicone wires
 WIRE_END = 1.2      # closed end of each half
 CHAN_W = 5.4        # wire channel from the bore into the case
-CHAN_Z0 = 4.6
-CHAN_Z1 = 8.6
+CHAN_DZ0, CHAN_DZ1 = 5.4, 1.4   # channel spans (part height - DZ0) .. (part height - DZ1)
 
 # base parts
 BTN_FROM_SOUTH = 2.5
@@ -77,10 +77,7 @@ BAT_X0, BAT_Y0 = 2.3, 21.5   # clear of the deck lip (battery top 6.2-6.5 > lip 
 MT_L, MT_W = 37.2, 17.4      # MT3608 (lying N-S at the back right)   <-- measure
 RIB_T, RIB_H = 1.0, 1.5
 
-# lid parts
-C3_L, C3_W = 22.5, 18.0      # ESP32-C3 SuperMini
-C3_CLEAR = 0.4
-C3_USB_Z0, C3_USB_Z1 = 0.6, 4.8
+# lid parts (the C3 sits under the display, stuck on by the user: no bay, no USB hole)
 LOGO = True                  # record logo engraved on the lid back
 ICONS = True                 # prev / play / next engraved on the keys
 ENGRAVE = 0.5                # 2 layers
@@ -126,15 +123,19 @@ def fin(x0, x1, ay, az, y_wall_in, y_wall_upper, z_full, out):
     """Hinge barrel on a 45 deg gusset, so it prints without support and stays slim.
 
     Profile (y, z): from the part's back wall (y_wall_in, fused into it) out to the barrel, under it
-    a 45 deg slope from the barrel's outer tangent down to the bed. Above z_full it starts at
-    y_wall_upper, clear of the deck/faceplate. out = +1 grows toward +y (base), -1 toward -y (lid).
+    a 45 deg slope from the barrel's outer tangent down to the bed, or down to the wall when the part
+    is tall enough that the slope meets the wall first. Above z_full it starts at y_wall_upper, clear
+    of the deck/faceplate. out = +1 grows toward +y (base), -1 toward -y (lid).
     """
     s = math.sqrt(0.5)
     r_in = KN_R - 0.05   # edges cross the barrel cleanly (no tangents, clear of the bores) -> no slivers
     yt, zt = ay + out * r_in * s, az - r_in * s
-    y0 = yt - out * zt
-    pts = [(y_wall_in, 0), (y0, 0), (yt, zt), (ay, az - 2.6), (y_wall_upper, az - 1.0), (y_wall_upper, z_full),
-           (y_wall_in, z_full)]
+    z_wall = zt - abs(yt - y_wall_in)          # where the 45 deg slope reaches the wall
+    if z_wall > 0:
+        bottom = [(y_wall_in, z_wall)]
+    else:
+        bottom = [(y_wall_in, 0), (yt - out * zt, 0)]
+    pts = bottom + [(yt, zt), (ay, az - 2.6), (y_wall_upper, az - 1.0), (y_wall_upper, z_full), (y_wall_in, z_full)]
     area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
     if area < 0:
         pts.reverse()
@@ -235,7 +236,7 @@ def build_base():
     # wire bore (open toward the lid half) and channel into the base
     tray = tray - teardrop_x(wb0 + WIRE_END, wb1 + 1, AY, HB, WIRE_BORE, KN_R - 1.3)
     cx = (wb0 + wb1) / 2
-    tray = tray - box(cx - CHAN_W / 2, D - WALL - 1, CHAN_Z0, cx + CHAN_W / 2, AY - 1, CHAN_Z1)
+    tray = tray - box(cx - CHAN_W / 2, D - WALL - 1, HB - CHAN_DZ0, cx + CHAN_W / 2, AY - 1, HB - CHAN_DZ1)
 
     # ---- deck (assembled position) ----
     deck = slab(TRAY_B, HB, chamfer_top=True)
@@ -288,15 +289,6 @@ def build_lid():
     for hx, hy in holes:
         tray = tray - cyl(hx, hy, S.PILOT_D, FLOOR + 0.6, pcb_bottom + 1)
 
-    # C3 bay in the chin, USB-C through the right wall for code uploads
-    cx1 = L - WALL
-    cx0 = cx1 - C3_L - C3_CLEAR
-    cy0 = WALL + 1.0
-    cy1 = cy0 + C3_W + C3_CLEAR
-    tray = tray + box(cx0 - RIB_T, cy0 + 2, FLOOR - 0.05, cx0, cy1 - 2, FLOOR + RIB_H)
-    ccy = (cy0 + cy1) / 2
-    tray = tray - box(L - WALL - 1, ccy - USB_W / 2, FLOOR + C3_USB_Z0, L + 1, ccy + USB_W / 2, FLOOR + C3_USB_Z1)
-
     if LOGO:  # record: ring + centre dot, engraved into the back
         lx, ly = L / 2, D / 2
         logo = (Manifold.cylinder(ENGRAVE + 0.01, 8.0, 8.0, SEG) - Manifold.cylinder(1, 7.0, 7.0, SEG).translate([0, 0, -0.5])
@@ -313,7 +305,7 @@ def build_lid():
     tray = tray + lid_fin(wl0, wl1, ly_ax)
     tray = tray - teardrop_x(wl0 - 1, wl1 - WIRE_END, ly_ax, HL, WIRE_BORE, KN_R - 1.3)
     cxw = (wl0 + wl1) / 2
-    tray = tray - box(cxw - CHAN_W / 2, ly_ax + 1, CHAN_Z0, cxw + CHAN_W / 2, WALL + 1, CHAN_Z1)
+    tray = tray - box(cxw - CHAN_W / 2, ly_ax + 1, HL - CHAN_DZ0, cxw + CHAN_W / 2, WALL + 1, HL - CHAN_DZ1)
 
     # ---- faceplate (assembled position, lid frame) ----
     face = slab(TRAY_L, HL, chamfer_top=True)
@@ -332,7 +324,7 @@ def build_lid():
     info.update(board_x0=dx0, board_x1=dx1, board_y0=dy0, under_display=pcb_bottom - FLOOR,
                 pic_from_board_left=pic_off, window_x0=wx0, window_x1=wx1, window_y0=wy0, window_y1=wy1,
                 window_margin_left=wx0, window_margin_right=L - wx1, window_margin_top=D - wy1,
-                c3_bay_x0=cx0, c3_bay_y1=cy1, chin=dy0 - WALL)
+                chin=dy0 - WALL, closed_thickness=HB + HL)
     return tray, face, info
 
 
