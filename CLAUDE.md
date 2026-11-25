@@ -59,8 +59,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   the soft off (light sleep), and a brownout restart (battery nearly empty) shows "Battery low" and
   switches off. TP4056 OUT+ is the battery itself and the battery is **soldered** (can't be
   unplugged), so plugging the C3's USB into the PC pushes USB 5 V into the battery (the TP4056's
-  protection stops it at ~4.3 V). Recommended fix: a Schottky diode (1N5819 / SS14) in the wire
-  from TP4056 OUT+ to the C3's 5V pin, stripe toward the C3. Until then: keep PC uploads short.
+  protection stops it at ~4.3 V). The user doesn't want a diode, so code goes on **over Wi-Fi**
+  (NowPlayingC3 `ota_c3.h`): off, then hold BOOT 3 s again = update mode, upload to the
+  "MusicLink-XXXX" network port. Needs Partition Scheme "Minimal SPIFFS (1.9MB APP with OTA)";
+  one short USB upload put it on. Keep any USB upload short.
   One of the user's two SuperMinis was flaky from the start (COM port dropping in a reset loop);
   recovery: hold BOOT while plugging in, enable *Erase All Flash Before Sketch Upload*, re-upload.
   Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).

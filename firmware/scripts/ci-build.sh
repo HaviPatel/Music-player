@@ -173,7 +173,8 @@ compile() {  # label sketch fqbn [extra arduino-cli args...]
   local label="$1" sketch="$2" fqbn="$3"
   shift 3
   local board out
-  board="${fqbn##*:}"
+  board="${fqbn#*:*:}"
+  board="${board%%:*}"  # esp32:esp32:esp32c3:PartitionScheme=... -> esp32c3
   out="$CI_DIR/logs/${label}-${board}.log"
   mkdir -p "$CI_DIR/logs"
   log "compile $label for $fqbn"
@@ -199,6 +200,11 @@ for fqbn in $FQBNS; do
     [[ "$(basename "$ex")" == "NowPlayingTFT" ]] && continue  # classic-ESP32 pins, built below
     # ESP32-C3 SuperMini pins: only in the C3 build
     [[ "$(basename "$ex")" == "NowPlayingC3" && "$fqbn" != "esp32:esp32:esp32c3" ]] && continue
+    if [[ "$(basename "$ex")" == "NowPlayingC3" ]]; then
+      # Wi-Fi updates (ota_c3.h) need two 1.9 MB app slots, as the README says
+      compile NowPlayingC3 "$ex" "$fqbn:PartitionScheme=min_spiffs"
+      continue
+    fi
     compile "$(basename "$ex")" "$ex" "$fqbn"
   done
 done
@@ -222,17 +228,17 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
   # NowPlayingTFT's other code paths (the default build covers the backlight on GPIO 33):
   # no backlight pin, landscape, progress hairline, "deep blacks" panel preset.
   # NowPlayingC3's other code paths: 7-pin module (no CS, SPI mode 3), no backlight pin,
-  # landscape, progress hairline.
+  # landscape, progress hairline, no Wi-Fi updates (fits the default partition scheme).
   compile "NowPlayingC3-variant" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
-    --build-property "compiler.cpp.extra_flags=-DTFT_CS_PIN=-1 -DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1"
+    --build-property "compiler.cpp.extra_flags=-DTFT_CS_PIN=-1 -DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DOTA_UPDATES=0"
   # v1.1: full-screen lyrics as the default mode, no lyrics beside the cover, no lyrics store.
-  compile "NowPlayingC3-lyrics-mode" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
+  compile "NowPlayingC3-lyrics-mode" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3:PartitionScheme=min_spiffs \
     --build-property "compiler.cpp.extra_flags=-DDISPLAY_MODE=1 -DLANDSCAPE_LYRICS=0 -DMAX_LYRICS_BYTES=0"
   compile "NowPlayingTFT-landscape-variant" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
     --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DPANEL_TUNING=2"
 fi
 
-log "summary (default partition scheme: 1,310,720 bytes app / 327,680 bytes DRAM)"
+log "summary (default partition scheme: 1,310,720 bytes app / 327,680 bytes DRAM; NowPlayingC3 with Wi-Fi updates: min_spiffs, 1,966,080 bytes app)"
 printf '%-34s %-10s %-24s %-24s\n' "example" "board" "flash" "RAM (globals)"
 for r in "${RESULTS[@]}"; do echo "$r"; done
 exit "$FAILED"

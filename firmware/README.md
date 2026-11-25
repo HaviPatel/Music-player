@@ -344,6 +344,21 @@ skip a track on the way to "off". It also looks after a battery wired straight t
 "Battery low" and switches off instead of restarting over and over; charge it, then press BOOT.
 `BOOT_HOLD_OFF_MS 0` turns both off.
 
+**Updates over Wi-Fi (no USB cable):** handy when the battery is soldered to the 5V pin, because
+then a USB cable would push the PC's 5 V into the battery.
+1. Upload once over USB with *Tools → Partition Scheme → **Minimal SPIFFS (1.9MB APP with
+   OTA/190KB SPIFFS)***. Wi-Fi updates need its two big app slots.
+2. Next time: switch off (hold BOOT 3 s), then hold BOOT 3 s again. The screen says "Update
+   mode"; let go. It restarts with Bluetooth off and Wi-Fi on:
+   - with `OTA_WIFI_SSID` / `OTA_WIFI_PASSWORD` set, it joins your Wi-Fi;
+   - otherwise it makes a hotspot named like the device (password `OTA_AP_PASSWORD`, default
+     `musiclink`); join it from the PC.
+3. In the Arduino IDE pick *Tools → Port →* the **MusicLink-XXXX** network port and Upload. It
+   restarts with the new code.
+
+BOOT, or 5 minutes without an upload, goes back to normal. `OTA_PASSWORD` makes the IDE ask for a
+password. `OTA_UPDATES 0` leaves Wi-Fi out, and then the default partition scheme is enough.
+
 The display stays off the strapping pins 2, 8 (blue LED) and 9 (BOOT). SPI runs at **40 MHz**;
 use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a negative:
 `PANEL_INVERT false`; red and blue swapped: `PANEL_RGB_ORDER true`. The ST7789 has no panel

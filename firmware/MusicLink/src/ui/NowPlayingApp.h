@@ -232,8 +232,13 @@ class NowPlayingApp {
   // Also a low-battery guard (for boards fed straight from a Li-ion, no booster): after a
   // brownout restart begin() shows "Battery low" and switches off instead of starting, so a nearly
   // empty battery doesn't make it restart over and over. Call before begin().
-  void enablePowerOff(uint32_t holdMs, std::function<void()> sleepDisplay = nullptr) {
+  // holdWhileOff (optional): runs if the press that wakes it is held for holdMs too (e.g. the
+  // sketch asks for its update mode); the backlight comes on so whatever it drew shows. It still
+  // restarts when BOOT is let go.
+  void enablePowerOff(uint32_t holdMs, std::function<void()> sleepDisplay = nullptr,
+                      std::function<void()> holdWhileOff = nullptr) {
     sleepDisplay_ = std::move(sleepDisplay);
+    holdWhileOff_ = std::move(holdWhileOff);
     powerOffMs_ = cfg_.bootPin >= 0 ? holdMs : 0;
     boot_.setHold(powerOffMs_);
   }
@@ -458,8 +463,19 @@ class NowPlayingApp {
     gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
     esp_light_sleep_start();
-    // Woken by BOOT. Wait until it is let go: it is a strapping pin, and held low through a
-    // restart it could start the chip in download mode.
+    // Woken by BOOT. Held as long again? Then the sketch's holdWhileOff runs (once).
+    const uint32_t wokeAt = millis();
+    bool held = false;
+    while (digitalRead(cfg_.bootPin) == LOW) {
+      if (!held && holdWhileOff_ && millis() - wokeAt >= powerOffMs_) {
+        held = true;
+        holdWhileOff_();
+        writeBacklight(settings_.backlight);
+      }
+      delay(5);
+    }
+    // Wait until it is let go: it is a strapping pin, and held low through a restart it could
+    // start the chip in download mode.
     waitBootReleased();
     esp_restart();
   }
@@ -699,6 +715,7 @@ class NowPlayingApp {
   nptui::MusicLinkLyricsSource lyricsSource_;
   PanelHook panelHook_;
   std::function<void()> sleepDisplay_;
+  std::function<void()> holdWhileOff_;
   uint32_t powerOffMs_ = 0;  // enablePowerOff(): BOOT hold time, 0 = off
   bool bleStarted_ = false;
   bool saveDue_ = false;
