@@ -57,8 +57,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   **Power (current build):** SX 523450 1000 mAh Li-Po → TP4056 (USB-C, with protection) → OUT+/OUT−
   straight to the C3's 5V/G pins. No MT3608 booster any more, no power switch: holding BOOT 3 s is
   the soft off (light sleep), and a brownout restart (battery nearly empty) shows "Battery low" and
-  switches off. TP4056 OUT+ is the battery itself, so unplug the battery before plugging the C3's
-  USB into the PC to upload.
+  switches off. TP4056 OUT+ is the battery itself and the battery is **soldered** (can't be
+  unplugged), so plugging the C3's USB into the PC pushes USB 5 V into the battery (the TP4056's
+  protection stops it at ~4.3 V). Recommended fix: a Schottky diode (1N5819 / SS14) in the wire
+  from TP4056 OUT+ to the C3's 5V pin, stripe toward the C3. Until then: keep PC uploads short.
   One of the user's two SuperMinis was flaky from the start (COM port dropping in a reset loop);
   recovery: hold BOOT while plugging in, enable *Erase All Flash Before Sketch Upload*, re-upload.
   Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).

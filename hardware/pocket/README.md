@@ -67,8 +67,13 @@ There's no booster and no switch.
 - Months switched off (hold BOOT 3 s).
 - When the battery is nearly empty the C3 can't keep going. It then shows "Battery low" and
   switches itself off, instead of restarting over and over. Charge it, then press BOOT.
-- To upload new code over the C3's own USB-C, unplug the battery first. The C3's 5V pin is wired
-  to the battery, so the PC's 5 V would push straight into it.
+- **Uploading new code over the C3's own USB-C:** the C3's 5V pin is wired to the (soldered)
+  battery, so the PC's 5 V pushes straight into it. The TP4056's protection chip stops it at about
+  4.3 V, so a quick upload is OK, but don't leave it plugged into the PC for long.
+  - The proper fix is one Schottky diode (1N5819 or SS14) in the wire from TP4056 OUT+ to the
+    C3's 5V pin, with the stripe toward the C3.
+  - After that, plugging into the PC is completely fine.
+  - It costs about an hour of runtime (the diode drops ~0.3 V).
 
 ## Check before printing
 - **The post to BOOT** goes straight up from the back:
