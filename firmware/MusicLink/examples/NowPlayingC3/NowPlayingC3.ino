@@ -11,7 +11,8 @@
 
   Wiring, panel options, backlight, colours, buttons: config.h.
 
-  BOOT button (GPIO9): short press = play/pause, long press = next, double press = previous.
+  BOOT button (GPIO9): short press = play/pause, long press = next, double press = previous,
+  hold 3 s = switch off, press again = switch on (BOOT_HOLD_OFF_MS in config.h).
 
   Serial Monitor (115200 baud, "Newline"): live tuning, type "help".
     b <0-255>  brightness          c / k / g / s <x>  contrast / black level / gamma / saturation
@@ -40,6 +41,9 @@
 #endif
 #ifndef MAX_LYRICS_BYTES
 #define MAX_LYRICS_BYTES 6144
+#endif
+#ifndef BOOT_HOLD_OFF_MS
+#define BOOT_HOLD_OFF_MS 3000
 #endif
 #include "display_c3.h"
 
@@ -79,6 +83,7 @@ void setup() {
   app.beginBacklight();
 
   app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
+  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); });  // hold BOOT = off
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");
 }

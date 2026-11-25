@@ -334,7 +334,12 @@ library.
 | DC | GPIO5 | `TFT_DC_PIN` |
 | CS (8-pin modules) | GPIO7 | `TFT_CS_PIN`; 7-pin modules (no CS): `-1`, the bus then uses SPI mode 3 |
 | BLK | GPIO3 | `TFT_BACKLIGHT_PIN` (PWM) |
-| — | BOOT (GPIO9) | short = play/pause, long = next, double = previous |
+| — | BOOT (GPIO9) | short = play/pause, long = next, double = previous, hold 3 s = off |
+
+**BOOT as on/off:** hold BOOT for 3 s (`BOOT_HOLD_OFF_MS`) to switch off: backlight, panel and
+Bluetooth go off and the chip sleeps (light sleep, very little current); press BOOT to switch on
+again (it restarts). With on/off enabled a long press (next) fires when you let go, so it doesn't
+skip a track on the way to "off". `BOOT_HOLD_OFF_MS 0` turns it off.
 
 The display stays off the strapping pins 2, 8 (blue LED) and 9 (BOOT). SPI runs at **40 MHz**;
 use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a negative:

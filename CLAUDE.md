@@ -15,6 +15,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.
   The laptop imports the shell's measured display/button/lip numbers; regenerate with
   `python3 hardware/laptop/generate_laptop.py` (it also checks the hinge sweep 0–180°).
+- `hardware/pocket/` — the user's current build: screwed body + face cover (M3×5 screws into M3×4×5
+  heat-set inserts) around their hand-built stack (66.5 × 37 × 15.9, C3 under the screen, battery
+  at the back), BOOT pressed through the back, USB-C tunnel north. `generate_pocket.py` checks the
+  stack doesn't touch the case. Firmware: hold BOOT 3 s = off (`BOOT_HOLD_OFF_MS`, light sleep).
 
 ## Checks
 - `bash firmware/test/run_tests.sh` — firmware protocol tests

@@ -1,7 +1,8 @@
 // NowPlayingApp.h — everything the NowPlayingTFT / NowPlayingC3 sketches share besides the
-// display set-up: MusicLink callbacks -> NowPlayingUI, BOOT-button gestures and optional extra
-// buttons, optimistic play/pause, backlight PWM with idle dimming, `[mem]` logging and the live
-// Serial tuning (b / p / c / k / g / s / t / save / reset / mem / help, kept in NVS).
+// display set-up: MusicLink callbacks -> NowPlayingUI, BOOT-button gestures (optionally also
+// on/off) and optional extra buttons, optimistic play/pause, backlight PWM with idle dimming,
+// `[mem]` logging and the live Serial tuning (b / p / c / k / g / s / t / save / reset / mem /
+// help, kept in NVS).
 //
 // ESP32 Arduino only (LEDC, Preferences). Used as:
 //
@@ -12,7 +13,10 @@
 
 #include <Arduino.h>
 #include <MusicLink.h>
+#include <NimBLEDevice.h>  // deinit before sleeping (enablePowerOff)
 #include <Preferences.h>
+#include <driver/gpio.h>
+#include <esp_sleep.h>
 #include <string.h>
 
 #include <functional>
@@ -99,14 +103,18 @@ struct AppConfig {
   const char* prefsNamespace;
 };
 
-// BOOT button gestures: debounced short / long / double press.
+// BOOT button gestures: debounced short / long / double press, and optionally a hold.
 class GestureButton {
  public:
-  enum Gesture { NONE, SHORT_PRESS, DOUBLE_PRESS, LONG_PRESS };
+  enum Gesture { NONE, SHORT_PRESS, DOUBLE_PRESS, LONG_PRESS, HOLD };
   explicit GestureButton(int pin) : pin_(pin) {}
   void begin() {
     if (pin_ >= 0) pinMode(pin_, INPUT_PULLUP);
   }
+  // holdMs > 0: holding the button that long fires HOLD, and a long press then fires when the
+  // button is let go (so it doesn't fire on the way to a hold). 0 (default): no HOLD, a long
+  // press fires while the button is still down.
+  void setHold(uint32_t holdMs) { holdMs_ = holdMs; }
   Gesture poll() {
     if (pin_ < 0) return NONE;
     const uint32_t now = millis();
@@ -121,6 +129,10 @@ class GestureButton {
         downAt_ = now;
         longFired_ = false;
       } else if (!longFired_) {
+        if (holdMs_ > 0 && now - downAt_ >= kLongPressMs) {
+          clicks_ = 0;
+          return LONG_PRESS;  // let go after a long press, before the hold time
+        }
         ++clicks_;
         upAt_ = now;
         if (clicks_ >= 2) {
@@ -129,10 +141,18 @@ class GestureButton {
         }
       }
     }
-    if (pressed_ && !longFired_ && now - downAt_ >= kLongPressMs) {
-      longFired_ = true;
-      clicks_ = 0;
-      return LONG_PRESS;
+    if (pressed_ && !longFired_) {
+      const uint32_t held = now - downAt_;
+      if (holdMs_ == 0 && held >= kLongPressMs) {
+        longFired_ = true;
+        clicks_ = 0;
+        return LONG_PRESS;
+      }
+      if (holdMs_ > 0 && held >= holdMs_) {
+        longFired_ = true;
+        clicks_ = 0;
+        return HOLD;
+      }
     }
     if (!pressed_ && clicks_ == 1 && now - upAt_ >= kDoubleGapMs) {
       clicks_ = 0;
@@ -146,6 +166,7 @@ class GestureButton {
   static const uint32_t kLongPressMs = 600;
   static const uint32_t kDoubleGapMs = 300;
   int pin_;
+  uint32_t holdMs_ = 0;
   bool lastRaw_ = false, pressed_ = false, longFired_ = false;
   uint32_t changedAt_ = 0, downAt_ = 0, upAt_ = 0;
   uint8_t clicks_ = 0;
@@ -201,6 +222,16 @@ class NowPlayingApp {
 
   void setPanelHook(PanelHook hook) { panelHook_ = std::move(hook); }
   const Settings& settings() const { return settings_; }
+
+  // BOOT as an on/off button: holding it holdMs switches off (backlight off, sleepDisplay() puts
+  // the panel to sleep, Bluetooth off, light sleep, which uses very little), pressing it again
+  // switches on (a fresh start). A long press (next) then fires when the button is let go.
+  // 0 = not used (the default). Light sleep, not deep sleep: the C3 can only wake from deep sleep
+  // on GPIO 0-5, and BOOT is GPIO9.
+  void enablePowerOff(uint32_t holdMs, std::function<void()> sleepDisplay = nullptr) {
+    sleepDisplay_ = std::move(sleepDisplay);
+    boot_.setHold(cfg_.bootPin >= 0 ? holdMs : 0);
+  }
 
   // Settings saved with "save" (unless config.h changed since). Call first in setup().
   void loadSettings() {
@@ -341,6 +372,7 @@ class NowPlayingApp {
       case nptui::GestureButton::SHORT_PRESS: activity(); togglePlayPause(); break;
       case nptui::GestureButton::LONG_PRESS: activity(); link_.next(); break;
       case nptui::GestureButton::DOUBLE_PRESS: activity(); link_.previous(); break;
+      case nptui::GestureButton::HOLD: powerOff(); break;  // returns only through a restart
       default: break;
     }
     if (play_.pressed()) {
@@ -395,6 +427,33 @@ class NowPlayingApp {
       ui_.setPlaying(!playing);  // optimistic; the phone confirms with PLAYBACK
       optimistic_ = true;
       optimisticSince_ = millis();
+    }
+  }
+
+  // ---- on/off (enablePowerOff) ----
+  void powerOff() {
+    Serial.println("power: off (press BOOT to switch on)");
+    writeBacklight(0);
+    if (sleepDisplay_) sleepDisplay_();
+    NimBLEDevice::deinit(true);
+    waitBootReleased();  // a held button would wake it straight away
+    Serial.flush();
+    const gpio_num_t pin = static_cast<gpio_num_t>(cfg_.bootPin);
+    gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    esp_light_sleep_start();
+    // Woken by BOOT. Wait until it is let go: it is a strapping pin, and held low through a
+    // restart it could start the chip in download mode.
+    waitBootReleased();
+    esp_restart();
+  }
+
+  void waitBootReleased() {
+    uint32_t upSince = millis();
+    for (;;) {
+      if (digitalRead(cfg_.bootPin) == LOW) upSince = millis();
+      else if (millis() - upSince >= 50) return;
+      delay(5);
     }
   }
 
@@ -623,6 +682,7 @@ class NowPlayingApp {
   Settings settings_;
   nptui::MusicLinkLyricsSource lyricsSource_;
   PanelHook panelHook_;
+  std::function<void()> sleepDisplay_;
   bool saveDue_ = false;
   uint32_t changedAt_ = 0;
   nptui::GestureButton boot_;

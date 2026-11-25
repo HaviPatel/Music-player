@@ -127,12 +127,19 @@
 
 // ---------------------------------------------------------------------------
 // Buttons (to GND, internal pull-ups). The BOOT button (GPIO9) is used by default:
-//   short press = play / pause, long press = next, double press = previous.
+//   short press = play / pause, long press = next, double press = previous,
+//   hold BOOT_HOLD_OFF_MS = switch off (press again to switch on).
 // Extra buttons are optional: -1 = not connected. Free pins: 0, 1, 20, 21 (20/21 are the
 // UART pins, free while Serial runs over USB).
 // ---------------------------------------------------------------------------
 #ifndef BOOT_BUTTON_PIN
 #define BOOT_BUTTON_PIN 9
+#endif
+// BOOT as on/off: hold it this long (ms) to switch off (screen and Bluetooth off, the chip sleeps
+// and uses very little); press it to switch back on. A long press (next) then fires when you let
+// go. 0 = no on/off (a long press fires while held, as before).
+#ifndef BOOT_HOLD_OFF_MS
+#define BOOT_HOLD_OFF_MS 3000
 #endif
 #ifndef BUTTON_PREV_PIN
 #define BUTTON_PREV_PIN -1
