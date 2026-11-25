@@ -339,7 +339,10 @@ library.
 **BOOT as on/off:** hold BOOT for 3 s (`BOOT_HOLD_OFF_MS`) to switch off: backlight, panel and
 Bluetooth go off and the chip sleeps (light sleep, very little current); press BOOT to switch on
 again (it restarts). With on/off enabled a long press (next) fires when you let go, so it doesn't
-skip a track on the way to "off". `BOOT_HOLD_OFF_MS 0` turns it off.
+skip a track on the way to "off". It also looks after a battery wired straight to the 5V pin
+(through a TP4056, no booster): when a nearly empty battery makes the board restart, it shows
+"Battery low" and switches off instead of restarting over and over; charge it, then press BOOT.
+`BOOT_HOLD_OFF_MS 0` turns both off.
 
 The display stays off the strapping pins 2, 8 (blue LED) and 9 (BOOT). SPI runs at **40 MHz**;
 use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a negative:

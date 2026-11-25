@@ -54,6 +54,11 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   crystal, USB mode USB-Serial/JTAG, MAC 44:bd:8d:4f:68:1c, shows up as COM5. NowPlayingC3 uses
   930,452 B flash (70% of 1,310,720) and 32,612 B static RAM; runtime free heap ≈ 52 KB
   (largest block ≈ 43 KB) once BLE + UI are up.
+  **Power (current build):** SX 523450 1000 mAh Li-Po → TP4056 (USB-C, with protection) → OUT+/OUT−
+  straight to the C3's 5V/G pins. No MT3608 booster any more, no power switch: holding BOOT 3 s is
+  the soft off (light sleep), and a brownout restart (battery nearly empty) shows "Battery low" and
+  switches off. TP4056 OUT+ is the battery itself, so unplug the battery before plugging the C3's
+  USB into the PC to upload.
   One of the user's two SuperMinis was flaky from the start (COM port dropping in a reset loop);
   recovery: hold BOOT while plugging in, enable *Erase All Flash Before Sketch Upload*, re-upload.
   Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).

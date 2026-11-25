@@ -17,6 +17,7 @@
 #include <Preferences.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
+#include <esp_system.h>  // esp_reset_reason (low-battery guard)
 #include <string.h>
 
 #include <functional>
@@ -228,9 +229,13 @@ class NowPlayingApp {
   // switches on (a fresh start). A long press (next) then fires when the button is let go.
   // 0 = not used (the default). Light sleep, not deep sleep: the C3 can only wake from deep sleep
   // on GPIO 0-5, and BOOT is GPIO9.
+  // Also a low-battery guard (for boards fed straight from a Li-ion, no booster): after a
+  // brownout restart begin() shows "Battery low" and switches off instead of starting, so a nearly
+  // empty battery doesn't make it restart over and over. Call before begin().
   void enablePowerOff(uint32_t holdMs, std::function<void()> sleepDisplay = nullptr) {
     sleepDisplay_ = std::move(sleepDisplay);
-    boot_.setHold(cfg_.bootPin >= 0 ? holdMs : 0);
+    powerOffMs_ = cfg_.bootPin >= 0 ? holdMs : 0;
+    boot_.setHold(powerOffMs_);
   }
 
   // Settings saved with "save" (unless config.h changed since). Call first in setup().
@@ -272,6 +277,15 @@ class NowPlayingApp {
     ui_.setTone(settings_.tone, false);
     ui_.setView(settings_.rotation, settings_.mode, settings_.flags);
     ui_.setLyricsSource(&lyricsSource_);
+    if (powerOffMs_ > 0 && esp_reset_reason() == ESP_RST_BROWNOUT) {
+      // Restarted because the supply sagged: a nearly empty battery (without a booster the
+      // regulator drops out near empty). Say so and switch off; charge it, then press BOOT.
+      Serial.println("power: brownout restart (battery low), switching off");
+      writeBacklight(40);  // dim, so the message itself doesn't sag the battery again
+      ui_.showError("Battery low", "Charge it, then press BOOT");
+      delay(2500);
+      powerOff();  // Bluetooth isn't started yet; returns only through a restart
+    }
     if (!ui_.spritesOk()) Serial.println("WARNING: not enough RAM for the text sprites");
     if (!ui_.decoderOk()) Serial.println("WARNING: not enough RAM for the JPEG decoder (no covers)");
     Serial.printf("[mem] ui: cover copy %lu bytes (%ux%u), decoder %lu bytes\n",
@@ -345,6 +359,7 @@ class NowPlayingApp {
     lc.maxLyricsBytes = cfg_.maxLyricsBytes;
     lc.displaySettings = true;
     const bool ok = link_.begin(lc);
+    bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
     link_.reportDisplay(nptui::toDisplay(settings_));  // DISPLAY_STATE after the phone's HELLO
     Serial.printf("[mem] lyrics store %lu bytes\n", static_cast<unsigned long>(link_.lyricsMemoryBytes()));
@@ -435,7 +450,8 @@ class NowPlayingApp {
     Serial.println("power: off (press BOOT to switch on)");
     writeBacklight(0);
     if (sleepDisplay_) sleepDisplay_();
-    NimBLEDevice::deinit(true);
+    if (bleStarted_) NimBLEDevice::deinit(true);
+    pinMode(cfg_.bootPin, INPUT_PULLUP);  // (the low-battery guard runs before the buttons' begin())
     waitBootReleased();  // a held button would wake it straight away
     Serial.flush();
     const gpio_num_t pin = static_cast<gpio_num_t>(cfg_.bootPin);
@@ -683,6 +699,8 @@ class NowPlayingApp {
   nptui::MusicLinkLyricsSource lyricsSource_;
   PanelHook panelHook_;
   std::function<void()> sleepDisplay_;
+  uint32_t powerOffMs_ = 0;  // enablePowerOff(): BOOT hold time, 0 = off
+  bool bleStarted_ = false;
   bool saveDue_ = false;
   uint32_t changedAt_ = 0;
   nptui::GestureButton boot_;

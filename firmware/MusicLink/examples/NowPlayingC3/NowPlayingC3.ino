@@ -13,6 +13,8 @@
 
   BOOT button (GPIO9): short press = play/pause, long press = next, double press = previous,
   hold 3 s = switch off, press again = switch on (BOOT_HOLD_OFF_MS in config.h).
+  Battery straight to the 5V pin (no booster): when a nearly empty battery makes it restart, it
+  shows "Battery low" and switches off; charge it, then press BOOT.
 
   Serial Monitor (115200 baud, "Newline"): live tuning, type "help".
     b <0-255>  brightness          c / k / g / s <x>  contrast / black level / gamma / saturation
@@ -82,8 +84,8 @@ void setup() {
   display.fillScreen(0);
   app.beginBacklight();
 
+  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); });  // hold BOOT = off (before begin)
   app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
-  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); });  // hold BOOT = off
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");
 }

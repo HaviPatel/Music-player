@@ -58,7 +58,17 @@ PrusaSlicer with these values: about **35 min**, **8.2 m / 26 g** of filament.
 
 The on/off part needs the updated NowPlayingC3 firmware (`BOOT_HOLD_OFF_MS` in `config.h`, 3000 by
 default). "Off" is a deep nap, not a real power cut: it still uses a tiny bit of battery, so a
-full charge lasts weeks to months switched off.
+full charge lasts months switched off.
+
+## Power
+Battery (SX 523450, 1000 mAh) → TP4056 (USB-C, charges it) → straight to the C3's 5V and G pins.
+There's no booster and no switch.
+- About 12–13 h of music per charge.
+- Months switched off (hold BOOT 3 s).
+- When the battery is nearly empty the C3 can't keep going. It then shows "Battery low" and
+  switches itself off, instead of restarting over and over. Charge it, then press BOOT.
+- To upload new code over the C3's own USB-C, unplug the battery first. The C3's 5V pin is wired
+  to the battery, so the PC's 5 V would push straight into it.
 
 ## Check before printing
 - **The post to BOOT** goes straight up from the back:

@@ -137,7 +137,8 @@
 #endif
 // BOOT as on/off: hold it this long (ms) to switch off (screen and Bluetooth off, the chip sleeps
 // and uses very little); press it to switch back on. A long press (next) then fires when you let
-// go. 0 = no on/off (a long press fires while held, as before).
+// go. It also guards a battery wired straight to the 5V pin: a restart caused by a nearly empty
+// battery shows "Battery low" and switches off. 0 = neither (a long press fires while held).
 #ifndef BOOT_HOLD_OFF_MS
 #define BOOT_HOLD_OFF_MS 3000
 #endif
