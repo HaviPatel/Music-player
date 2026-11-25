@@ -139,8 +139,9 @@ static void backToMusic() {
 }
 
 // Off like NowPlayingC3's off (screen and Wi-Fi off, light sleep) instead of draining the battery
-// with Wi-Fi on. BOOT switches it on again, into update mode.
-[[noreturn]] static void sleepUntilBoot() {
+// with Wi-Fi on. BOOT switches it on again, into update mode. Never returns (it ends in a
+// restart); no [[noreturn]] here, because the prototype Arduino writes for it wouldn't have it.
+static void sleepUntilBoot() {
   Serial.println("updater: off (press BOOT for update mode)");
   backlight(0);
   display.sleep();
