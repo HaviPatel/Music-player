@@ -15,9 +15,10 @@
   hold 3 s = switch off, press again = switch on (BOOT_HOLD_OFF_MS in config.h).
   Battery straight to the 5V pin (no booster): when a nearly empty battery makes it restart, it
   shows "Battery low" and switches off; charge it, then press BOOT.
-  Updates over Wi-Fi (no USB cable, ota_c3.h): switch off, hold BOOT 3 s again = update mode,
-  then upload to the "MusicLink-XXXX" network port. Partition Scheme: "Minimal SPIFFS (1.9MB APP
-  with OTA/190KB SPIFFS)".
+  Updates over Wi-Fi (no USB cable): switch off, hold BOOT 3 s again = update mode, then upload
+  to the "MusicLink-XXXX" network port. This needs the C3Updater example on the board too (it
+  lives in the second program slot, so this sketch has no Wi-Fi and keeps its RAM); see
+  firmware/README.md. Partition Scheme: "Default".
 
   Serial Monitor (115200 baud, "Newline"): live tuning, type "help".
     b <0-255>  brightness          c / k / g / s <x>  contrast / black level / gamma / saturation
@@ -50,24 +51,12 @@
 #ifndef BOOT_HOLD_OFF_MS
 #define BOOT_HOLD_OFF_MS 3000
 #endif
-#ifndef OTA_UPDATES  // over-the-air updates (ota_c3.h); needs the "Minimal SPIFFS" partition scheme
+#ifndef OTA_UPDATES  // "hold BOOT while off" = update mode (starts C3Updater, updater_c3.h)
 #define OTA_UPDATES 1
-#endif
-#ifndef OTA_WIFI_SSID
-#define OTA_WIFI_SSID ""
-#endif
-#ifndef OTA_WIFI_PASSWORD
-#define OTA_WIFI_PASSWORD ""
-#endif
-#ifndef OTA_AP_PASSWORD
-#define OTA_AP_PASSWORD "musiclink"
-#endif
-#ifndef OTA_PASSWORD
-#define OTA_PASSWORD ""
 #endif
 #include "display_c3.h"
 #if OTA_UPDATES
-#include "ota_c3.h"
+#include "updater_c3.h"
 #endif
 
 #if !defined(CONFIG_IDF_TARGET_ESP32C3)
@@ -106,10 +95,8 @@ void setup() {
   app.beginBacklight();
 
 #if OTA_UPDATES
-  // Asked for with "hold BOOT while off": Wi-Fi update mode instead of the normal start.
-  if (BOOT_BUTTON_PIN >= 0 && ota::takeRequest()) ota::run(display, DEVICE_NAME, BOOT_BUTTON_PIN);
-  // hold BOOT = off (before begin); while off, hold BOOT again = update mode
-  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); }, [] { ota::request(display); });
+  // hold BOOT = off (before begin); while off, hold BOOT again = update mode (C3Updater)
+  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); }, [] { updater::request(display); });
 #else
   app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); });  // hold BOOT = off (before begin)
 #endif

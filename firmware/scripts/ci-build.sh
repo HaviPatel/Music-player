@@ -165,6 +165,15 @@ install_lib TFT_eSPI Bodmer/TFT_eSPI "V$TFT_ESPI_VERSION" "$TFT_ESPI_VERSION"
 install_lib JPEGDEC bitbank2/JPEGDEC "$JPEGDEC_VERSION"
 
 # ---------------------------------------------------------------------------
+# C3Updater shows its screens on NowPlayingC3's display with NowPlayingC3's config.h (users copy
+# theirs over), so its copies of both must stay the same files.
+# ---------------------------------------------------------------------------
+for f in display_c3.h config.h; do
+  cmp -s "$LIB_DIR/examples/NowPlayingC3/$f" "$LIB_DIR/examples/C3Updater/$f" ||
+    die "examples/C3Updater/$f differs from examples/NowPlayingC3/$f (copy it over)"
+done
+
+# ---------------------------------------------------------------------------
 # Compile
 # ---------------------------------------------------------------------------
 RESULTS=()
@@ -199,12 +208,7 @@ for fqbn in $FQBNS; do
   for ex in "$LIB_DIR"/examples/*/; do
     [[ "$(basename "$ex")" == "NowPlayingTFT" ]] && continue  # classic-ESP32 pins, built below
     # ESP32-C3 SuperMini pins: only in the C3 build
-    [[ "$(basename "$ex")" == "NowPlayingC3" && "$fqbn" != "esp32:esp32:esp32c3" ]] && continue
-    if [[ "$(basename "$ex")" == "NowPlayingC3" ]]; then
-      # Wi-Fi updates (ota_c3.h) need two 1.9 MB app slots, as the README says
-      compile NowPlayingC3 "$ex" "$fqbn:PartitionScheme=min_spiffs"
-      continue
-    fi
+    [[ "$(basename "$ex")" =~ ^(NowPlayingC3|C3Updater)$ && "$fqbn" != "esp32:esp32:esp32c3" ]] && continue
     compile "$(basename "$ex")" "$ex" "$fqbn"
   done
 done
@@ -228,17 +232,20 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
   # NowPlayingTFT's other code paths (the default build covers the backlight on GPIO 33):
   # no backlight pin, landscape, progress hairline, "deep blacks" panel preset.
   # NowPlayingC3's other code paths: 7-pin module (no CS, SPI mode 3), no backlight pin,
-  # landscape, progress hairline, no Wi-Fi updates (fits the default partition scheme).
+  # landscape, progress hairline, no update mode.
   compile "NowPlayingC3-variant" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
     --build-property "compiler.cpp.extra_flags=-DTFT_CS_PIN=-1 -DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DOTA_UPDATES=0"
+  # C3Updater: no backlight pin, landscape.
+  compile "C3Updater-variant" "$LIB_DIR/examples/C3Updater" esp32:esp32:esp32c3 \
+    --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1"
   # v1.1: full-screen lyrics as the default mode, no lyrics beside the cover, no lyrics store.
-  compile "NowPlayingC3-lyrics-mode" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3:PartitionScheme=min_spiffs \
+  compile "NowPlayingC3-lyrics-mode" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
     --build-property "compiler.cpp.extra_flags=-DDISPLAY_MODE=1 -DLANDSCAPE_LYRICS=0 -DMAX_LYRICS_BYTES=0"
   compile "NowPlayingTFT-landscape-variant" "$LIB_DIR/examples/NowPlayingTFT" esp32:esp32:nodemcu-32s \
     --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1 -DSHOW_PROGRESS=1 -DPANEL_TUNING=2"
 fi
 
-log "summary (default partition scheme: 1,310,720 bytes app / 327,680 bytes DRAM; NowPlayingC3 with Wi-Fi updates: min_spiffs, 1,966,080 bytes app)"
+log "summary (default partition scheme: 1,310,720 bytes app / 327,680 bytes DRAM)"
 printf '%-34s %-10s %-24s %-24s\n' "example" "board" "flash" "RAM (globals)"
 for r in "${RESULTS[@]}"; do echo "$r"; done
 exit "$FAILED"

@@ -71,8 +71,8 @@ There's no booster and no switch.
   ("Update mode"), then in the Arduino IDE upload to the **MusicLink-XXXX** network port.
   - Details are in `firmware/README.md`.
   - The C3's 5V pin is wired to the soldered battery, so a USB cable from the PC would push its
-    5 V straight into it. The one USB upload that puts the Wi-Fi update code on should be quick.
-    The TP4056's protection chip stops it at about 4.3 V anyway.
+    5 V straight into it. The one USB upload that puts the updater (`C3Updater`) on should be
+    quick. The TP4056's protection chip stops it at about 4.3 V anyway.
 
 ## Check before printing
 - **The post to BOOT** goes straight up from the back:

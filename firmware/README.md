@@ -23,6 +23,7 @@ The wire protocol is specified in [`docs/PROTOCOL.md`](../docs/PROTOCOL.md).
     ILI9341**: [jump to its section](#nodemcu-32s--28-ili9341-nowplayingtft)
   * `examples/NowPlayingC3` — the same screen with **LovyanGFX**, set up for an **ESP32-C3
     SuperMini + 2.0″ GMT020-02 (ST7789V)**: [jump to its section](#esp32-c3-supermini--20-st7789-nowplayingc3)
+  * `examples/C3Updater` — Wi-Fi updates for NowPlayingC3 (a second program next to it on the C3)
   * `src/ui/` — the screen code both share (`NowPlayingUI.h`, `NowPlayingApp.h`, Inter fonts);
     header-only, so sketches that don't include it need no display library
 * **`test/run_tests.sh`** — host unit tests of the protocol layer against `docs/protocol-vectors.json`
@@ -345,19 +346,34 @@ skip a track on the way to "off". It also looks after a battery wired straight t
 `BOOT_HOLD_OFF_MS 0` turns both off.
 
 **Updates over Wi-Fi (no USB cable):** handy when the battery is soldered to the 5V pin, because
-then a USB cable would push the PC's 5 V into the battery.
-1. Upload once over USB with *Tools → Partition Scheme → **Minimal SPIFFS (1.9MB APP with
-   OTA/190KB SPIFFS)***. Wi-Fi updates need its two big app slots.
-2. Next time: switch off (hold BOOT 3 s), then hold BOOT 3 s again. The screen says "Update
-   mode"; let go. It restarts with Bluetooth off and Wi-Fi on:
-   - with `OTA_WIFI_SSID` / `OTA_WIFI_PASSWORD` set, it joins your Wi-Fi;
-   - otherwise it makes a hotspot named like the device (password `OTA_AP_PASSWORD`, default
-     `musiclink`); join it from the PC.
-3. In the Arduino IDE pick *Tools → Port →* the **MusicLink-XXXX** network port and Upload. It
-   restarts with the new code.
+then a USB cable would push the PC's 5 V into the battery. The C3 holds two programs side by side
+(the default partition scheme has two program slots):
+- **NowPlayingC3**, the music, with no Wi-Fi in it. Just linking Wi-Fi in would take ~26 KB of its
+  RAM, even switched off, and the covers need that RAM.
+- **`examples/C3Updater`**, a small updater with Wi-Fi and no Bluetooth. It takes the new
+  NowPlayingC3 from the Arduino IDE, then starts it.
 
-BOOT, or 5 minutes without an upload, goes back to normal. `OTA_PASSWORD` makes the IDE ask for a
-password. `OTA_UPDATES 0` leaves Wi-Fi out, and then the default partition scheme is enough.
+Once, to put the updater on (the only USB upload, well under a minute):
+1. Copy your NowPlayingC3 `config.h` into the `C3Updater` folder (it replaces the same file there),
+   so the updater knows your pins. At its end, set `OTA_WIFI_SSID` / `OTA_WIFI_PASSWORD` to your
+   Wi-Fi. Leave them `""` and the board makes its own hotspot instead, named like the device
+   (password `OTA_AP_PASSWORD`, default `musiclink`); join it from the PC.
+2. *File → Examples → MusicLink → C3Updater*, same board settings as NowPlayingC3 (Partition
+   Scheme **Default**), Upload over USB, then unplug. The screen says "Update mode" and "Upload
+   NowPlayingC3".
+3. Open NowPlayingC3, *Tools → Port →* the **MusicLink-XXXX** network port, Upload. When it's
+   done the music starts.
+
+Every update after that:
+1. Switch off (hold BOOT 3 s), then hold BOOT 3 s again. The screen says "Update mode"; let go.
+   The updater starts and joins your Wi-Fi (or makes its hotspot).
+2. Upload NowPlayingC3 to the **MusicLink-XXXX** network port.
+
+BOOT, or 5 minutes without an upload, goes back to the music unchanged. A failed upload stays in
+update mode, so just upload again. If the network port doesn't show up, give it a few seconds,
+and on Windows allow the IDE through the firewall when it asks. `OTA_PASSWORD` makes the IDE ask
+for a password. Upload NowPlayingC3 to the network port, never C3Updater: the updater only
+changes over USB.
 
 The display stays off the strapping pins 2, 8 (blue LED) and 9 (BOOT). SPI runs at **40 MHz**;
 use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a negative:

@@ -60,9 +60,12 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   switches off. TP4056 OUT+ is the battery itself and the battery is **soldered** (can't be
   unplugged), so plugging the C3's USB into the PC pushes USB 5 V into the battery (the TP4056's
   protection stops it at ~4.3 V). The user doesn't want a diode, so code goes on **over Wi-Fi**
-  (NowPlayingC3 `ota_c3.h`): off, then hold BOOT 3 s again = update mode, upload to the
-  "MusicLink-XXXX" network port. Needs Partition Scheme "Minimal SPIFFS (1.9MB APP with OTA)";
-  one short USB upload put it on. Keep any USB upload short.
+  with two programs in the default scheme's two app slots: NowPlayingC3 (no Wi-Fi: linking it
+  costs ~26 KB static RAM) and `examples/C3Updater` (Wi-Fi + ArduinoOTA, no BLE). Off, then hold
+  BOOT 3 s again = update mode (NowPlayingC3 `updater_c3.h` boots the updater's slot, found via
+  `src/MusicLinkUpdater.h`: NVS label + SHA-256); upload NowPlayingC3 to the "MusicLink-XXXX"
+  network port. One short USB upload of C3Updater (with the user's config.h copied in) sets it
+  up. Partition Scheme stays "Default". Keep any USB upload short.
   One of the user's two SuperMinis was flaky from the start (COM port dropping in a reset loop);
   recovery: hold BOOT while plugging in, enable *Erase All Flash Before Sketch Upload*, re-upload.
   Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).

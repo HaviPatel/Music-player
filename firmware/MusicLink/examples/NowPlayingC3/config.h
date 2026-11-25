@@ -158,14 +158,16 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// Updates over Wi-Fi, no USB cable (ota_c3.h). Switch off (hold BOOT 3 s), then hold BOOT 3 s
-// again: "Update mode". In the Arduino IDE pick Tools > Port > the "MusicLink-XXXX" network
-// port and Upload. Needs Tools > Partition Scheme > "Minimal SPIFFS (1.9MB APP with OTA/190KB
-// SPIFFS)" (also for the one USB upload that puts this on the board). Needs BOOT_HOLD_OFF_MS.
+// Updates over Wi-Fi, no USB cable. Switch off (hold BOOT 3 s), then hold BOOT 3 s again:
+// "Update mode". That starts C3Updater, a small second program in the board's other program slot
+// (this sketch has no Wi-Fi, so it keeps its RAM). In the Arduino IDE pick Tools > Port > the
+// "MusicLink-XXXX" network port and Upload this sketch. Put C3Updater on once first: copy this
+// config.h into examples/C3Updater and upload it (firmware/README.md). Partition Scheme: Default.
+//   OTA_UPDATES 0                      hold BOOT while off does nothing extra
+// Read by C3Updater (here too, so one config.h serves both sketches):
 //   OTA_WIFI_SSID / OTA_WIFI_PASSWORD  your Wi-Fi; "" = the board makes its own hotspot, named
 //                                      like the device, password OTA_AP_PASSWORD (8+ characters)
 //   OTA_PASSWORD                       asked by the IDE when uploading; "" = none
-//   OTA_UPDATES 0                      leaves Wi-Fi out (the default partition scheme is enough)
 // ---------------------------------------------------------------------------
 #ifndef OTA_UPDATES
 #define OTA_UPDATES 1
