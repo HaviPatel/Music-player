@@ -19,6 +19,8 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   heat-set inserts) around their hand-built stack (66.5 × 37 × 15.9, C3 under the screen, battery
   at the back), BOOT pressed through the back, USB-C tunnel north. `generate_pocket.py` checks the
   stack doesn't touch the case. Firmware: hold BOOT 3 s = off (`BOOT_HOLD_OFF_MS`, light sleep).
+  `generate_pocket_v2.py`: no screws. The laptop lid's faceplate (74 × 40, press-fit lip) on a 16.3 mm
+  tray for the same stack, with the same USB-C/BOOT spots. It imports the laptop and v1 numbers.
 
 ## Checks
 - `bash firmware/test/run_tests.sh` — firmware protocol tests

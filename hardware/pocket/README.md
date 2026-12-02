@@ -1,5 +1,32 @@
 # MusicLink Pocket case
 
+## v2: the laptop's faceplate, no screws
+
+![Pocket v2, real STL render](MusicLink_Pocket_v2_preview.png)
+
+The faceplate comes straight from the laptop lid:
+- 74 × 40 × 2 mm, with the same screen window and glass pocket;
+- the same lip, which presses inside the tray walls and holds it (the shell and laptop work the same way).
+
+It sits on a tray just deep enough for the 15.9 mm stack. The USB-C opening (north wall) and the
+⏻ BOOT tab (back) are at the same spots as in the screwed version below. There are no screws for now.
+
+| | |
+|---|---|
+| Outside | 74 × 40 × 18.3 mm (tray 16.3 + faceplate 2.0) |
+| Holding it shut | the faceplate's lip, a snug press fit, no screws |
+| Room around the stack | 0.5 mm north and south, 0.85 mm left, 4.65 mm right, 0.4 mm under it (foam tape) |
+| Print | `MusicLink_Pocket_v2.stl`: tray floor down + faceplate face down, no supports, about **15 min / 12 g** |
+
+The screen board sits where the laptop lid has it: picture centred left-right, board along the
+north wall. That's why the stack has more room on the right. The lip lands on the screen board's
+rim, beside the glass. `generate_pocket_v2.py` makes the STL and checks that the stack doesn't
+touch the case. Print settings are the same as below.
+
+![Pocket v2, how it goes together](MusicLink_Pocket_v2_exploded.png)
+
+## v1: screwed body + face cover
+
 ![Real STL render](MusicLink_Pocket_preview.png)
 
 A screwed case around the finished stack:
