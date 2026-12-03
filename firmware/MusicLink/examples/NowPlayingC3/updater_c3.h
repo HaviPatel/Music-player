@@ -11,15 +11,17 @@
 
 namespace updater {
 
-// Two lines, centred, built-in font (max 13 / 20 characters across in portrait).
+// Two lines, centred, built-in font (max 13 / 20 characters across in portrait; small 128 px
+// wide panels get the next size down, which fits the same text).
 inline void screen(LGFX& d, const char* title, const char* line) {
+  const int t = d.width() < 200 ? 2 : 3;
   d.fillScreen(0x0000);
   d.setTextDatum(1);  // top centre
   d.setTextColor(0xFFFF, 0x0000);
-  d.setTextSize(3);
-  d.drawString(title, d.width() / 2, d.height() / 2 - 30);
-  d.setTextSize(2);
-  d.drawString(line, d.width() / 2, d.height() / 2 + 10);
+  d.setTextSize(t);
+  d.drawString(title, d.width() / 2, d.height() / 2 - 10 * t);
+  d.setTextSize(t - 1);
+  d.drawString(line, d.width() / 2, d.height() / 2 + 4 * t - 2);
 }
 
 // The "hold BOOT while off" hook (BOOT is still held; the restart when it's let go starts

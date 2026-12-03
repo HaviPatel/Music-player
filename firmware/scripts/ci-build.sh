@@ -238,6 +238,11 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
   # C3Updater: no backlight pin, landscape.
   compile "C3Updater-variant" "$LIB_DIR/examples/C3Updater" esp32:esp32:esp32c3 \
     --build-property "compiler.cpp.extra_flags=-DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=1"
+  # 1.8" ST7735S 128x160 (a friend's prototype: DC 2, RST 3, BLK on 3.3 V), portrait flipped.
+  compile "NowPlayingC3-st7735" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
+    --build-property "compiler.cpp.extra_flags=-DPANEL_DRIVER=7735 -DTFT_DC_PIN=2 -DTFT_RST_PIN=3 -DTFT_BACKLIGHT_PIN=-1 -DDISPLAY_ROTATION=2"
+  compile "C3Updater-st7735" "$LIB_DIR/examples/C3Updater" esp32:esp32:esp32c3 \
+    --build-property "compiler.cpp.extra_flags=-DPANEL_DRIVER=7735 -DPANEL_OFFSET_X=2 -DPANEL_OFFSET_Y=1"
   # v1.1: full-screen lyrics as the default mode, no lyrics beside the cover, no lyrics store.
   compile "NowPlayingC3-lyrics-mode" "$LIB_DIR/examples/NowPlayingC3" esp32:esp32:esp32c3 \
     --build-property "compiler.cpp.extra_flags=-DDISPLAY_MODE=1 -DLANDSCAPE_LYRICS=0 -DMAX_LYRICS_BYTES=0"

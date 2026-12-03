@@ -381,6 +381,35 @@ use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a
 presets, so Serial `p` isn't offered; everything else (`b c k g s t save reset mem help`) is the
 same as on NowPlayingTFT.
 
+### Other screen: 1.8″ ST7735S (128×160)
+
+The same sketch runs a 1.8″ **ST7735S** (what Adafruit's library calls `INITR_BLACKTAB`).
+Small screens get a compact layout: a 100 px cover with the title and artist under it across
+the whole width (long titles scroll). Portrait works best.
+
+![NowPlayingC3 on a 128×160 ST7735S: playing, paused, waiting (shown 2×)](MusicLink/extras/preview/c3-st7735-preview.png)
+
+Put these lines at the top of `config.h`, right under `#pragma once`, with that board's pins
+(these are for SCK 4, MOSI 6, CS 7, DC 2, RST 3 and the backlight on 3.3 V):
+
+```cpp
+#define PANEL_DRIVER 7735       // ST7735S, 128x160
+#define TFT_SCLK_PIN 4
+#define TFT_MOSI_PIN 6
+#define TFT_CS_PIN 7
+#define TFT_DC_PIN 2
+#define TFT_RST_PIN 3
+#define TFT_BACKLIGHT_PIN -1    // BLK/LED wired to 3.3 V
+#define TFT_SPI_FREQ 20000000
+#define DISPLAY_ROTATION 2      // portrait, the same way up as Adafruit's rotation 0 (0 = flipped)
+```
+
+If the picture looks wrong:
+- **Stripe of noise along two edges** ("green tab" module): add `#define PANEL_OFFSET_X 2` and
+  `#define PANEL_OFFSET_Y 1`.
+- **Everything a photo negative:** add `#define PANEL_INVERT true`.
+- **Red and blue swapped everywhere:** add `#define PANEL_RGB_ORDER false`.
+
 ### Settings from the phone, lyrics (v1.1)
 
 Both NowPlayingTFT and NowPlayingC3 take their display settings from the Music Link app

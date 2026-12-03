@@ -1,5 +1,6 @@
 // config.h — settings for the NowPlayingC3 example: ESP32-C3 SuperMini + 2.0" GMT020-02
 // (ST7789V, 240x320 IPS, SPI). Everything has a sensible default for the wiring below.
+// A 1.8" ST7735S (128x160) works too: PANEL_DRIVER 7735 (below).
 //
 //   Display pin   C3 SuperMini   here
 //   VCC           3V3
@@ -47,20 +48,28 @@
 #define TFT_SPI_FREQ 27000000
 #endif
 
-// The defaults (invert true, RGB order false) are right for the GMT020-02. Only change them if
-// the WHOLE screen (text and background too) looks wrong: all of it a photo negative -> flip
-// PANEL_INVERT; red and blue swapped everywhere -> flip PANEL_RGB_ORDER.
+// Display chip: 7789 = ST7789 (the GMT020-02, 2.0" 240x320 IPS), 7735 = ST7735S (1.8" 128x160,
+// what Adafruit's library calls INITR_BLACKTAB). A "green tab" ST7735S shows a stripe of noise
+// along two edges: add PANEL_OFFSET_X 2 and PANEL_OFFSET_Y 1.
+#ifndef PANEL_DRIVER
+#define PANEL_DRIVER 7789
+#endif
+
+// The defaults are right for the GMT020-02 (invert on, BGR) and the ST7735S (invert off, RGB).
+// Only change them if the WHOLE screen (text and background too) looks wrong: all of it a photo
+// negative -> flip PANEL_INVERT; red and blue swapped everywhere -> flip PANEL_RGB_ORDER.
 #ifndef PANEL_INVERT
-#define PANEL_INVERT true  // IPS panels need inversion
+#define PANEL_INVERT (PANEL_DRIVER == 7789)  // IPS panels need inversion
 #endif
 #ifndef PANEL_RGB_ORDER
-#define PANEL_RGB_ORDER false
+#define PANEL_RGB_ORDER (PANEL_DRIVER == 7735)
 #endif
 
 // ---------------------------------------------------------------------------
 // Screen orientation (LovyanGFX rotation)
 //   0 = portrait, 2 = portrait upside down        -> 240 x 320, cover on top, text below
 //   1 = landscape, 3 = landscape upside down      -> 320 x 240, cover left, text right
+// The 1.8" 128x160 ST7735S is best in portrait; its 2 is Adafruit's rotation 0.
 // ---------------------------------------------------------------------------
 #ifndef DISPLAY_ROTATION
 #define DISPLAY_ROTATION 0

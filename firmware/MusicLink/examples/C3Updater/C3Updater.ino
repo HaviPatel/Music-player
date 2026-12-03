@@ -80,20 +80,21 @@ static int lastPct = -1;
 static uint32_t idleSince = 0;
 
 // Text lines, centred, built-in font: up to 13 characters across in the title and 20 in the
-// lines below (portrait).
+// lines below (portrait). Small 128 px wide panels get the next size down (same text fits).
 static void screen(const char* title, const char* l1 = "", const char* l2 = "", const char* l3 = "") {
+  const int t = display.width() < 200 ? 2 : 3;
   display.fillScreen(0x0000);
   display.setTextDatum(1);  // top centre
   display.setTextColor(0xFFFF, 0x0000);
   const int cx = display.width() / 2;
-  int y = display.height() / 2 - 52;
-  display.setTextSize(3);
+  int y = display.height() / 2 - 52 * t / 3;
+  display.setTextSize(t);
   display.drawString(title, cx, y);
-  display.setTextSize(2);
-  y += 40;
+  display.setTextSize(t - 1);
+  y += 40 * t / 3;
   for (const char* s : {l1, l2, l3}) {
     if (s && *s) display.drawString(s, cx, y);
-    y += 22;
+    y += 11 * (t - 1);
   }
 }
 

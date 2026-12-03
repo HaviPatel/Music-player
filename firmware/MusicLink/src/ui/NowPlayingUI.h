@@ -90,8 +90,7 @@ class NowPlayingUI {
     // scales it down, so rotating at run time never needs a new image from the phone.
     {
       const int mn = W_ < H_ ? W_ : H_, mx = W_ < H_ ? H_ : W_;
-      int s = mn - 20;
-      if (s > mx - 100) s = mx - 100;
+      int s = portraitCover(mn, mx, false);
       if (s > kMaxCover * 100 / 103) s = kMaxCover * 100 / 103;
       artSize_ = s;
       copyCap_ = static_cast<int>(s * kPausedScale + 0.5f);
@@ -437,6 +436,24 @@ class NowPlayingUI {
   // ---------------------------------------------------------------------------
   // Layout
   // ---------------------------------------------------------------------------
+  // Small panels (shorter side under 200 px, e.g. a 1.8" 128x160 ST7735) get a compact layout:
+  // the same fonts, tighter margins.
+  static bool compact(int w, int h) { return (w < h ? w : h) < 200; }
+  static constexpr int kCompactTop = 6;  // compact portrait: cover this far below the top
+
+  // Cover edge in the portrait layout (w <= h). Also the size asked from the phone (begin()).
+  int portraitCover(int w, int h, bool progress) {
+    if (!compact(w, h)) {
+      const int s = w - 20;
+      return s > h - 100 ? h - 100 : s;
+    }
+    // cover + 4% room for the spring/shadow, then title, artist (and the progress hairline)
+    const int textH = (titleSpr_.fontHeight() + 1) + (bodySpr_.fontHeight() + 1) + (progress ? 8 : 2);
+    const int s = w - 16;
+    const int fit = (h - kCompactTop - textH) * 100 / 104;
+    return s > fit ? fit : s;
+  }
+
   void computeLayout() {
     Layout& L = L_;
     const int titleH = titleSpr_.fontHeight() + 1;  // Inter 20 px: 21 above + 5 below the baseline
@@ -444,15 +461,17 @@ class NowPlayingUI {
     L.lineH[0] = titleH;
     L.lineH[1] = bodyH;
     L.lyrics = {0, 0, 0, 0};
+    const bool small = compact(W_, H_);
     if (landscape()) {
       // Landscape: cover on the left, title / artist to the right of it, vertically centred.
-      int s = H_ - 44;
-      if (s > W_ * 55 / 100) s = W_ * 55 / 100;
+      // Small panels: tighter margins and a smaller cover, so the text column stays readable.
+      int s = small ? H_ - 24 : H_ - 44;
+      if (s > W_ * (small ? 50 : 55) / 100) s = W_ * (small ? 50 : 55) / 100;
       L.S = s;
-      L.artX = 12;
+      L.artX = small ? 6 : 12;
       L.artY = (H_ - s) / 2;
-      L.textX = L.artX + s + 18;
-      L.textW = W_ - L.textX - 10;
+      L.textX = L.artX + s + (small ? 8 : 18);
+      L.textW = W_ - L.textX - (small ? 4 : 10);
       L.stage = {0, 0, L.textX - 4, H_};
       L.lineY[0] = L.artY + s / 2 - (titleH + bodyH) / 2 - (showProgress_ ? 5 : 0);
       if (lyricsBeside()) {  // title + artist at the top, lyrics in the rest of the column
@@ -462,19 +481,21 @@ class NowPlayingUI {
       }
     } else {
       // Portrait: big cover on top, the two lines under it, left-aligned with the cover.
-      int s = W_ - 20;
-      if (s > H_ - 100) s = H_ - 100;
+      // Small panels: less room under the cover, and the lines may run past its right edge.
+      const int s = portraitCover(W_, H_, showProgress_);
       L.S = s;
       L.artX = (W_ - s) / 2;
       L.artY = 14;
+      if (small) L.artY = kCompactTop;  // (no ?: here: that would odr-use the constant in C++11)
       L.textX = L.artX;
-      L.textW = s;
-      L.stage = {0, 0, W_, L.artY + s + s * 8 / 100};  // room for the spring + shadow
+      L.textW = small ? W_ - L.textX - 4 : s;
+      L.stage = {0, 0, W_, L.artY + s + s * (small ? 4 : 8) / 100};  // room for the spring + shadow
       L.lineY[0] = L.stage.h;
     }
     if (L.S > kMaxCover * 100 / 103) L.S = kMaxCover * 100 / 103;
     L.lineY[1] = L.lineY[0] + titleH;
     L.progY = L.lineY[1] + bodyH + 7;
+    if (L.progY > H_ - 2) L.progY = H_ - 2;  // small panels: keep the hairline on screen
     if (lyricsFull()) {
       const Rect full = {0, 0, W_, H_};
       L.lyrics = full;
