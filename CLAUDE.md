@@ -71,8 +71,9 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   One of the user's two SuperMinis was flaky from the start (COM port dropping in a reset loop);
   recovery: hold BOOT while plugging in, enable *Erase All Flash Before Sketch Upload*, re-upload.
   Both screens share the library's `src/ui/` code (NowPlayingUI / NowPlayingApp / Inter fonts).
-- **A friend's prototype:** a 1.8" ST7735S 128×160 ("black tab") on what is presumably a C3, with
-  SCK 4, MOSI 6, CS 7, DC 2, RST 3 and BLK on 3.3 V. It runs NowPlayingC3 with `PANEL_DRIVER 7735`
+- **A friend's prototype:** a 1.8" ST7735S 128×160 ("black tab") on an ESP32-C3 (confirmed from his
+  Adafruit_ST7735 sketch: initR(INITR_BLACKTAB), 27 MHz, setRotation(1) = sideways, which is
+  LovyanGFX rotation 3), with SCK 4, MOSI 6, CS 7, DC 2, RST 3 and BLK on 3.3 V. It runs NowPlayingC3 with `PANEL_DRIVER 7735`
   and `DISPLAY_ROTATION 2` (that matches Adafruit's rotation 0); the config block is in
   firmware/README.md. Panels whose shorter side is under 200 px get NowPlayingUI's `compact()`
   layout; 240×320 renders are pixel-identical to before.

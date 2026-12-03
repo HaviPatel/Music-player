@@ -400,9 +400,13 @@ Put these lines at the top of `config.h`, right under `#pragma once`, with that 
 #define TFT_DC_PIN 2
 #define TFT_RST_PIN 3
 #define TFT_BACKLIGHT_PIN -1    // BLK/LED wired to 3.3 V
-#define TFT_SPI_FREQ 20000000
+#define TFT_SPI_FREQ 27000000   // 20000000 or 10000000 if the picture is garbled
 #define DISPLAY_ROTATION 2      // portrait, the same way up as Adafruit's rotation 0 (0 = flipped)
 ```
+
+Rotation numbers compared with Adafruit's `setRotation()` on a black-tab ST7735S: Adafruit 0 = 2
+here, 1 = 3, 2 = 0, 3 = 1. Sideways (3 or 1) the text column is narrow, so add
+`#define LANDSCAPE_LYRICS 0` there.
 
 If the picture looks wrong:
 - **Stripe of noise along two edges** ("green tab" module): add `#define PANEL_OFFSET_X 2` and
