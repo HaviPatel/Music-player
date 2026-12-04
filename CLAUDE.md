@@ -47,8 +47,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   C3 + core 3.x). Default example wiring: SCL 4, SDA 6, RES 10, DC 5, CS 7 (7-pin module: none
   → SPI mode 3), BLK 3 (PWM).
   **The user's actual, working C3 build** (their own `config.h`; `display_c3.h` reads these):
-  SCL 4, SDA 3, DC 1, RES 2, CS 0, BLK **21** (soldered; GPIO21 = UART0 TX, so a brief backlight
-  flicker at boot is expected), **`PANEL_INVERT true`, `PANEL_RGB_ORDER false`** (the defaults;
+  **SCL 0, SDA 1, DC 3, RES 2, CS 4, BLK 6** (rewired for the pocket stack; it used to be SCL 4,
+  SDA 3, DC 1, RES 2, CS 0, BLK 21), BOOT is the only button (the extra buttons are set to -1), and
+  their config.h carries their Wi-Fi for C3Updater (never commit it). **`PANEL_INVERT true`,
+  `PANEL_RGB_ORDER false`** (the defaults;
   confirmed correct on hardware), SPI **27 MHz** (40 MHz possible; 10 MHz is noticeably laggy).
   An earlier red/blue swap on album covers only was a code bug (JPEGDEC RGB8888 is 0xAABBGGRR),
   fixed in cbc023f — not a panel setting; don't "fix" covers by flipping panel flags.
