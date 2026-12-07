@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit (free for public repos) reviews pull requests. Whole-project reviews use review-only
+# PRs from coderabbit/review-* into coderabbit/base (an empty base), so every file shows up as new;
+# they are never merged.
+language: en-US
+tone_instructions: >-
+  Plain, friendly English: the owner has no formal CS background. Be concrete: what breaks, when,
+  and the fix. Skip style nitpicks unless they hide a bug.
+early_access: false
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - ".*"
+  path_filters:
+    - "!**/*.stl"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.gif"
+    - "!**/*.ttf"
+    - "!**/*.jar"
+    - "!**/*.keystore"
+    - "!**/*.bin"
+    - "!firmware/MusicLink/src/ui/InterFonts.h"
+    - "!docs/protocol-vectors.json"
+    - "!android/gradlew"
+    - "!android/gradlew.bat"
+    - "!android/gradle/wrapper/**"
+  path_instructions:
+    - path: "docs/PROTOCOL.md"
+      instructions: >-
+        The authoritative BLE wire protocol between the Android app and the ESP32 firmware. Point
+        out anything ambiguous, and any place where the Kotlin (android/) or C++ (firmware/) code
+        disagrees with it.
+    - path: "firmware/**"
+      instructions: >-
+        Arduino on ESP32 / ESP32-C3 (arduino-esp32 3.3, NimBLE-Arduino 2.x, LovyanGFX, JPEGDEC).
+        Little RAM (no PSRAM, ~50 KB free heap on the C3). Look for buffer overflows, unchecked
+        lengths from the phone, races between the NimBLE task and loop(), blocking work in BLE
+        callbacks, heap fragmentation, NVS/flash misuse, and anything that could leave the board
+        unable to boot or update (C3Updater, MusicLinkUpdater.h trial starts).
+    - path: "android/**/*.kt"
+      instructions: >-
+        Kotlin + Jetpack Compose app (minSdk 26, targetSdk 36), BLE central with a foreground
+        service. Look for threading and coroutine mistakes, leaks across configuration changes,
+        GATT misuse (one operation at a time), missing permission checks on new Android versions,
+        battery drain, and Compose recomposition problems.
+    - path: "tools/**"
+      instructions: >-
+        Test and reference tooling (protocol vectors, the Kotlin <-> C++ interop harness). Look for
+        checks that can't fail or that test the wrong thing.
+    - path: "hardware/**/*.py"
+      instructions: >-
+        3D-printed case generators (manifold3d). Look for geometry or arithmetic mistakes; style
+        matters less.
+chat:
+  auto_reply: true
