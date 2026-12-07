@@ -109,10 +109,14 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 This is the first step toward a phone-controlled **display keychain** (custom thin PCB later;
 prototype on the ESP32 + TFT above). Wanted features: now-playing as a vinyl-style disc made
 from the album art, digital/analog clock, weather, photos sent from the phone, more later.
-Ideas list (not started): `docs/IDEAS.md`. It covers canvas mode (the app streams any image or
-animation over BLE, nothing stored on the C3) and a display bot in the app (chat → content over
-BLE, or firmware built by GitHub Actions and installed from the phone through C3Updater, with a
-fall-back-to-updater safety net), all from the phone.
+Ideas list (not started): `docs/IDEAS.md`. The chosen plan is the **Library**: Claude writes
+programs (firmware) and shows (animations/pictures) in sessions and pushes them, and GitHub Actions
+publishes them as a Release with a list file (the repo is public, so the app needs no login). The
+app's Library screen installs them with one tap:
+- programs: BLE "go to update mode" → C3Updater hotspot → ArduinoOTA from the phone;
+- shows: over BLE into the default scheme's spare ~1.4 MB storage partition, played by NowPlayingC3.
+A safety net falls back to the updater after 3 failed starts. Canvas mode (live BLE streaming)
+comes later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
 - Plain, casual, jargon-free explanations with concrete analogies; no safety lectures.
