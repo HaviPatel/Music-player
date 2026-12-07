@@ -133,10 +133,12 @@ if core_installed; then
 else
   log "updating board indexes"
   cli core update-index || echo "(some indexes could not be updated)"
-  if [[ -f "$DATA_DIR/package_index.json" ]]; then
-    log "installing esp32:esp32@$ESP32_CORE_VERSION"
-    cli core install "esp32:esp32@$ESP32_CORE_VERSION"
+  # Chosen by whether the install works, not by whether an index file exists: an old index
+  # left in DATA_DIR while downloads.arduino.cc is unreachable must not block the fallback.
+  if [[ -f "$DATA_DIR/package_index.json" ]] && { log "installing esp32:esp32@$ESP32_CORE_VERSION"; cli core install "esp32:esp32@$ESP32_CORE_VERSION"; }; then
+    :
   else
+    log "the main index didn't work: installing the core without it"
     install_core_offline
   fi
 fi
@@ -208,7 +210,10 @@ for fqbn in $FQBNS; do
   for ex in "$LIB_DIR"/examples/*/; do
     [[ "$(basename "$ex")" == "NowPlayingTFT" ]] && continue  # classic-ESP32 pins, built below
     # ESP32-C3 SuperMini pins: only in the C3 build
-    [[ "$(basename "$ex")" =~ ^(NowPlayingC3|C3Updater)$ && "$fqbn" != "esp32:esp32:esp32c3" ]] && continue
+    # (compares the board part, so "esp32:esp32:esp32c3:CDCOnBoot=cdc" still counts)
+    board="${fqbn#*:*:}"
+    board="${board%%:*}"
+    [[ "$(basename "$ex")" =~ ^(NowPlayingC3|C3Updater)$ && "$board" != "esp32c3" ]] && continue
     compile "$(basename "$ex")" "$ex" "$fqbn"
   done
 done

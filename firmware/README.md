@@ -544,6 +544,8 @@ void loop() {
 * **Artwork lifetime**: `art.data` stays valid until the next `onArtwork`,
   `onArtworkCleared`, `onSessionCleared` or disconnect callback, so you may keep drawing
   from it (also via `musicLink.artwork()`). The library already checked size and CRC-32.
+  **Exception:** if only one artwork buffer fitted in RAM (`artBufferCount() == 1`), `art.data`
+  is valid *during the callback only*: decode or copy it there.
   Compare `art.trackId` with `track().id`: art can arrive shortly after the track.
 * **RGB565** art is `width*height*2` bytes of little-endian RGB565 (e.g. 240×240 = 112.5 KB per
   buffer, two buffers): only sensible with PSRAM. `maxArtBytes` is raised automatically.
@@ -572,7 +574,8 @@ therefore run on the Arduino loop task and may take as long as they need. Change
 (connection, session, art-clear, track, playback) suppress duplicate callbacks and let `loop()`
 replay missed transitions if the queue ever overflows. Artwork uses two buffers (PSRAM when
 present, else internal RAM): the BLE task always receives into the buffer the sketch does not
-currently own, and completed images are handed over by index, without copying.
+currently own, and completed images are handed over by index, without copying. (If the second
+buffer doesn't fit, it falls back to one, and the image is only valid inside `onArtwork`.)
 Transmissions are serialised by a second mutex that also owns the connection handle,
 subscription and a connection generation, so a frame meant for an old connection can never
 consume the next connection's SEQ 0. An `ART_STATUS` the stack has no buffer for is queued (in
@@ -607,7 +610,8 @@ two artwork buffers (2 × `maxArtBytes`, PSRAM if present) and the display examp
 sprites (one per text line + the clock: 20.5 KB at 240×240 and 240×320, 18.8 KB at 320×240,
 ~18 KB round, 24.5 KB on the T-Display-S3).
 The two fonts are ~380 KB of the display example's flash. ESP32-C6 binaries are larger, so
-leave some headroom there or switch to *Huge APP* when adding features.
+leave some headroom there or switch to *Huge APP* when adding features (not for the C3 with
+C3Updater: that needs the default scheme's two app slots).
 
 ---
 
@@ -675,7 +679,9 @@ firmware/scripts/ci-build.sh        # install toolchain + compile all examples f
 object `link`, which clashes with POSIX `link()`. Use another name, e.g. `musicLink`.
 
 **Sketch too big** → *Tools → Partition Scheme → Huge APP (3MB No OTA)* (the examples fit the
-default scheme, but your additions may not).
+default scheme, but your additions may not). **Not with C3Updater / installs from the phone**:
+Huge APP has no second app slot, so updates over Wi-Fi stop working. There, keep *Default* and
+make the sketch smaller instead.
 
 **Brownout / resets when the display turns on** → power the display from 3V3 with a decent
 USB supply; long thin wires on the backlight can drop the voltage.

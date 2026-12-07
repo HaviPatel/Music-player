@@ -10,7 +10,8 @@
 // * Arduino loop task: MusicLink::loop() pops events, copies the matching `rx*` state
 //   into the loop-side snapshot (track/playback/art) under the mutex, releases it and
 //   only then invokes user callbacks. Accessors read the loop-side snapshot only.
-// * TX: every device->phone frame fits in one packet even at MTU 23. `txMutex` guards
+// * TX: a device->phone frame may take several packets at MTU 23 (UPDATE_STATUS with a long
+//   hotspot name does; the phone reassembles them). `txMutex` guards
 //   the TX SEQ counter *and* the connection it belongs to (handle, subscription,
 //   generation), so "check connection + assign SEQ + notify" is atomic: a send prepared
 //   for an old connection can never consume SEQ 0 of the next one. ART_STATUS is sent at

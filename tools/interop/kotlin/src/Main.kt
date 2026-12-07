@@ -18,6 +18,11 @@ fun main(args: Array<String>) {
     val exe = args[0]
     val root = File(args[1]).apply { mkdirs() }
     val only = args.getOrNull(2)
+    if (only != null && only !in setOf("d2p", "raw", "engine", "v11", "v12")) {
+        // a typo would otherwise run nothing and "pass"
+        System.err.println("unknown scenario set \"$only\" (d2p, raw, engine, v11 or v12)")
+        exitProcess(2)
+    }
     if (only == null || only == "d2p") {
         println("-- device -> phone (firmware encoders + Packetizer -> Kotlin PacketReader + DeviceMessage) and differentials")
         deviceToPhone(root, exe)

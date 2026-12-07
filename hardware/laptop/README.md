@@ -77,7 +77,14 @@ Two things set the speed:
 **Wires through the centre barrel:** 5 thin silicone wires (26–28 AWG):
 - MT3608 OUT+ (3.6 V) → C3 **5V**;
 - GND → C3 **G**;
-- prev → **GPIO 8**, play → **GPIO 7**, next → **GPIO 10**.
+- prev → **GPIO 0**, play → **GPIO 1**, next → **GPIO 20**, and in NowPlayingC3's `config.h`:
+  `#define BUTTON_PREV_PIN 0`, `#define BUTTON_PLAY_PIN 1`, `#define BUTTON_NEXT_PIN 20` (they
+  default to -1, off).
+
+These suit the example's default display wiring (display on GPIO 3–7 and 10; 7 and 10 are its CS
+and reset, so a button there would hold the screen in reset). Keep buttons off 2, 8 and 9 (the
+chip reads them at power-up). With other display pins (the pocket build uses 0–4 and 6), take
+free ones from 5, 7, 10, 20 and 21.
 
 The switches' other legs go to GND in the base. Thread the wires through the barrel **before**
 soldering: in from the base's back wall, along the barrel, then through the lid's hinge-side wall,

@@ -213,7 +213,9 @@ internal class DeviceSim(exe: String, val dir: File, mtu: Int, format: Int, maxB
         if (closed) return
         closed = true
         call("QUIT")
-        process.waitFor()
+        // a crash while shutting down (a sanitizer report) must fail the run, even after "."
+        val status = process.waitFor()
+        check(status == 0) { "device_sim exited with status $status" }
     }
 }
 

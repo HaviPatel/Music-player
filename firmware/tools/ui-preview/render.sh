@@ -27,7 +27,7 @@ fi
 # lgfx_v1.cpp references every efont table; the UI never uses them, so they stay unresolved.
 g++ -std=c++17 -O1 -Wall -Wextra -DLGFX_LINUX_FB -I"$HERE" -I"$LGFX" -I"$FW/MusicLink/src" \
   -I"$FW/MusicLink/examples/NowPlayingDisplay" "$HERE/render_ui.cpp" "$FW/MusicLink/src/MusicLinkProtocol.cpp" \
-  "$OBJ"/*.o -lpthread -Wl,--unresolved-symbols=ignore-in-object-files -o "$OUT/render_ui" 2>&1 | grep -v "$LGFX" || true
+  "$OBJ"/*.o -lpthread -Wl,--unresolved-symbols=ignore-in-object-files -o "$OUT/render_ui" 2>&1 | { grep -v "$LGFX" || true; }
 
 LAYOUTS=("240 240 0 1-st7789-240x240" "240 320 0 2-st7789-240x320" "320 240 0 3-ili9341-320x240"
          "240 240 1 4-gc9a01-round" "320 170 0 5-t-display-s3")

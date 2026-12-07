@@ -126,7 +126,8 @@ KT_SOURCES=(
   "$GEN/LinkTransport.kt" "$GEN/ArtworkEncoder.kt"
   "$HERE"/kotlin/src/*.kt
 )
-JAVA_STUBS=( $(find "$HERE/kotlin/stubs" -name '*.java' | sort) )
+JAVA_STUBS=()  # (paths with spaces stay whole)
+while IFS= read -r -d '' stub; do JAVA_STUBS+=("$stub"); done < <(find "$HERE/kotlin/stubs" -name '*.java' -print0 | sort -z)
 STAMP="$( (cat "${KT_SOURCES[@]}" "${JAVA_STUBS[@]}"; echo "$KOTLINC $CORO $CORO_TEST") | sha256sum | cut -c1-16)"
 if [ -f "$CLASSES/.stamp" ] && [ "$(cat "$CLASSES/.stamp")" = "$STAMP" ]; then
   echo "== Kotlin classes up to date"

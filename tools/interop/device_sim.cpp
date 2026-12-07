@@ -307,7 +307,10 @@ class Device final : public ReceiverListener {
             .num("at", now_));
   }
   void onArtCleared(uint32_t trackId) override { log(Json("art_cleared").u32hex("trackId", trackId)); }
-  void onSessionCleared() override { log(Json("session_cleared")); }
+  void onSessionCleared() override {
+    lyrics_.clear();  // like the firmware (resetRxModelLocked): no player, no lyrics
+    log(Json("session_cleared"));
+  }
   // MusicLink::Impl::onSequenceGap (spec §6): at most one SYNC_REQUEST per burst of gaps.
   // Gaps within kSyncQuietMs (1000 ms) of the previous SYNC_REQUEST are ignored, not deferred.
   // (The firmware's "stack busy -> retry from loop()" path never triggers here: the sink never

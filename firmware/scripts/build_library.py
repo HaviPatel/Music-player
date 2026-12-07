@@ -105,7 +105,9 @@ def build_item(cli, config, item, board, short, out_dir, work):
     if not os.path.isfile(image):
         die(f"item {item['id']}: {image} wasn't built")
 
-    file_name = f"{item['id']}-{item['board']}.bin"
+    # Each build its own name: the release swaps files one at a time, so with a fixed name an older
+    # library.json could briefly point at a newer image (and its checksums wouldn't match).
+    file_name = f"{item['id']}-{item['board']}-{short}.bin"
     shutil.copyfile(image, os.path.join(out_dir, file_name))
     entry = {
         "id": item["id"],
@@ -157,6 +159,8 @@ def main():
     out_dir = os.path.abspath(args.out)
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir)
+    # The programs draw with the Inter font: its licence (SIL OFL) has to travel with every copy.
+    shutil.copyfile(os.path.join(LIB_DIR, "src", "ui", "Inter-OFL.txt"), os.path.join(out_dir, "Inter-OFL.txt"))
     sha = commit()
     short = sha[:7]
     entries = []

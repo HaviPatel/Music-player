@@ -19,7 +19,7 @@ mkdir -p "$OUT/art" "$OUT/frames"
 rm -f "$OUT/render_c3" "$OUT/render_tft"
 g++ -std=c++17 -O1 -Wall -Wextra -D__LINUX__ -DNO_SIMD -I"$HERE/tft" -I"$HERE" -I"$JPEGDEC" -I"$FW/MusicLink/src" \
   -I"$FW/MusicLink/examples/NowPlayingTFT" "$HERE/render_tft.cpp" "$JPEGDEC/JPEGDEC.cpp" \
-  "$FW/MusicLink/src/MusicLinkProtocol.cpp" -o "$OUT/render_tft" 2>&1 | grep -v "$JPEGDEC" || true
+  "$FW/MusicLink/src/MusicLinkProtocol.cpp" -o "$OUT/render_tft" 2>&1 | { grep -v "$JPEGDEC" || true; }
 
 for l in "240 320 portrait" "240 320 landscape" "240 320 lyrics"; do
   set -- $l
@@ -32,7 +32,8 @@ for l in "240 320 portrait" "240 320 landscape" "240 320 lyrics"; do
   convert -size ${S}x${S} gradient:'#ffe259'-'#ffa751' -stroke '#fff7d6' -strokewidth 2 \
     -draw "line 0,$((S / 3)) $S,$((S / 4))" -draw "line 0,$((S * 2 / 3)) $S,$((S / 2))" -interlace none -quality 85 "$OUT/art/yellow_$S.jpg"
   "$OUT/render_tft" "$1" "$2" "$OUT/frames/$3" "$OUT/art" "$3"
-  montage $(ls -v "$OUT/frames/$3"_*.ppm) -tile x2 -geometry +8+8 -background '#9a9a9a' "$OUT/tft-$3.png"
+  mapfile -t frames < <(ls -v "$OUT/frames/$3"_*.ppm)
+  montage "${frames[@]}" -tile x2 -geometry +8+8 -background '#9a9a9a' "$OUT/tft-$3.png"
   if [[ "$3" == portrait ]]; then  # the three main screens, for the README
     montage "$OUT/frames/$3"_2playing.ppm "$OUT/frames/$3"_4paused.ppm "$OUT/frames/$3"_1waiting.ppm \
       -tile x1 -geometry +8+8 -background '#9a9a9a' "$OUT/tft-$3-main.png"
