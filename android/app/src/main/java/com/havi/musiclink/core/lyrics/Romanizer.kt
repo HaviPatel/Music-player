@@ -34,8 +34,10 @@ object Romanizer {
             if (lineScript == Script.LATIN || lineScript == Script.NONE) {
                 line
             } else {
-                val latin = transliteration.toLatin(line.text, script) ?: return null
-                LyricLine(line.startMs, if (script == Script.DEVANAGARI) hinglish(latin) else latin)
+                // Each line by its own script (a Hindi song can have Urdu lines, and the other way round).
+                val from = if (lineScript == Script.DEVANAGARI || lineScript == Script.ARABIC) lineScript else script
+                val latin = transliteration.toLatin(line.text, from) ?: return null
+                LyricLine(line.startMs, if (from == Script.DEVANAGARI) hinglish(latin) else latin)
             }
         }
         return body.copy(lines = lines, converted = true)

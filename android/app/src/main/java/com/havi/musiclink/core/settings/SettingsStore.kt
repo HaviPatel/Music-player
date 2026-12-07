@@ -51,6 +51,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
         val SHOW_ALL_DEVICES = booleanPreferencesKey("show_all_devices")
         val HAPTICS = booleanPreferencesKey("haptics")
+        val SEND_LYRICS = booleanPreferencesKey("send_lyrics")
 
         /** Not part of AppSettings: the user pressed Disconnect (sticky across restarts until connect()). */
         val USER_DISCONNECTED = booleanPreferencesKey("user_disconnected")
@@ -154,6 +155,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             startOnBoot = this[Keys.START_ON_BOOT] ?: defaults.startOnBoot,
             showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
             haptics = this[Keys.HAPTICS] ?: defaults.haptics,
+            sendLyrics = this[Keys.SEND_LYRICS] ?: defaults.sendLyrics,
         )
     }
 
@@ -176,6 +178,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.START_ON_BOOT] = s.startOnBoot
         this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
         this[Keys.HAPTICS] = s.haptics
+        this[Keys.SEND_LYRICS] = s.sendLyrics
         this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
         this[Keys.LINK_BOOT_COUNT] = snapshot.linkBootCount
         this[Keys.DISPLAY_CACHE] = snapshot.displayCache.entries.joinToString(";") { (address, settings) ->

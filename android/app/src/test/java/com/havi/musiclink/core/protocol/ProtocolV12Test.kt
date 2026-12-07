@@ -92,6 +92,20 @@ class ProtocolV12Test {
     }
 
     @Test
+    fun cutOffNameStopsTheOptionalFields() {
+        // The name says 16 bytes but only "ABCD" follows: those bytes must not become maxLyricsBytes.
+        val fixed = DeviceInfoCodec.encode(DeviceInfo(1, ArtFormat.JPEG, 220, 220, 24576, true, true, 0, "x")).copyOf(12)
+        val info = DeviceInfoCodec.decode(fixed + byteArrayOf(16) + "ABCD".toByteArray())!!
+        assertEquals("", info.firmwareName)
+        assertEquals(0, info.maxLyricsBytes)
+        assertFalse(info.supportsLyrics)
+        assertEquals("", info.buildId)
+        // A complete empty name is still fine, with what follows it.
+        val empty = DeviceInfoCodec.decode(fixed + byteArrayOf(0, 0x00, 0x20))!! // u16 little-endian: 8192
+        assertEquals(8192, empty.maxLyricsBytes)
+    }
+
+    @Test
     fun longBuildIdsAreCut() {
         val info = DeviceInfo(1, ArtFormat.JPEG, 220, 220, 24576, true, true, 0, "x", buildId = "b".repeat(100))
         val decoded = DeviceInfoCodec.decode(DeviceInfoCodec.encode(info))!!

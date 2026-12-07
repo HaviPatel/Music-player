@@ -57,6 +57,8 @@ internal class LibraryManager(
     private val connection: StateFlow<ConnectionState>,
     /** Starts (or restarts) connecting to the device over Bluetooth. */
     private val reconnect: (BleDevice) -> Unit,
+    /** Changes whenever the user connects, disconnects or forgets a device: their choice wins over an install. */
+    private val linkChoice: () -> Long,
     private val catalogUrl: String = BuildConfig.LIBRARY_URL,
 ) {
     private val app = context.applicationContext
@@ -239,6 +241,7 @@ internal class LibraryManager(
         overWifi: Boolean,
         step: (InstallStep, Float?) -> Unit,
     ): String {
+        val choice = linkChoice()
         val device: BleDevice
         if (overWifi) {
             device = (connection.value as? ConnectionState.Connected)?.device
@@ -302,16 +305,22 @@ internal class LibraryManager(
         } ?: throw Stop(InstallProblem.WIFI_NOT_JOINED)
         check(sent)
 
-        // 4. Back on Bluetooth, running the new build?
+        // 4. Back on Bluetooth, running the new build? Unless the user disconnected, forgot the
+        // device or picked another one meanwhile: then the program is sent, and checking it would
+        // undo their choice.
+        fun reconnectIfStillWanted() {
+            if (linkChoice() != choice) throw Stop(InstallProblem.CANCELLED, "sent; not checked (you disconnected)")
+            reconnect(device)
+        }
         step(InstallStep.RESTARTING, null)
         delay(RESTART_MS)
-        reconnect(device)
+        reconnectIfStillWanted()
         val back = withTimeoutOrNull(COME_BACK_MS) {
             coroutineScope {
                 val nudge = launch {
                     for (wait in NUDGES_MS) {
                         delay(wait)
-                        if (connection.value !is ConnectionState.Connected) reconnect(device)
+                        if (connection.value !is ConnectionState.Connected) reconnectIfStillWanted()
                     }
                 }
                 val connected = connection.first { it is ConnectionState.Connected && it.device.address == device.address }

@@ -95,4 +95,21 @@ class LyricsScriptTest {
         val latin = LyricsBody(false, listOf(LyricLine(LyricLine.UNSYNCED, "Café")))
         assertEquals(latin, Romanizer.prepare(latin, fake))
     }
+
+    @Test
+    fun eachLineUsesItsOwnScript() {
+        // A mostly Hindi song with an Urdu line: the Urdu line goes through the Arabic-script transform.
+        val icuLike = mapOf(
+            Script.DEVANAGARI to mapOf("तू मेरी" to "tū mērī", "दिल है" to "dila hai"),
+            Script.ARABIC to mapOf("دل ہے" to "dil hai"),
+        )
+        val fake = Transliteration { text, script -> icuLike[script]?.get(text) }
+        val mixed = LyricsBody(
+            true,
+            listOf(LyricLine(1000, "तू मेरी"), LyricLine(2000, "दिल है"), LyricLine(3000, "دل ہے")),
+        )
+        val prepared = Romanizer.prepare(mixed, fake)
+        assertTrue(prepared.found)
+        assertEquals(listOf("tu meri", "dil hai", "dil hai"), prepared.lines.map { it.text })
+    }
 }

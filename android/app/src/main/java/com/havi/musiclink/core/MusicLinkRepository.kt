@@ -99,13 +99,18 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         connectionManager.state.value is ConnectionState.Connected
     }
     private val _permissions = MutableStateFlow(PermissionStatus())
+
+    /** Bumped by the user's connect / disconnect / forget (LibraryManager doesn't override those). */
+    @Volatile
+    private var linkChoice = 0L
     private val libraryManager = LibraryManager(
         context = app,
         scope = mainScope,
         log = log,
         engine = engine,
         connection = connectionManager.state,
-        reconnect = { device -> connect(device) },
+        reconnect = { device -> startLink(device) },
+        linkChoice = { linkChoice },
     )
     private val appUpdater = AppUpdater(app, mainScope, log)
 
@@ -185,6 +190,11 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun stopScan() = scanner.stop()
 
     override fun connect(device: BleDevice) {
+        linkChoice++
+        startLink(device)
+    }
+
+    private fun startLink(device: BleDevice) {
         scanner.stopNow()
         settingsStore.setUserDisconnected(false)
         settingsStore.update { it.copy(savedDevice = device) }
@@ -196,12 +206,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     }
 
     override fun disconnect() {
+        linkChoice++
         settingsStore.setUserDisconnected(true)
         connectionManager.stop(settings.value.savedDevice, reason = null)
         log.i(TAG, "Disconnected by user")
     }
 
     override fun forgetDevice() {
+        linkChoice++
         val device = settings.value.savedDevice
         connectionManager.stop(device = null, reason = null)
         settingsStore.setUserDisconnected(false)

@@ -8,7 +8,10 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import com.havi.musiclink.core.CoreLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,14 +130,17 @@ internal class PlayerNotificationTracker {
 internal class ArtworkLoader(private val context: Context, private val log: CoreLog) {
 
     suspend fun load(uriString: String): Bitmap? = withContext(Dispatchers.IO) {
+        // Skipping tracks cancels the load: stop reading (blocking reads don't notice by themselves).
+        val wanted = { isActive }
         try {
             val uri = Uri.parse(uriString)
             val bytes = when (uri.scheme?.lowercase(Locale.ROOT)) {
-                "http", "https" -> download(uriString)
+                "http", "https" -> download(uriString, wanted)
                 "content", "file", "android.resource" ->
-                    context.contentResolver.openInputStream(uri)?.use { it.readBounded() }
+                    context.contentResolver.openInputStream(uri)?.use { it.readBounded(wanted) }
                 else -> null
             }
+            ensureActive()
             bytes?.let(Bitmaps::decode)
         } catch (e: IOException) {
             log.w(TAG, "Artwork URI unreadable: ${e.message}")
@@ -148,24 +154,25 @@ internal class ArtworkLoader(private val context: Context, private val log: Core
         }
     }
 
-    private fun download(url: String): ByteArray? {
+    private fun download(url: String, wanted: () -> Boolean): ByteArray? {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
             connection.instanceFollowRedirects = true
             if (connection.responseCode !in 200..299) return null
-            return connection.inputStream.use { it.readBounded() }
+            return connection.inputStream.use { it.readBounded(wanted) }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun InputStream.readBounded(): ByteArray? {
+    private fun InputStream.readBounded(wanted: () -> Boolean): ByteArray? {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
         var total = 0
         while (true) {
+            if (!wanted()) throw CancellationException("artwork no longer needed")
             val n = read(buffer)
             if (n < 0) break
             total += n

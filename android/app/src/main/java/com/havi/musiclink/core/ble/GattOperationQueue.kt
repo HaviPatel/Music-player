@@ -1,9 +1,13 @@
 package com.havi.musiclink.core.ble
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
 
@@ -77,8 +81,13 @@ class GattOperationQueue<E : Any> {
                 ensureOpen()
                 when (val started = start()) {
                     StartResult.Started -> {
-                        return withTimeoutOrNull(timeoutMs) { op.result.await() }
-                            ?: throw GattException("$name timed out after $timeoutMs ms")
+                        // Android has the request now: keep the queue until its answer (or the
+                        // timeout) even if the caller is cancelled (e.g. Diagnostics closing during
+                        // an RSSI read), or the next operation would start while this one is still
+                        // outstanding and fail as "busy". close() still ends the wait at once.
+                        val event = withContext(NonCancellable) { withTimeoutOrNull(timeoutMs) { op.result.await() } }
+                        currentCoroutineContext().ensureActive()
+                        return event ?: throw GattException("$name timed out after $timeoutMs ms")
                     }
                     StartResult.Busy -> {
                         if (++busyCount > busyRetries) throw GattException("$name: Bluetooth stack busy")

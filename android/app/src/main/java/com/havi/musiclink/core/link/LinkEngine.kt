@@ -46,7 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -117,7 +117,13 @@ internal class LinkEngine(
     suspend fun requestUpdateMode(secret: String, timeoutMs: Long = UPDATE_REPLY_TIMEOUT_MS): UpdateModeReply? {
         val request = UpdateRequest(secret, CompletableDeferred())
         updateRequests.trySend(request)
-        return withTimeoutOrNull(timeoutMs) { request.reply.await() }
+        try {
+            return withTimeoutOrNull(timeoutMs) { request.reply.await() }
+        } finally {
+            // Timed out or cancelled: a frame still waiting for the writer is then dropped (pump),
+            // so the display doesn't switch to its updater for an install that has stopped.
+            request.reply.complete(null)
+        }
     }
 
     /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
@@ -217,6 +223,7 @@ internal class LinkEngine(
                 )
             }
             scheduler.queueHello(PhoneFrames.hello())
+            val syncedSendLyrics = settings.value.sendLyrics
             fullSync(forgetDeliveredArt = true)
 
             scope.launch { pump() }
@@ -227,8 +234,9 @@ internal class LinkEngine(
             scope.launch { nowPlaying.collect { apply(it) } }
             scope.launch { lyrics.collect { updateLyrics() } }
             scope.launch {
-                // drop(1): the current value was already handled by the full sync above.
-                settings.map { it.sendLyrics }.distinctUntilChanged().drop(1).collect {
+                // The value the full sync above used is handled; a change since then (even before
+                // this collector started) is not.
+                settings.map { it.sendLyrics }.distinctUntilChanged().dropWhile { it == syncedSendLyrics }.collect {
                     lyricsQueued = null
                     updateLyrics()
                 }
@@ -517,6 +525,10 @@ internal class LinkEngine(
                     if (scheduler.activeTransfer == null) transport.setHighThroughput(false)
                     flushStats(force = true)
                     wakeups.receive()
+                    continue
+                }
+                if (out.kind == LinkScheduler.Kind.UPDATE_MODE && pendingUpdate?.isCompleted != false) {
+                    log.i(TAG, "Install stopped waiting: not sending its update request")
                     continue
                 }
                 if (out.kind == LinkScheduler.Kind.ART_BEGIN) {

@@ -164,11 +164,14 @@ object DeviceInfoCodec {
         val maxBytes = reader.u32()
         val features = reader.u8()
         val jpegQuality = reader.u8()
-        val name = reader.strOrNull().orEmpty()
+        val nameField = reader.strOrNull()
+        val name = nameField.orEmpty()
+        // A cut-off name: what follows it can't be trusted, so no optional fields.
+        val intact = nameField != null
         // §9.1: optional trailing u16 after the name (absent on v1.0 firmware).
-        val maxLyricsBytes = if (reader.remaining >= 2) reader.u16() else 0
+        val maxLyricsBytes = if (intact && reader.remaining >= 2) reader.u16() else 0
         // §10.1: optional trailing buildId after that (absent before v1.2).
-        val buildId = reader.strOrNull().orEmpty()
+        val buildId = if (intact) reader.strOrNull().orEmpty() else ""
         return DeviceInfo(
             protocolVersion = version,
             artFormat = format,

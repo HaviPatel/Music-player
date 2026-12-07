@@ -23,8 +23,11 @@ data class PlaybackWire(
     }
 
     companion object {
-        fun rateFor(playing: Boolean, speed: Float): Int =
-            if (playing) (speed * 1000f).roundToInt().coerceIn(0, 0xFFFF) else 0
+        fun rateFor(playing: Boolean, speed: Float): Int = when {
+            !playing -> 0
+            speed.isNaN() -> 1000 // a player reporting nonsense: assume normal speed (roundToInt throws on NaN)
+            else -> (speed * 1000f).roundToInt().coerceIn(0, 0xFFFF)
+        }
     }
 }
 
