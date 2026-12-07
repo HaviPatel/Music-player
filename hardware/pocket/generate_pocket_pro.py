@@ -14,8 +14,8 @@ Design:
     V-seam at the parting line hides print tolerances. The window has a 0.5 mm bevel. A pin
     hole in the back pushes the faceplate out (like a SIM tray);
   * lanyard: two 3.5 mm holes side by side on the right side near the top corner (a lanyard
-    string threads in one and out the other), joined by a hidden U-channel in a solid block
-    (the stack leaves a free strip there);
+    string threads in one and out the other), joined by a hidden semicircular tunnel in a solid
+    block (the stack leaves a free strip there);
   * BOOT: a pill-shaped flexing tab (rounded end) with a finger dimple and a small power mark,
     1 mm further from the charging port and 1.5 mm further west than v1/v2 measured (room for
     the battery);
@@ -38,7 +38,7 @@ import os
 import sys
 
 import numpy as np
-from manifold3d import CrossSection, JoinType, Manifold, OpType
+from manifold3d import CrossSection, JoinType, Manifold, Mesh, OpType
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -71,7 +71,8 @@ BTN_SHIFT = -1.0        # BOOT tab 1 mm further from the charging port than meas
 BTN_SHIFT_X = -1.5      # ... and 1.5 mm west (left, charging port at the top): room for the battery
 SLIT = 0.45             # pill tab outline
 DISH_D, DISH_DEPTH = 6.0, 0.3
-LANYARD_D, LANYARD_PITCH, LANYARD_Z = 3.5, 6.0, 8.0
+LANYARD_D, LANYARD_PITCH, LANYARD_Z = 3.5, 6.0, 8.0   # the tunnel is a semicircle of radius PITCH/2
+LANYARD_WALL = 1.05     # tunnel to the stack-side face of its block
 LANYARD_FROM_TOP = 8.5  # upper hole's centre from the north end
 PIN_D = 1.6             # faceplate release pin hole
 LOGO_SIZE, LOGO_DEPTH = 16.0, 0.4
@@ -192,12 +193,44 @@ def along_x(cs, x0, x1):
     return m.transform(np.array([[0, 0, 1, x0], [1, 0, 0, 0], [0, 1, 0, 0]], dtype=float))
 
 
-def teardrop_cs(cu, cv, d):
-    """Circle + 45-degree roof (so a horizontal hole prints without support), in (u, v=z)."""
-    r = d / 2
-    s = r * math.sqrt(0.5)
-    cs = CrossSection.circle(r, SEG) + CrossSection([[(-s, s), (s, s), (0, r * math.sqrt(2))]])
-    return cs.translate([cu, cv])
+def lanyard_section(d, round_):
+    """(u, v) outline, 64 points, counter-clockwise: a circle 0.05 mm wider than d, or a circle of d
+    with a 45-degree roof (a teardrop, so a horizontal tunnel prints without support). Both have
+    the same points, so one blends into the other along a sweep."""
+    r, pts = d / 2, []
+    for j in range(64):
+        a = 2 * math.pi * j / 64
+        c, s = math.cos(a), math.sin(a)
+        if round_:
+            rho = r + 0.05
+        elif math.pi / 4 - 1e-9 <= a <= 3 * math.pi / 4 + 1e-9:
+            rho = r * math.sqrt(2) / (abs(c) + s)       # on the roof
+        else:
+            rho = r
+        pts.append((rho * c, rho * s))
+    return pts
+
+
+def sweep_xy(rings, z):
+    """Tube through `rings` = [(x, y, tx, ty, outline)]: each outline is the same number of (u, v)
+    points, u to the left of the travel direction (tx, ty), v up from z. Both ends are capped
+    (the outlines are convex). One closed mesh, so it has no internal or coincident faces."""
+    k = len(rings[0][4])
+    verts, tris = [], []
+    for x, y, tx, ty, outline in rings:
+        for u, v in outline:
+            verts.append((x - u * ty, y + u * tx, z + v))
+    for i in range(len(rings) - 1):
+        a, b = i * k, (i + 1) * k
+        for j in range(k):
+            j2 = (j + 1) % k
+            tris += [(a + j, a + j2, b + j2), (a + j, b + j2, b + j)]
+    last = (len(rings) - 1) * k
+    for j in range(1, k - 1):
+        tris += [(0, j + 1, j), (last, last + j, last + j + 1)]
+    m = Manifold(Mesh(np.array(verts, np.float32), np.array(tris, np.uint32)))
+    assert m.volume() > 0, m.status()
+    return m
 
 
 def trapezoid(u_face, depth, zc, half_base, half_top, side):
@@ -282,21 +315,26 @@ def build(screw):
     mark = Manifold.extrude(P.power_icon(bx, by, r=1.5, stroke=0.6), DISH_DEPTH + 0.26).translate([0, 0, -0.01])
 
     # lanyard: two holes side by side on the right side, near the top (north-east) corner, joined
-    # by a hidden U-channel inside a solid block in the stack's free strip
+    # by a hidden semicircular tunnel inside a solid block in the stack's free strip
     ly2 = depth - LANYARD_FROM_TOP
     ly1 = ly2 - LANYARD_PITCH
-    lxc = W - 3.5                                        # channel centre line (inside the block)
-    block = box(SX1 + 0.3, ly1 - 3.2, FLOOR - 0.05, W, ly2 + 3.0, LANYARD_Z + 4.0) ^ into_wall
-    e = LANYARD_D * 0.45   # the legs run past each other so the hidden corners are filled
-    # hidden channel: teardrop section (prints without support); the last 1.5 mm to the outside
-    # is perfectly round (0.1 mm wider, so the two surfaces never coincide), so the side shows
-    # two clean circles (a 3.6 mm round top bridges fine)
-    xr = W - 1.5
-    chan = (along_x(teardrop_cs(ly1, LANYARD_Z, LANYARD_D), lxc - e, xr + 0.2)
-            + along_x(teardrop_cs(ly2, LANYARD_Z, LANYARD_D), lxc - e, xr + 0.2)
-            + along_x(CrossSection.circle(LANYARD_D / 2 + 0.05, 61).translate([ly1, LANYARD_Z]), xr, W + 1)
-            + along_x(CrossSection.circle(LANYARD_D / 2 + 0.05, 61).translate([ly2, LANYARD_Z]), xr, W + 1)
-            + along_y(teardrop_cs(lxc, LANYARD_Z, LANYARD_D), ly1 - e, ly2 + e))
+    block_x0 = SX1 + 0.3
+    block = box(block_x0, ly1 - 3.2, FLOOR - 0.05, W, ly2 + 3.0, LANYARD_Z + 4.0) ^ into_wall
+    # the tunnel: in at one hole, round a semicircle (radius = half the pitch, so the string
+    # turns smoothly with no corners), out at the other. Teardrop section inside (prints without
+    # support); just inside the openings it blends into a circle 0.05 mm wider, so the side shows
+    # two clean round holes
+    lr = LANYARD_PITCH / 2
+    lxc = block_x0 + LANYARD_WALL + lr + LANYARD_D / 2   # where the straight ends meet the semicircle
+    assert lxc + 0.3 < W - 0.2, "no room for the round openings"
+    lym = (ly1 + ly2) / 2
+    td, rd = lanyard_section(LANYARD_D, False), lanyard_section(LANYARD_D, True)
+    rings = [(W + 1, ly1, -1, 0, rd), (lxc + 0.3, ly1, -1, 0, rd), (lxc + 0.1, ly1, -1, 0, td)]
+    for k in range(49):
+        a = -math.pi / 2 - math.pi * k / 48
+        rings.append((lxc + lr * math.cos(a), lym + lr * math.sin(a), math.sin(a), -math.cos(a), td))
+    rings += [(lxc + 0.1, ly2, 1, 0, td), (lxc + 0.3, ly2, 1, 0, rd), (W + 1, ly2, 1, 0, rd)]
+    chan = sweep_xy(rings, LANYARD_Z)
 
     # release pin hole: under the faceplate's right edge, in the free strip
     pin_x = (SX1 + W - WALL - LIP_CLEAR - LIP_T) / 2
@@ -345,7 +383,7 @@ def build(screw):
 
     info.update(width=W, length=depth, thickness=TOP, chin=chin, stack_y0=sy0, stack_x0=SX0,
                 button_x=bx, button_y=by, button_top=btn_top, post_top=post_top,
-                port_center_x=px, port_center_z=pz, lanyard_y1=ly1, lanyard_y2=ly2, lanyard_z=LANYARD_Z,
+                port_center_x=px, port_center_z=pz, lanyard_y1=ly1, lanyard_y2=ly2, lanyard_z=LANYARD_Z, lanyard_xc=lxc, lanyard_r=lr,
                 pin_x=pin_x, pin_y=pin_y, logo_x=logo_x, logo_y=logo_y,
                 window_x0=wx0, window_x1=wx1, window_y0=wy0, window_y1=wy1)
     return tray, face, btn_post, bosses, info

@@ -31,8 +31,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
     0.3 V-seam), the glass pocket underneath (the screen board stays below), and a 1.2 × 2.0 lip
     with 45° ridges on all 4 sides clicking 0.2 mm into a groove in the 1.5 walls. Release pin
     hole in the back.
-  - Lanyard: two side-by-side 3.5 mm holes (round outer 1.5 mm, 3.6) on the right side, 8.5 from
-    the north end, 6 apart, joined by a hidden teardrop U-channel.
+  - Lanyard: two side-by-side 3.5 mm holes on the right side, 8.5 from the north end, 6 apart,
+    joined by a hidden semicircular tunnel (radius 3, the user's choice over a U with corners):
+    one closed swept mesh (`sweep_xy`), teardrop section inside, blending into a round 3.6 opening;
+    1.05 wall (`LANYARD_WALL`) towards the stack.
   - BOOT: a pill tab with a dimple, 1 mm further from the charging port (`BTN_SHIFT`) and 1.5 mm
     west (`BTN_SHIFT_X`, room for the battery).
   - Back: centred note mark. Pro Screw adds 2 M3 screws from the back into brass inserts in

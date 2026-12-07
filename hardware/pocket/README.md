@@ -33,8 +33,9 @@ One design language, two builds:
   - A **pin hole in the back** pushes it out, like a SIM tray: a paperclip in the hole next to the
     right edge.
 - **Lanyard loop.** Two **3.5 mm** holes side by side on the right side, near the top corner, 6 mm
-  apart. They're perfectly round on the outside, and a hidden U-channel inside a solid block joins
-  them: thread a lanyard string in one hole and out the other.
+  apart. They're perfectly round on the outside. Inside a solid block, a hidden tunnel joins them
+  in **one smooth semicircle** (3 mm radius), so the string slides round with no corners to catch
+  on: thread it in one hole and out the other.
 - **BOOT.** A pill-shaped flexing tab with a finger dimple and a small ⏻. The post is 1 mm further
   from the charging port and **1.5 mm further west** than v1/v2 measured, to leave room for the
   battery.
@@ -50,6 +51,8 @@ One design language, two builds:
 
 ![Side lanyard holes and USB-C](MusicLink_Pocket_Pro_detail.png)
 
+![The hidden lanyard tunnel, cut open](MusicLink_Pocket_Pro_tunnel.png)
+
 ![Backs](MusicLink_Pocket_Pro_backs.png)
 
 **Assembly:**
@@ -58,14 +61,15 @@ One design language, two builds:
 2. Put the stack in, charging port to the north, with a strip of foam tape under the battery.
 3. Press the faceplate on until the lip clicks in all round.
 4. Screw build only: drive the two M3×5 screws in from the back. Snug is enough.
-5. Thread the lanyard: push the string into one side hole until it comes out of the other
-   (a stiff end, or a loop of thin wire, helps it round the hidden bend).
+5. Thread the lanyard: push the string into one side hole until it comes out of the other.
+   It follows the curve by itself; a stiff end (a bit of tape) helps.
 
 ![How Pocket Pro Screw goes together](MusicLink_Pocket_Pro_Screw_exploded.png)
 
 **Printing:** the tray prints floor down and the faceplate face down; on the Screw build its posts
-point up. No supports. The only overhangs are short bridges: the logo, the button dimple, the
-screw recesses and the top of the USB-C opening. Settings are the same as below.
+point up. No supports. The lanyard tunnel has a 45° pointed roof inside, so it prints without
+support too. The only overhangs are short bridges: the logo, the button dimple, the screw
+recesses, the tops of the lanyard openings and the top of the USB-C opening. Settings are the same as below.
 
 `generate_pocket_pro.py` makes both STLs. It checks that the stack touches neither part and that
 the faceplate only meets the body where it should. The meshes come out clean: watertight, with no
