@@ -9,6 +9,7 @@ import android.graphics.Shader
 import android.os.SystemClock
 import com.havi.musiclink.core.MusicLinkFacade
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
@@ -48,6 +49,7 @@ class FakeMusicLink(
     lyrics: LyricsStatus = LyricsStatus.SYNCED,
     library: LibraryState = sampleLibrary(),
     install: InstallState = InstallState.Idle,
+    appUpdate: AppUpdateState = AppUpdateState.UpToDate(System.currentTimeMillis()),
 ) : MusicLinkFacade {
 
     private val nowPlayingState = MutableStateFlow(nowPlaying)
@@ -61,6 +63,7 @@ class FakeMusicLink(
     private val lyricsState = MutableStateFlow(lyrics)
     private val libraryState = MutableStateFlow(library)
     private val installState = MutableStateFlow(install)
+    private val appUpdateState = MutableStateFlow(appUpdate)
 
     override val nowPlaying: StateFlow<NowPlaying?> = nowPlayingState.asStateFlow()
     override val connection: StateFlow<ConnectionState> = connectionState.asStateFlow()
@@ -73,6 +76,7 @@ class FakeMusicLink(
     override val lyrics: StateFlow<LyricsStatus> = lyricsState.asStateFlow()
     override val library: StateFlow<LibraryState> = libraryState.asStateFlow()
     override val install: StateFlow<InstallState> = installState.asStateFlow()
+    override val appUpdate: StateFlow<AppUpdateState> = appUpdateState.asStateFlow()
 
     override fun refreshPermissions() = Unit
 
@@ -153,6 +157,12 @@ class FakeMusicLink(
     }
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = true
+
+    override fun checkAppUpdate() {
+        appUpdateState.value = AppUpdateState.UpToDate(System.currentTimeMillis())
+    }
+
+    override fun installAppUpdate() = Unit
 
     companion object {
         val SampleDevice = BleDevice(address = "24:6F:28:1A:2B:3C", name = "MusicLink-2B3C")

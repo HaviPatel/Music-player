@@ -1,6 +1,7 @@
 package com.havi.musiclink.core
 
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
@@ -45,6 +46,9 @@ interface MusicLinkFacade {
 
     /** The install in progress (or the last one's outcome until [dismissInstall]). */
     val install: StateFlow<InstallState>
+
+    /** Updates of this app from GitHub (Settings ▸ App Update). */
+    val appUpdate: StateFlow<AppUpdateState>
 
     /** Re-check permissions/adapter state (call from Activity.onResume and after permission results). */
     fun refreshPermissions()
@@ -95,4 +99,10 @@ interface MusicLinkFacade {
 
     /** True if this phone can reach [device]'s update-mode Wi-Fi (it installed something on it before). */
     fun knowsUpdateHotspot(device: BleDevice): Boolean
+
+    /** Looks for a newer build of this app on GitHub. */
+    fun checkAppUpdate()
+
+    /** Downloads the newer build and asks Android to install it over this one. */
+    fun installAppUpdate()
 }

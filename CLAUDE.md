@@ -6,7 +6,11 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 
 ## Layout
 - `android/` — the app. Can't be built in the cloud sandbox (Google Maven is blocked); GitHub
-  Actions builds it and publishes the `MusicLink-apk` artifact.
+  Actions builds it (`MusicLink-apk` artifact) and, on default-branch pushes, publishes the rolling
+  release `app` (MusicLink.apk + app.json; `tools/publish_release.sh`, shared with `library`).
+  In-app updates (`core/update/`, Settings ▸ App Update): app.json → download → SHA-256 →
+  PackageInstaller session. versionCode = GITHUB_RUN_NUMBER, versionName = `musiclink.versionBase`
+  (gradle.properties) + "." + run; every build uses the committed keystore, so no uninstalls.
 - `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples; `src/ui/` = the shared
   now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.

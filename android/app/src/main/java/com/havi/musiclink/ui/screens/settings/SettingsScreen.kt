@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.R
+import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.ConnectionState
@@ -19,6 +20,7 @@ import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.SourceFilter
 import com.havi.musiclink.ui.LocalMusicLink
 import com.havi.musiclink.ui.components.ActionRow
+import com.havi.musiclink.ui.components.IOSActivityIndicator
 import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.CheckmarkRow
 import com.havi.musiclink.ui.components.GroupedRow
@@ -49,6 +51,7 @@ fun SettingsScreen(
     val connection by musicLink.connection.collectAsStateWithLifecycle()
     val permissions by musicLink.permissions.collectAsStateWithLifecycle()
     val lyrics by musicLink.lyrics.collectAsStateWithLifecycle()
+    val appUpdate by musicLink.appUpdate.collectAsStateWithLifecycle()
     val systemActions = rememberSystemActions()
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
@@ -58,6 +61,9 @@ fun SettingsScreen(
     val isConnected = connection is ConnectionState.Connected
 
     LargeTitleScaffold(title = stringResource(R.string.settings_title), modifier = modifier) {
+        if (appUpdate.wantsAttention()) {
+            item(key = "app-update") { AppUpdateSection(appUpdate, onInstall = musicLink::installAppUpdate) }
+        }
         item(key = "source") {
             GroupedSection(
                 header = stringResource(R.string.settings_source_header),
@@ -221,6 +227,19 @@ fun SettingsScreen(
                 footer = stringResource(R.string.settings_about_footer),
             ) {
                 GroupedRow(title = stringResource(R.string.settings_version), value = BuildConfig.VERSION_NAME)
+                ActionRow(
+                    title = stringResource(R.string.app_update_check),
+                    onClick = musicLink::checkAppUpdate,
+                    enabled = appUpdate !is AppUpdateState.Checking,
+                    trailing = if (appUpdate is AppUpdateState.Checking) {
+                        { IOSActivityIndicator(size = 16.dp) }
+                    } else {
+                        null
+                    },
+                )
+                appUpdateStatusText(appUpdate)?.let { status ->
+                    GroupedRow(title = status, titleColor = colors.secondaryLabel)
+                }
                 GroupedRow(
                     title = stringResource(R.string.settings_protocol),
                     value = stringResource(R.string.common_protocol_version, ProtocolVersion),

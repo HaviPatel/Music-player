@@ -40,6 +40,11 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
+    <!-- In-app updates: Android asks "Update this app?" (Settings ▸ App Update). After the first one,
+         Android 12+ may update without asking, since the app is then its own installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
@@ -121,6 +126,11 @@
         <!-- The widgets' previous / play-pause / next taps (explicit PendingIntents only). -->
         <receiver
             android:name=".ui.widget.WidgetActionReceiver"
+            android:exported="false" />
+
+        <!-- PackageInstaller's answers for in-app updates (explicit PendingIntent only). -->
+        <receiver
+            android:name=".core.update.AppInstallReceiver"
             android:exported="false" />
 
         <receiver

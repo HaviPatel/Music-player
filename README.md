@@ -61,14 +61,21 @@ Supported chips: ESP32, ESP32-S3, ESP32-C3 and ESP32-C6. The ESP32-S2 has no Blu
 
 ## 2. Install the Android app
 
-**Download the APK:** open the repository's **Actions** tab, choose the latest green **Build** run
-on this branch, and download the **MusicLink-apk** artifact. It's a zip containing:
+**Download the APK** on the phone:
+<https://github.com/havipatel/music-player/releases/download/app/MusicLink.apk> (the release
+**app**, rebuilt on every push to the default branch; no login). Open it and allow your browser or
+Files app to install it. Requires Android 8.0 or newer.
 
-* `MusicLink.apk`: the optimized release build. Install this one.
-* `MusicLink-debug.apk`: the same app, unoptimized, for debugging.
+**Updates install from inside the app:** it checks GitHub when you open it (at most every 6 hours),
+or tap *Settings → Check for Updates*. A newer build shows up at the top of Settings: tap
+**Install**, then **Update** in Android's question. The first time, Android asks you to allow
+installs from Music Link (*Allow Installs* takes you there). Your settings and devices stay; no
+uninstalling.
 
-Both are signed with the same key (`android/app/musiclink.keystore`), so later builds install over
-earlier ones. Requires Android 8.0 or newer.
+Every build is signed with the same key (`android/app/musiclink.keystore`), so each one installs over
+the last; its version is `1.2.<build number>` (`musiclink.versionBase` in `android/gradle.properties`
+plus the GitHub Actions run number). The Actions tab also has every build as the **MusicLink-apk**
+artifact, with `MusicLink-debug.apk` (unoptimized, for debugging) next to `MusicLink.apk`.
 
 **First launch** walks you through the permissions:
 

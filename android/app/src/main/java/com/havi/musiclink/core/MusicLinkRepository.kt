@@ -24,6 +24,7 @@ import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
 import com.havi.musiclink.core.media.MediaSessionMonitor
 import com.havi.musiclink.core.media.PlayerNotificationTracker
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
@@ -39,6 +40,7 @@ import com.havi.musiclink.core.model.ScanState
 import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.service.MusicLinkService
 import com.havi.musiclink.core.settings.SettingsStore
+import com.havi.musiclink.core.update.AppUpdater
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +107,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         connection = connectionManager.state,
         reconnect = { device -> connect(device) },
     )
+    private val appUpdater = AppUpdater(app, mainScope, log)
 
     override val nowPlaying: StateFlow<NowPlaying?> = media.nowPlaying
     override val connection: StateFlow<ConnectionState> = connectionManager.state
@@ -116,6 +119,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
     override val library: StateFlow<LibraryState> = libraryManager.state
     override val install: StateFlow<InstallState> = libraryManager.install
+    override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
 
     /**
      * Live DISPLAY_STATE while connected to a device that supports it; while (re)connecting, the
@@ -173,6 +177,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         }
         // Called while the UI is in the foreground: a good moment to (re)start the link.
         autoStart("app opened")
+        appUpdater.check(onlyIfStale = true)
     }
 
     override fun startScan() = scanner.start()
@@ -226,6 +231,10 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = libraryManager.knowsHotspot(device)
 
+    override fun checkAppUpdate() = appUpdater.check()
+
+    override fun installAppUpdate() = appUpdater.install()
+
     // ---- hooks for the core's Android components -------------------------------------------------
 
     internal fun onNotificationListenerConnected() {
@@ -272,6 +281,12 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     }
 
     internal fun logWarning(tag: String, message: String) = log.w(tag, message)
+
+    /** PackageInstaller's answer for an in-app update (AppInstallReceiver). */
+    internal fun onAppInstallStatus(status: Int, message: String?) = appUpdater.onInstallStatus(status, message)
+
+    /** PackageInstaller's "Update this app?" screen for an in-app update (AppInstallReceiver). */
+    internal fun onAppInstallConfirm(intent: Intent) = appUpdater.onConfirmNeeded(intent)
 
     // ---- internals -------------------------------------------------------------------------------
 
