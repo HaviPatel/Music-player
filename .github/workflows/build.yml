@@ -2,7 +2,11 @@ name: Build
 
 on:
   push:
+    branches-ignore:
+      - "coderabbit/**"  # review-only snapshots for CodeRabbit (.coderabbit.yaml), never built
   pull_request:
+    branches-ignore:
+      - "coderabbit/**"
   workflow_dispatch:
 
 permissions:
