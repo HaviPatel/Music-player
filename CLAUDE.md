@@ -109,6 +109,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 This is the first step toward a phone-controlled **display keychain** (custom thin PCB later;
 prototype on the ESP32 + TFT above). Wanted features: now-playing as a vinyl-style disc made
 from the album art, digital/analog clock, weather, photos sent from the phone, more later.
+Ideas list (not started): `docs/IDEAS.md`. It covers canvas mode (the app streams any image or
+animation over BLE, nothing stored on the C3) and a display bot in the app (chat → content over
+BLE, or firmware built by GitHub Actions and installed from the phone through C3Updater, with a
+fall-back-to-updater safety net), all from the phone.
 
 ## Working with the user
 - Plain, casual, jargon-free explanations with concrete analogies; no safety lectures.
