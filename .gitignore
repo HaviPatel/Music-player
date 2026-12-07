@@ -1,0 +1,18 @@
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Firmware / host tests
+firmware/**/build/
+firmware/test/bin/
+
+# OS / editors
+.DS_Store
+*.swp
