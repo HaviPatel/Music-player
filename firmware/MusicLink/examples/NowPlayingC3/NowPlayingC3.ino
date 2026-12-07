@@ -35,7 +35,7 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.2.0"
+#define NOWPLAYING_C3_VERSION "1.2.1"
 // The exact build, sent to the phone (its Library compares it with the list on GitHub). The
 // library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
 #ifndef LIBRARY_BUILD_ID
@@ -92,11 +92,15 @@ UI ui(display);
 MusicLink musicLink;  // (not "link": that name is taken by POSIX link())
 NowPlayingApp<UI> app(ui, musicLink, kAppConfig);
 
+static bool started = false;  // app.begin() worked (Bluetooth is up)
+
 void setup() {
   Serial.begin(115200);
   delay(300);  // USB CDC: give the PC a moment to open the port
   Serial.println("\n=== MusicLink NowPlayingC3 " NOWPLAYING_C3_VERSION " ===");
-  mlupdater::trialBegin();  // newly installed? count this start (3 without running properly -> updater)
+  // Newly installed? Count this start (3 without running properly -> updater). Not a restart from
+  // a nearly empty battery: that says nothing about the program (it only shows "Battery low").
+  if (esp_reset_reason() != ESP_RST_BROWNOUT) mlupdater::trialBegin();
   nptui::printMemory("boot");
   app.loadSettings();
 
@@ -124,12 +128,14 @@ void setup() {
   });
 #endif
   app.setBuildId(LIBRARY_BUILD_ID);
-  app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
+  started = app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");
 }
 
 void loop() {
   app.loop();
-  mlupdater::trialLoop();  // a new version confirms itself after 15 s of running
+  // A new version confirms itself after 15 s of running, but not if its Bluetooth didn't start:
+  // on trial, the watchdog then sends it back to the updater (the phone can't reach it otherwise).
+  if (started) mlupdater::trialLoop();
 }

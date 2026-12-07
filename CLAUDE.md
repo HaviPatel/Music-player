@@ -129,7 +129,7 @@ as the release `library` with a list file (the repo is public, so the app needs 
 - Safety net (`MusicLinkUpdater.h`): `trialBegin()` / `trialLoop()` / `trialConfirm()`, 3
   unconfirmed starts → updater, a 30 s loop-task watchdog during the trial; switching off or update
   mode confirms.
-- The user's one-time setup is pending: USB C3Updater 2.0, then NowPlayingC3 1.2 over the IDE
+- The user's one-time setup is pending (their Dec 3 updater is 1.x): USB C3Updater 2.1, then NowPlayingC3 1.2.1 over the IDE
   network port.
 
 Next: shows, over BLE into the default scheme's spare ~1.4 MB storage partition, played by

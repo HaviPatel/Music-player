@@ -210,15 +210,14 @@ class NowPlayingUI {
     setLineText(0, t.title[0] ? t.title : "Unknown title");
     setLineText(1, t.artist);
     if (screen_ != Screen::NowPlaying) return;
+    // keep the old cover briefly: the new one usually follows within a second (armed even under
+    // full-screen lyrics, so going back doesn't show the old cover with the new title)
+    if (newTrack && cover_ == Cover::Art && coverTrackId_ != trackId_) artStaleSince_ = millis();
     if (lyricsFull()) {
       if (newTrack || lyMessage_) drawAll();
       return;
     }
-    if (newTrack) {
-      // keep the old cover briefly: the new one usually follows within a second
-      if (cover_ == Cover::Art && coverTrackId_ != trackId_) artStaleSince_ = millis();
-      barFill_ = -1;
-    }
+    if (newTrack) barFill_ = -1;
     renderLines(false);
     drawProgress(newTrack);
   }
@@ -1782,12 +1781,13 @@ class NowPlayingUI {
     }
     if (target != lyCur_) {
       const int d = target - lyCur_;
-      lyEnsure((target < lyCur_ ? target : lyCur_) - 4, (target > lyCur_ ? target : lyCur_) + 6);
       if (lyCur_ == -2 || d > 2 || d < -2) {  // first draw or a seek: no slide
+        lyEnsure(target - 4, target + 6);  // around the destination only (the cache is small)
         lyCur_ = target;
         lyRender(L_.lyrics.y, L_.lyrics.y + L_.lyrics.h);
         return;
       }
+      lyEnsure((target < lyCur_ ? target : lyCur_) - 4, (target > lyCur_ ? target : lyCur_) + 6);
       lyFrom_ = lyCur_;
       lyTo_ = target;
       lyAnim_ = true;
@@ -1959,7 +1959,10 @@ class NowPlayingUI {
       int chars = 0;
       for (int k = from; k < to; ++k) chars += b.w[k].len + 1;
       const int perRow = boxW / 19 > 6 ? boxW / 19 : 6;  // ~11 characters at 212 px
-      for (int want = (chars + perRow - 1) / perRow; want <= 8; ++want) {
+      // at most 8 rows even for a line longer than that (up to 120 bytes): smaller fonts make it fit
+      int want0 = (chars + perRow - 1) / perRow;
+      if (want0 > 8) want0 = 8;
+      for (int want = want0; want <= 8; ++want) {
         int r0 = rows;
         int target = (chars + want - 1) / want;
         int rowChars = 0;
@@ -2220,7 +2223,8 @@ class NowPlayingUI {
   // Full-screen lyrics mode: lyrics, or a centred message (title, artist, status).
   void drawLyricsScreen() {
     tft_.fillScreen(0);
-    const bool lines = screen_ == Screen::NowPlaying && hasTrack_ && lyReload();
+    const bool canDraw = lyBandW_ > 0;  // the lyrics band (sprite) got its RAM
+    const bool lines = screen_ == Screen::NowPlaying && hasTrack_ && canDraw && lyReload();
     lyMessage_ = !lines;
     if (lines) {
       kReset();  // the poster lyrics draw themselves from the next update()
@@ -2230,6 +2234,7 @@ class NowPlayingUI {
     if (screen_ == Screen::NowPlaying && hasTrack_) {
       status = lyState_ == MusicLinkLyricsInfo::State::NoLyrics ? "No lyrics" : "Looking for lyrics\xE2\x80\xA6";
       if (lySrc_ == nullptr) status = "";
+      else if (!canDraw) status = "Not enough memory for lyrics";  // rather than a black screen
     }
     const int y = H_ / 2 - 40;
     drawTextFit(InterSemiBold20, lines_[0].text, W_ / 2, y, tft_.color565(255, 255, 255), 0, W_ - 32);

@@ -460,7 +460,8 @@ class NowPlayingApp {
     const MusicLinkPlayback& p = link_.playback();
     const bool playing = shownAsPlaying(p);
     const bool allowed = p.can(playing ? musiclink::kActionPause : musiclink::kActionPlay);
-    if (link_.togglePlayPause() && allowed) {
+    // (buffering: a toggle may start playback rather than pause it, so wait for the phone)
+    if (link_.togglePlayPause() && allowed && p.state != MusicLinkPlayState::Buffering) {
       ui_.setPlaying(!playing);  // optimistic; the phone confirms with PLAYBACK
       optimistic_ = true;
       optimisticSince_ = millis();
@@ -469,6 +470,10 @@ class NowPlayingApp {
 
   // ---- on/off (enablePowerOff) ----
   void powerOff() {
+    if (saveDue_) {  // a setting changed in the last moments: keep it (not after a brownout: none due)
+      saveDue_ = false;
+      saveSettings(false);
+    }
     Serial.println("power: off (press BOOT to switch on)");
     writeBacklight(0);
     if (sleepDisplay_) sleepDisplay_();
@@ -535,23 +540,26 @@ class NowPlayingApp {
   }
 
   // ---- Serial tuning ----
-  void saveSettings(bool clear) {
+  bool saveSettings(bool clear) {
     Preferences prefs;
     if (!prefs.begin(cfg_.prefsNamespace, false)) {
       Serial.println("save failed (NVS)");
-      return;
+      return false;
     }
+    bool ok = true;
     if (clear) {
-      prefs.clear();
+      ok = prefs.clear();
     } else {
       Saved s;
       memset(&s, 0, sizeof s);
       s.magic = kSavedMagic;
       s.saved = settings_;
       s.defaultsAtSave = cfg_.defaults;
-      prefs.putBytes("s", &s, sizeof s);
+      ok = prefs.putBytes("s", &s, sizeof s) == sizeof s;
     }
     prefs.end();
+    if (!ok) Serial.println("save failed (NVS write)");
+    return ok;
   }
 
   void caption(char* out, size_t n) const {
@@ -680,7 +688,7 @@ class NowPlayingApp {
       caption(buf, sizeof buf);
       ui_.showTestPattern(!ui_.testPattern(), buf);
     } else if (strcmp(line, "save") == 0) {
-      saveSettings(false);
+      if (!saveSettings(false)) return;  // (it said why; the settings stay unsaved)
       saveDue_ = false;
       Serial.println("saved. To make these the defaults, put this in config.h:");
       Serial.printf("#define BACKLIGHT_LEVEL %u\n", settings_.backlight);

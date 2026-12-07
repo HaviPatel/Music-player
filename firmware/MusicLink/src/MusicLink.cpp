@@ -83,8 +83,13 @@ struct LogEntry {
 
 class Lock {
  public:
-  explicit Lock(SemaphoreHandle_t m) : m_(m) { xSemaphoreTake(m_, portMAX_DELAY); }
-  ~Lock() { xSemaphoreGive(m_); }
+  // (a null mutex: begin() failed before creating it; nothing to guard then)
+  explicit Lock(SemaphoreHandle_t m) : m_(m) {
+    if (m_ != nullptr) xSemaphoreTake(m_, portMAX_DELAY);
+  }
+  ~Lock() {
+    if (m_ != nullptr) xSemaphoreGive(m_);
+  }
   Lock(const Lock&) = delete;
   Lock& operator=(const Lock&) = delete;
 
@@ -546,7 +551,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     rxTrack = t;
     rxHasTrack = true;
     ++rxTrackVersion;
-    pushEventLocked(EvType::Track);
+    pushEventLocked(EvType::Track, rxSessionGen);  // (a Track event from before a SESSION_CLEAR is stale)
   }
 
   void onPlayback(const PlaybackInfo& p) override {
@@ -784,7 +789,7 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
 
 void MusicLink::loop() {
   Impl* d = impl_;
-  if (d == nullptr || d->dispatching) return;  // not started / re-entered from a callback
+  if (d == nullptr || !d->started || d->dispatching) return;  // not (fully) started / re-entered from a callback
   d->flushLogs();
   d->flushPendingTx();
   if (d->advRetry.load() && d->connHandle.load() == kNoConn &&
@@ -823,10 +828,13 @@ void MusicLink::dispatchEvents() {
     if (d->cfg.debug) Serial.printf("[MusicLink] %s\n", up ? "connected" : "disconnected");
     if (connectionCb_) connectionCb_(up);
   };
-  auto doTrack = [&]() {
+  // checkGen: a queued Track event only delivers the track of its own session, so [Track A,
+  // SESSION_CLEAR, Track B] can't hand over B early and then lose it to the clear.
+  auto doTrack = [&](bool checkGen, uint32_t gen) {
     MusicLinkTrack& t = d->scratchTrack;
     {
       Lock l(d->stateMutex);
+      if (checkGen && gen != d->rxSessionGen) return false;  // B has its own event after the clear
       // nothing new since the last dispatch (e.g. [Track, Playback, Track] in the queue)
       if (!d->rxHasTrack || d->rxTrackVersion == d->seenTrackVersion) return false;
       d->seenTrackVersion = d->rxTrackVersion;
@@ -856,10 +864,13 @@ void MusicLink::dispatchEvents() {
     if (playbackCb_) playbackCb_(d->playback);
     return true;
   };
-  auto doArtReady = [&]() {
+  // checkId: an ArtReady event only takes the image it announced, so [ready A, ART_CLEAR, ready B]
+  // can't take B under A's event and then have the clear release it.
+  auto doArtReady = [&](bool checkId, uint32_t artId) {
     {
       Lock l(d->stateMutex);
       if (d->pendingIdx < 0) return false;  // superseded before we got here
+      if (checkId && d->pendingMeta.artId != artId) return false;  // a newer image: its own event
       d->loopOwnedIdx = d->pendingIdx;
       d->pendingIdx = -1;
       const ArtBeginFrame& m = d->pendingMeta;
@@ -954,9 +965,9 @@ void MusicLink::dispatchEvents() {
     switch (e.type) {
       case EvType::Connected: doConnection(true); break;
       case EvType::Disconnected: doConnection(false); break;
-      case EvType::Track: doTrack(); break;
+      case EvType::Track: doTrack(true, e.arg); break;
       case EvType::Playback: doPlayback(); break;
-      case EvType::ArtReady: doArtReady(); break;
+      case EvType::ArtReady: doArtReady(true, e.arg); break;
       case EvType::ArtCleared: doArtCleared(e.arg); break;
       case EvType::SessionCleared: doSessionCleared(); break;
       case EvType::DisplaySet: doDisplaySet(); break;
@@ -981,9 +992,9 @@ void MusicLink::dispatchEvents() {
         if (d->connected) {
           if (sessionGen != d->seenSessionGen) doSessionCleared();
           if (artClearGen != d->seenArtClearGen) doArtCleared(artClearTrack);
-          doTrack();
+          doTrack(false, 0);
           doPlayback();
-          doArtReady();
+          doArtReady(false, 0);
           doDisplaySet();
         }
         doLyrics();

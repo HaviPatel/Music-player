@@ -395,12 +395,12 @@ board goes back to the updater by itself, with the same hotspot. The screen says
 install again from the app (**Install Over Its Wi-Fi**). No USB cable needed. Switching off with
 BOOT, or going to update mode, counts as running properly.
 
-**One-time setup** (installs from the phone need C3Updater 2.0 and NowPlayingC3 1.2 on the board):
+**One-time setup** (installs from the phone need C3Updater 2.0 or newer and NowPlayingC3 1.2 or newer on the board):
 1. Put the new C3Updater on over USB exactly as the first time (copy your `config.h` in, upload,
    unplug). It's the only USB upload, and a short one.
 2. The screen says "Update mode": upload NowPlayingC3 from the IDE to the **MusicLink-XXXX**
    network port, as usual.
-3. Open the app's **Library** tab. It shows *Running: Music player 1.2.0 (from your computer)*.
+3. Open the app's **Library** tab. It shows *Running: Music player 1.2.1 (from your computer)*.
    From now on use **Install** / **Update** there.
 
 The BOOT way (hold BOOT while off, upload from the IDE) keeps working too.

@@ -26,7 +26,7 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.2.0"
+#define MUSICLINK_VERSION "1.2.1"
 #define MUSICLINK_VERSION_MAJOR 1
 #define MUSICLINK_VERSION_MINOR 2
 #define MUSICLINK_VERSION_PATCH 0

@@ -114,27 +114,39 @@ inline bool phoneCredentials(char* ssid, size_t ssidCap, char* secret, size_t se
   return ok;
 }
 
-// C3Updater: true (once) if the music sketch started it for the phone; fills in the credentials.
+// C3Updater: true if the music sketch started it for the phone; fills in the credentials. It stays
+// true until endPhoneSession(), so a restart in the middle of an install (power lost, a crash)
+// reopens the phone's hotspot instead of leaving the phone no way back in.
 inline bool takePhoneRequest(char* ssid, size_t ssidCap, char* secret, size_t secretCap) {
   Preferences p;
-  if (!p.begin(kPrefs, false)) return false;
+  if (!p.begin(kPrefs, true)) return false;
   const bool requested = p.getUChar("ph_req", 0) != 0;
-  if (requested) p.remove("ph_req");
   p.end();
   return requested && phoneCredentials(ssid, ssidCap, secret, secretCap);
+}
+
+// The phone's session is over (installed, given up, or never started): the next start of the
+// updater uses its usual Wi-Fi again.
+inline void endPhoneSession() {
+  Preferences p;
+  if (!p.begin(kPrefs, false)) return;
+  if (p.isKey("ph_req")) p.remove("ph_req");
+  p.end();
 }
 
 // ---------------------------------------------------------------------------------------------
 // Trial starts (PROTOCOL.md §10.4)
 // ---------------------------------------------------------------------------------------------
 
-// C3Updater, right after a successful install: the new program is on trial.
-inline void startTrial() {
+// C3Updater, right after a successful install: the new program is on trial. False if that
+// couldn't be written down (then the new program would start without the safety net).
+inline bool startTrial() {
   Preferences p;
-  if (!p.begin(kPrefs, false)) return;
-  p.putUChar("trial", 0);  // unconfirmed starts so far
-  if (p.isKey("failed")) p.remove("failed");
+  if (!p.begin(kPrefs, false)) return false;
+  bool ok = p.putUChar("trial", 0) == 1;  // unconfirmed starts so far
+  if (p.isKey("failed")) ok = p.remove("failed") && ok;
   p.end();
+  return ok;
 }
 
 // C3Updater: the program in the other slot failed its trial (it must not be started again).
