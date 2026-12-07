@@ -56,8 +56,9 @@ class LibraryCatalogTest {
         val good = """{"id":"a","kind":"program","name":"A","version":"1.0.0","build":"a@1.0.0+abc","file":"a.bin",
             "size":10,"md5":"${"0".repeat(32)}","sha256":"${"f".repeat(64)}"}"""
         fun with(change: String) = good.replace(Regex(""""${change.substringBefore('=')}":("[^"]*"|\d+)"""), change.substringAfter('='))
-        val items = listOf(
-            good,
+        fun parse(vararg items: String) = LibraryCatalog.parse("""{"schema":1,"items":[${items.joinToString(",")}]}""")
+        // each broken item on its own (a duplicate id must not be what hides it)
+        listOf(
             with("kind=\"kind\":\"show\""),
             with("file=\"file\":\"../evil.bin\""),
             with("file=\"file\":\"dir/a.bin\""),
@@ -66,11 +67,24 @@ class LibraryCatalogTest {
             with("size=\"size\":0"),
             with("size=\"size\":99999999"),
             with("name=\"name\":\"\""),
-            good, // duplicate id
-        ).joinToString(",")
-        val catalog = LibraryCatalog.parse("""{"schema":1,"items":[$items]}""")
+        ).forEach { bad -> assertEquals(bad, emptyList<String>(), parse(bad).items.map { it.id }) }
+        // a duplicate id: the first one stays
+        val catalog = parse(good, good)
         assertEquals(listOf("a"), catalog.items.map { it.id })
         assertNull(catalog.items.single().preview)
+    }
+
+    @Test
+    fun aBrokenItemsListIsAnErrorNotAnEmptyLibrary() {
+        // (refresh() keeps the previous list on this exception; an empty list is still fine)
+        assertEquals(0, LibraryCatalog.parse("""{"schema":1,"items":[]}""").items.size)
+        for (json in listOf("""{"schema":1}""", """{"schema":1,"items":{}}""", """{"schema":1,"items":"x"}""")) {
+            try {
+                LibraryCatalog.parse(json)
+                throw AssertionError("accepted $json")
+            } catch (expected: IllegalArgumentException) {
+            }
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)

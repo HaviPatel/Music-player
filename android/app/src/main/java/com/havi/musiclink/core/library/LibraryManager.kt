@@ -269,6 +269,9 @@ internal class LibraryManager(
             ssid = prefs.getString(KEY_SSID + device.address, null) ?: throw Stop(InstallProblem.NOT_CONNECTED)
         } else {
             step(InstallStep.ASKING_DISPLAY, null)
+            // The download took a while: still the same display? (Another one would get this one's secret.)
+            val still = connection.value as? ConnectionState.Connected
+            if (still == null || still.device.address != device.address) throw Stop(InstallProblem.NOT_CONNECTED)
             val reply = engine.requestUpdateMode(secret) ?: throw Stop(InstallProblem.NO_ANSWER)
             when (reply.status) {
                 UpdateStatusCode.READY -> Unit
@@ -366,7 +369,7 @@ internal class LibraryManager(
         }
         cache.listFiles()?.forEach { if (it.name.endsWith(".bin")) it.delete() } // only ever keep one
         val bytes = try {
-            httpGet(LibraryCatalog.resolve(catalogUrl, item.file), item.size + 1, item.size, progress)
+            httpGet(LibraryCatalog.resolve(catalogUrl, item.file), item.size + 1, item.size, progress, forInstall = true)
         } catch (e: IOException) {
             throw Stop(InstallProblem.DOWNLOAD_FAILED, e.message)
         }
@@ -388,9 +391,16 @@ internal class LibraryManager(
 
     // ---- HTTP (GitHub) ----------------------------------------------------------------------
 
-    private fun httpGet(url: String, maxBytes: Long, expected: Long = -1, progress: ((Float) -> Unit)? = null): ByteArray {
+    /** [forInstall]: the install's own download, the one cancelInstall() stops (a refresh meanwhile mustn't replace it). */
+    private fun httpGet(
+        url: String,
+        maxBytes: Long,
+        expected: Long = -1,
+        progress: ((Float) -> Unit)? = null,
+        forInstall: Boolean = false,
+    ): ByteArray {
         val connection = URL(url).openConnection() as HttpURLConnection
-        download = connection
+        if (forInstall) download = connection
         try {
             connection.connectTimeout = HTTP_TIMEOUT_MS
             connection.readTimeout = HTTP_TIMEOUT_MS

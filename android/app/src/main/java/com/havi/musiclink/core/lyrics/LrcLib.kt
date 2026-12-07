@@ -52,6 +52,7 @@ object LrcLib {
         val instrumental: Boolean,
         val syncedLyrics: String?,
         val plainLyrics: String?,
+        val trackName: String? = null,
     ) {
         val body: LyricsBody get() = if (instrumental) LyricsBody.NONE else LyricsBody.from(syncedLyrics, plainLyrics)
     }
@@ -72,16 +73,21 @@ object LrcLib {
 
     /**
      * Best search result for [durationSec]: among results with lyrics (within
-     * [DURATION_TOLERANCE_SEC] when the duration is known), Latin-script first (the ESP32 fonts
+     * [DURATION_TOLERANCE_SEC] when the duration is known), the same title first (the search
+     * matches keywords, so "Love" also finds "Love Again"), then Latin script (the ESP32 fonts
      * can't draw Devanagari or Urdu), then synced, then closest duration.
      */
-    fun pickBest(results: List<Record>, durationSec: Long): LyricsBody {
+    fun pickBest(results: List<Record>, durationSec: Long, title: String? = null): LyricsBody {
+        val wanted = title?.let(::titleKey)?.takeIf { it.isNotEmpty() }
         val candidates = results
             .map { it to it.body }
             .filter { (_, body) -> body.found }
             .filter { (record, _) -> durationSec <= 0 || abs(record.duration - durationSec) <= DURATION_TOLERANCE_SEC }
         val best = candidates.minWithOrNull(
-            compareBy<Pair<Record, LyricsBody>> { (_, body) -> if (body.isLatin) 0 else 1 }
+            compareBy<Pair<Record, LyricsBody>> { (record, _) ->
+                if (wanted == null || record.trackName?.let(::titleKey) == wanted) 0 else 1
+            }
+                .thenBy { (_, body) -> if (body.isLatin) 0 else 1 }
                 .thenBy { (_, body) -> if (body.synced) 0 else 1 }
                 .thenBy { (record, _) -> if (durationSec > 0) abs(record.duration - durationSec) else 0.0 },
         )
@@ -89,8 +95,17 @@ object LrcLib {
     }
 
     /** A Latin-script search result within the duration tolerance, if any (used when the exact match isn't Latin). */
-    fun pickLatin(results: List<Record>, durationSec: Long): LyricsBody? =
-        pickBest(results, durationSec).takeIf { it.found && it.isLatin }
+    fun pickLatin(results: List<Record>, durationSec: Long, title: String? = null): LyricsBody? =
+        pickBest(results, durationSec, title).takeIf { it.found && it.isLatin }
+
+    /** A title for comparing: lower case, without "(...)"/"[...]" parts or a " - Remastered"-style tail, letters and digits only. */
+    internal fun titleKey(title: String): String =
+        title.lowercase()
+            .replace(BRACKETS, " ")
+            .substringBefore(" - ")
+            .filter { it.isLetterOrDigit() }
+
+    private val BRACKETS = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
 
     /** Whole seconds for LRCLIB's `duration` parameter. */
     fun durationSec(durationMs: Long): Long = if (durationMs <= 0) 0 else (durationMs / 1000.0).roundToLong()
@@ -100,6 +115,7 @@ object LrcLib {
         instrumental = map["instrumental"] == true,
         syncedLyrics = map["syncedLyrics"] as? String,
         plainLyrics = map["plainLyrics"] as? String,
+        trackName = map["trackName"] as? String,
     )
 
     private fun enc(s: String): String = URLEncoder.encode(s.trim(), "UTF-8").replace("+", "%20")

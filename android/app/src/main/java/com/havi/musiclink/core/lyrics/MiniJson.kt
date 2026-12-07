@@ -5,8 +5,13 @@ package com.havi.musiclink.core.lyrics
 /** A small strict JSON reader: objects → Map, arrays → List, numbers → Double, plus String/Boolean/null. */
 internal class MiniJson private constructor(private val s: String) {
     private var i = 0
+    private var depth = 0
 
     companion object {
+        /** Deepest nesting accepted: a deeper document would overflow the stack (a StackOverflowError
+         *  escapes the callers' IllegalArgumentException handling and kills their coroutine). */
+        const val MAX_DEPTH = 64
+
         /** Parses [text]; throws IllegalArgumentException on malformed input. */
         fun parse(text: String): Any? {
             val parser = MiniJson(text)
@@ -21,13 +26,22 @@ internal class MiniJson private constructor(private val s: String) {
         ws()
         require(i < s.length) { "unexpected end" }
         return when (val c = s[i]) {
-            '{' -> obj()
-            '[' -> arr()
+            '{' -> nested { obj() }
+            '[' -> nested { arr() }
             '"' -> str()
             't' -> literal("true", true)
             'f' -> literal("false", false)
             'n' -> literal("null", null)
             else -> if (c == '-' || c.isDigit()) num() else throw IllegalArgumentException("bad char '$c' at $i")
+        }
+    }
+
+    private inline fun <T> nested(block: () -> T): T {
+        require(++depth <= MAX_DEPTH) { "nested deeper than $MAX_DEPTH at $i" }
+        try {
+            return block()
+        } finally {
+            depth--
         }
     }
 

@@ -35,7 +35,10 @@ internal data class LibraryCatalog(
             val root = MiniJson.parse(json) as? Map<*, *> ?: throw IllegalArgumentException("not a JSON object")
             val schema = (root["schema"] as? Double)?.toInt() ?: throw IllegalArgumentException("no schema")
             require(schema in 1..SCHEMA) { "list layout $schema is newer than this app (update the app)" }
-            val items = (root["items"] as? List<*>).orEmpty().mapNotNull { item(it as? Map<*, *>) }
+            // A missing or non-list "items" is a broken list, not an empty Library (refresh() keeps the
+            // previous one on this exception); an empty list is fine.
+            val rawItems = root["items"] as? List<*> ?: throw IllegalArgumentException("no items list")
+            val items = rawItems.mapNotNull { item(it as? Map<*, *>) }
             return LibraryCatalog(
                 schema = schema,
                 commit = root["commit"] as? String,

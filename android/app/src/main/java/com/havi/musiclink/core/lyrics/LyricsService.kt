@@ -93,7 +93,9 @@ internal class LyricsService(
             publish(request, LyricsBody.NONE)
             return
         }
-        synchronized(memory) { memory[key] = body }
+        // Only found lyrics stay in memory: "no lyrics" expires after NONE_TTL_MS, which the disk
+        // copy checks (a memory entry would keep saying "none" until the app restarts).
+        if (body.found) synchronized(memory) { memory[key] = body }
         val kind = (if (!body.found) "none" else if (body.synced) "synced" else "unsynced") +
             if (body.converted) ", romanized" else ""
         log.i(TAG, "Lyrics for “${request.query.title}”: $kind (${body.lines.size} lines)")
@@ -149,7 +151,11 @@ internal class LyricsService(
         return when (val response = get(LrcLib.searchUrl(query))) {
             is Http.Ok -> parseOrNull {
                 val results = LrcLib.parseSearch(response.body)
-                if (found != null) LrcLib.pickLatin(results, query.durationSec) ?: found else LrcLib.pickBest(results, query.durationSec)
+                if (found != null) {
+                    LrcLib.pickLatin(results, query.durationSec, query.title) ?: found
+                } else {
+                    LrcLib.pickBest(results, query.durationSec, query.title)
+                }
             } ?: found
             Http.NotFound -> found ?: LyricsBody.NONE
             Http.Failed -> found
@@ -169,8 +175,15 @@ internal class LyricsService(
             connection.setRequestProperty("Accept", "application/json")
             when (val code = connection.responseCode) {
                 200 -> connection.inputStream.use { input ->
-                    val bytes = input.readBytes()
-                    if (bytes.size > MAX_RESPONSE_BYTES) Http.Failed else Http.Ok(String(bytes, Charsets.UTF_8))
+                    // read at most one byte past the limit, so a huge answer can't fill the memory first
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    while (out.size() <= MAX_RESPONSE_BYTES) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                    if (out.size() > MAX_RESPONSE_BYTES) Http.Failed else Http.Ok(out.toString(Charsets.UTF_8.name()))
                 }
                 404 -> Http.NotFound
                 else -> {
