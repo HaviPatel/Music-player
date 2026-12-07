@@ -61,11 +61,18 @@ enum class FrameType : uint8_t {
   LyricsLines = 0x51,
   LyricsNone = 0x52,
   UpdateMode = 0x60,   // v1.2 §10
+  ShowBegin = 0x70,    // v1.3 §11
+  ShowChunk = 0x71,
+  ShowEnd = 0x72,
+  ShowDelete = 0x73,
+  SetScreensaver = 0x74,
   Command = 0x80,
   ArtStatus = 0x81,
   SyncRequest = 0x82,
   DisplayState = 0x83,  // v1.1 §9.2
   UpdateStatus = 0x84,  // v1.2 §10
+  ShowStatus = 0x85,    // v1.3 §11
+  Shows = 0x86,
 };
 
 enum class PlayState : uint8_t { Stopped = 0, Playing = 1, Paused = 2, Buffering = 3 };
@@ -99,6 +106,7 @@ enum FeatureBits : uint8_t {
   kFeatureDisplaySettings = 1u << 2,  // v1.1: SET_DISPLAY / DISPLAY_STATE
   kFeatureLyrics = 1u << 3,           // v1.1: LYRICS_* (INFO carries maxLyricsBytes)
   kFeatureUpdateMode = 1u << 4,       // v1.2: UPDATE_MODE / UPDATE_STATUS (§10)
+  kFeatureShows = 1u << 5,            // v1.3: SHOW_* / SHOWS (§11)
 };
 
 const char* toString(PlayState s);
@@ -276,6 +284,75 @@ constexpr size_t kMaxUpdateStatusFrameSize = 2 + 1 + kMaxSsidBytes;
 // UPDATE_STATUS; `ssid` is cut to 32 bytes on a code point (nullptr = "").
 size_t encodeUpdateStatus(uint8_t* out, size_t cap, UpdateStatus status, const char* ssid);
 const char* toString(UpdateStatus s);
+
+// ---------------------------------------------------------------------------
+// v1.3 §11: shows (animations the device keeps and plays by itself)
+// ---------------------------------------------------------------------------
+constexpr size_t kMaxShowIdBytes = 31;
+constexpr size_t kMaxShowBuildBytes = 63;
+constexpr uint32_t kShowWindow = 4096;    // bytes the phone may send past the last ack
+constexpr uint32_t kShowAckEvery = 2048;  // PROGRESS at least this often
+constexpr size_t kMaxShows = 8;
+
+enum class ShowStatus : uint8_t {
+  Ready = 0,
+  Progress = 1,
+  Done = 2,
+  NoSpace = 3,
+  BadData = 4,
+  Aborted = 5,
+  FlashError = 6,
+  BadRequest = 7,
+};
+const char* toString(ShowStatus s);
+
+// 1-31 characters of a-z 0-9 '-'.
+bool isValidShowId(const char* id);
+
+struct ShowBeginFrame {
+  char id[kMaxShowIdBytes + 1] = {};       // NUL-terminated ("" if it was too long)
+  char build[kMaxShowBuildBytes + 1] = {};  // cut to 63 bytes
+  uint32_t size = 0;
+  uint32_t crc32 = 0;
+};
+bool parseShowBegin(const uint8_t* frame, size_t len, ShowBeginFrame& out);
+// SHOW_CHUNK: `data` points into `frame`.
+bool parseShowChunk(const uint8_t* frame, size_t len, uint32_t& offset, const uint8_t*& data, size_t& dataLen);
+// SHOW_DELETE: id cut to 31 bytes.
+bool parseShowDelete(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */);
+bool parseSetScreensaver(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */, uint16_t& delaySec);
+
+constexpr size_t kMaxShowStatusFrameSize = 1 + 1 + 4 + 1 + kMaxShowIdBytes;
+size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t received, const char* id);
+
+struct ShowListEntry {
+  const char* id;
+  const char* build;
+  uint32_t size;
+};
+constexpr size_t kMaxShowsFrameSize =
+    1 + 4 + 4 + 1 + kMaxShowIdBytes + 2 + 1 + kMaxShows * (1 + kMaxShowIdBytes + 1 + kMaxShowBuildBytes + 4);
+size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalBytes, const char* screensaver,
+                   uint16_t delaySec, const ShowListEntry* items, size_t count);
+
+// The .show file (§11.3).
+constexpr uint32_t kShowFileMagic = 0x48534C4Du;  // "MLSH" little-endian
+constexpr size_t kShowHeaderBytes = 32;
+constexpr uint16_t kMaxShowFrames = 1024;
+constexpr uint16_t kMaxShowSide = 320;
+struct ShowHeader {
+  uint16_t width = 0, height = 0, frameCount = 0, frameMs = 0, flags = 0;
+};
+// Checks the 32-byte header only (magic, version, format, ranges).
+bool parseShowHeader(const uint8_t* data, size_t len, ShowHeader& out);
+// Bytes of header + frame table for `frameCount` frames.
+constexpr size_t showTableEnd(uint16_t frameCount) { return kShowHeaderBytes + 8u * frameCount; }
+// One frame-table entry of a `fileLen`-byte file: inside the file, after the table, >= 4 bytes.
+bool showFrameEntryValid(uint32_t offset, uint32_t size, size_t fileLen, uint16_t frameCount);
+// Checks the whole file (header ranges, table, every frame inside the file and starting FF D8).
+bool parseShowFile(const uint8_t* data, size_t len, ShowHeader& out);
+// Frame `i` of a file parseShowFile() accepted.
+bool showFrame(const uint8_t* data, size_t len, uint16_t i, const uint8_t*& jpeg, uint32_t& jpegLen);
 
 // Fixed-size lyrics storage for one track (no allocation after init()). Text is kept
 // NUL-terminated in one pool; lines beyond the byte or line budget are dropped.
@@ -476,6 +553,22 @@ class ReceiverListener {
   virtual void onLyricsNone(uint32_t /*trackId*/) {}
   // v1.2 §10.
   virtual void onUpdateMode(const UpdateModeFrame&) {}
+
+  // v1.3 §11 shows. The receiver checks offsets, the window and the CRC-32 of what arrived;
+  // the listener stores the bytes.
+  // SHOW_BEGIN with a valid id and size: prepare storage. Ready, NoSpace, BadRequest, FlashError.
+  virtual ShowStatus onShowBegin(const ShowBeginFrame&) { return ShowStatus::BadRequest; }
+  // Store `len` bytes at `offset` (strictly sequential). false = flash error (aborts).
+  virtual bool onShowData(uint32_t /*offset*/, const uint8_t* /*data*/, size_t /*len*/) { return false; }
+  // All bytes arrived and their CRC-32 matches: check what's stored and keep it. Done, BadData,
+  // FlashError.
+  virtual ShowStatus onShowEnd(const ShowBeginFrame&) { return ShowStatus::FlashError; }
+  // Drop a transfer that won't finish (a new SHOW_BEGIN, a bad chunk, a disconnect).
+  virtual void onShowAbort() {}
+  // Send SHOW_STATUS(status, received, id) to the phone.
+  virtual void onShowStatus(ShowStatus, uint32_t /*received*/, const char* /*id*/) {}
+  virtual void onShowDelete(const char* /*id*/) {}
+  virtual void onSetScreensaver(const char* /*id*/, uint16_t /*delaySec*/) {}
 };
 
 class Receiver {
@@ -504,6 +597,7 @@ class Receiver {
   void abortArt(bool notifyPeer);
 
   bool artInProgress() const { return art_.active; }
+  bool showInProgress() const { return show_.active; }
   const Stats& stats() const { return stats_; }
   const Reassembler& reassembler() const { return reasm_; }
 
@@ -520,6 +614,19 @@ class Receiver {
   void handleArtBegin(const ArtBeginFrame& b);
   void handleArtChunk(const ArtChunkFrame& c);
   void handleArtEnd(uint32_t artId);
+  void handleShowBegin(const ShowBeginFrame& b);
+  void handleShowChunk(uint32_t offset, const uint8_t* data, size_t len);
+  void handleShowEnd();
+  void abortShow(ShowStatus why, bool notifyPeer);
+
+  struct ShowTransfer {
+    bool active = false;
+    ShowBeginFrame meta;
+    uint32_t received = 0;
+    uint32_t acked = 0;  // last `received` reported in PROGRESS
+    Crc32 crc;
+  };
+  ShowTransfer show_;
   void sendStatus(uint32_t artId, ArtStatus st);
   // Ids whose remaining frames must be ignored (aborted / rejected transfers). A small
   // ring: aborting the active id and answering an unknown id in the same step needs 2 slots.

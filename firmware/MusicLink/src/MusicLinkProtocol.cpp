@@ -640,6 +640,173 @@ Reassembler::Result Reassembler::push(const uint8_t* packet, size_t len) {
   return Result::FrameReady;
 }
 
+
+// ---------------------------------------------------------------------------
+// v1.3 §11 shows
+// ---------------------------------------------------------------------------
+const char* toString(ShowStatus s) {
+  switch (s) {
+    case ShowStatus::Ready: return "READY";
+    case ShowStatus::Progress: return "PROGRESS";
+    case ShowStatus::Done: return "DONE";
+    case ShowStatus::NoSpace: return "NO_SPACE";
+    case ShowStatus::BadData: return "BAD_DATA";
+    case ShowStatus::Aborted: return "ABORTED";
+    case ShowStatus::FlashError: return "FLASH_ERROR";
+    case ShowStatus::BadRequest: return "BAD_REQUEST";
+  }
+  return "?";
+}
+
+bool isValidShowId(const char* id) {
+  if (id == nullptr || id[0] == '\0') return false;
+  size_t n = 0;
+  for (; id[n] != '\0'; ++n) {
+    const char c = id[n];
+    if (n >= kMaxShowIdBytes) return false;
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+  }
+  return true;
+}
+
+namespace {
+// A `str` at pos into dst (capacity cap + 1), cut to `cap` bytes; advances pos. Caller checked it.
+void copyStrCut(const uint8_t* f, size_t& pos, char* dst, size_t cap) {
+  const size_t n = f[pos];
+  const size_t keep = n <= cap ? n : 0;  // too long: "" (an id must not be silently changed)
+  memcpy(dst, f + pos + 1, keep);
+  dst[keep] = '\0';
+  pos += 1 + n;
+}
+size_t putStr(uint8_t* out, const char* s, size_t limit) {
+  const char* v = s != nullptr ? s : "";
+  const size_t n = utf8TruncatedLength(v, limit);
+  out[0] = static_cast<uint8_t>(n);
+  memcpy(out + 1, v, n);
+  return 1 + n;
+}
+}  // namespace
+
+bool parseShowBegin(const uint8_t* f, size_t len, ShowBeginFrame& out) {
+  if (!isType(f, len, FrameType::ShowBegin)) return false;
+  size_t pos = 1;
+  const size_t idPos = pos;
+  if (!skipStr(f, len, pos)) return false;
+  const size_t buildPos = pos;
+  if (!skipStr(f, len, pos)) return false;
+  if (len - pos < 8) return false;
+  size_t p = idPos;
+  copyStrCut(f, p, out.id, kMaxShowIdBytes);
+  p = buildPos;
+  const size_t bn = f[p];
+  const size_t keep = utf8TruncatedLength(reinterpret_cast<const char*>(f + p + 1), bn < kMaxShowBuildBytes ? bn : kMaxShowBuildBytes);
+  memcpy(out.build, f + p + 1, keep);
+  out.build[keep] = '\0';
+  out.size = rd32(f + pos);
+  out.crc32 = rd32(f + pos + 4);
+  return true;
+}
+
+bool parseShowChunk(const uint8_t* f, size_t len, uint32_t& offset, const uint8_t*& data, size_t& dataLen) {
+  if (!isType(f, len, FrameType::ShowChunk) || len < 5) return false;
+  offset = rd32(f + 1);
+  data = f + 5;
+  dataLen = len - 5;
+  return true;
+}
+
+bool parseShowDelete(const uint8_t* f, size_t len, char* id) {
+  if (!isType(f, len, FrameType::ShowDelete)) return false;
+  size_t pos = 1;
+  if (!skipStr(f, len, pos)) return false;
+  pos = 1;
+  copyStrCut(f, pos, id, kMaxShowIdBytes);
+  return true;
+}
+
+bool parseSetScreensaver(const uint8_t* f, size_t len, char* id, uint16_t& delaySec) {
+  if (!isType(f, len, FrameType::SetScreensaver)) return false;
+  size_t pos = 1;
+  if (!skipStr(f, len, pos) || len - pos < 2) return false;
+  delaySec = rd16(f + pos);
+  pos = 1;
+  copyStrCut(f, pos, id, kMaxShowIdBytes);
+  return true;
+}
+
+size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t received, const char* id) {
+  if (out == nullptr || cap < kMaxShowStatusFrameSize) return 0;
+  out[0] = static_cast<uint8_t>(FrameType::ShowStatus);
+  out[1] = static_cast<uint8_t>(status);
+  wr32(out + 2, received);
+  return 6 + putStr(out + 6, id, kMaxShowIdBytes);
+}
+
+size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalBytes, const char* screensaver,
+                   uint16_t delaySec, const ShowListEntry* items, size_t count) {
+  if (out == nullptr || cap < kMaxShowsFrameSize || count > kMaxShows || (count > 0 && items == nullptr)) return 0;
+  size_t n = 0;
+  out[n++] = static_cast<uint8_t>(FrameType::Shows);
+  wr32(out + n, freeBytes);
+  wr32(out + n + 4, totalBytes);
+  n += 8;
+  n += putStr(out + n, screensaver, kMaxShowIdBytes);
+  wr16(out + n, delaySec);
+  n += 2;
+  out[n++] = static_cast<uint8_t>(count);
+  for (size_t i = 0; i < count; ++i) {
+    n += putStr(out + n, items[i].id, kMaxShowIdBytes);
+    n += putStr(out + n, items[i].build, kMaxShowBuildBytes);
+    wr32(out + n, items[i].size);
+    n += 4;
+  }
+  return n;
+}
+
+bool parseShowHeader(const uint8_t* d, size_t len, ShowHeader& out) {
+  if (d == nullptr || len < kShowHeaderBytes || rd32(d) != kShowFileMagic) return false;
+  if (d[4] != 1 || d[5] != 1) return false;  // version 1, JPEG frames
+  ShowHeader h;
+  h.width = rd16(d + 6);
+  h.height = rd16(d + 8);
+  h.frameCount = rd16(d + 10);
+  h.frameMs = rd16(d + 12);
+  h.flags = rd16(d + 14);
+  if (h.width < 1 || h.width > kMaxShowSide || h.height < 1 || h.height > kMaxShowSide) return false;
+  if (h.frameCount < 1 || h.frameCount > kMaxShowFrames || h.frameMs < 20 || h.frameMs > 10000) return false;
+  out = h;
+  return true;
+}
+
+bool showFrameEntryValid(uint32_t off, uint32_t size, size_t fileLen, uint16_t frameCount) {
+  return off >= showTableEnd(frameCount) && size >= 4 && off <= fileLen && size <= fileLen - off;
+}
+
+bool parseShowFile(const uint8_t* d, size_t len, ShowHeader& out) {
+  ShowHeader h;
+  if (!parseShowHeader(d, len, h) || showTableEnd(h.frameCount) > len) return false;
+  for (uint16_t i = 0; i < h.frameCount; ++i) {
+    const uint32_t off = rd32(d + kShowHeaderBytes + 8u * i);
+    const uint32_t size = rd32(d + kShowHeaderBytes + 8u * i + 4);
+    if (!showFrameEntryValid(off, size, len, h.frameCount)) return false;
+    if (d[off] != 0xFF || d[off + 1] != 0xD8) return false;
+  }
+  out = h;
+  return true;
+}
+
+bool showFrame(const uint8_t* d, size_t len, uint16_t i, const uint8_t*& jpeg, uint32_t& jpegLen) {
+  if (d == nullptr || len < kShowHeaderBytes) return false;
+  const uint16_t count = rd16(d + 10);
+  if (i >= count || kShowHeaderBytes + 8u * (i + 1u) > len) return false;
+  const uint32_t off = rd32(d + kShowHeaderBytes + 8u * i);
+  const uint32_t size = rd32(d + kShowHeaderBytes + 8u * i + 4);
+  if (off > len || size > len - off) return false;
+  jpeg = d + off;
+  jpegLen = size;
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Receiver
 // ---------------------------------------------------------------------------
@@ -653,6 +820,7 @@ void Receiver::reset() {
   art_.active = false;
   art_.buf = nullptr;
   ignoreCount_ = 0;
+  abortShow(ShowStatus::Aborted, false);  // a disconnect: drop it (no one to tell)
 }
 
 void Receiver::ignore(uint32_t artId) {
@@ -756,11 +924,90 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
       if ((ok = parseUpdateMode(f, len, u))) listener_.onUpdateMode(u);
       break;
     }
+    case FrameType::ShowBegin: {
+      ShowBeginFrame b;
+      if ((ok = parseShowBegin(f, len, b))) handleShowBegin(b);
+      break;
+    }
+    case FrameType::ShowChunk: {
+      uint32_t offset = 0;
+      const uint8_t* data = nullptr;
+      size_t n = 0;
+      if ((ok = parseShowChunk(f, len, offset, data, n))) handleShowChunk(offset, data, n);
+      break;
+    }
+    case FrameType::ShowEnd:
+      handleShowEnd();
+      break;
+    case FrameType::ShowDelete: {
+      char id[kMaxShowIdBytes + 1];
+      if ((ok = parseShowDelete(f, len, id))) listener_.onShowDelete(id);
+      break;
+    }
+    case FrameType::SetScreensaver: {
+      char id[kMaxShowIdBytes + 1];
+      uint16_t delay = 0;
+      if ((ok = parseSetScreensaver(f, len, id, delay))) listener_.onSetScreensaver(id, delay);
+      break;
+    }
     default:
       ++stats_.unknownFrames;  // unknown (or device->phone) type: ignore (§3)
       break;
   }
   if (!ok) ++stats_.malformedFrames;
+}
+
+// §11.2: one show transfer at a time; bytes go straight to the listener (flash), the window
+// keeps what is in flight small.
+void Receiver::handleShowBegin(const ShowBeginFrame& b) {
+  abortShow(ShowStatus::Aborted, true);  // a new SHOW_BEGIN ends an unfinished one
+  ShowStatus st = ShowStatus::BadRequest;
+  if (isValidShowId(b.id) && b.size > 0) st = listener_.onShowBegin(b);
+  listener_.onShowStatus(st, 0, b.id);
+  if (st != ShowStatus::Ready) return;
+  show_.active = true;
+  show_.meta = b;
+  show_.received = 0;
+  show_.acked = 0;
+  show_.crc.reset();
+}
+
+void Receiver::handleShowChunk(uint32_t offset, const uint8_t* data, size_t len) {
+  if (!show_.active) return;  // after an abort the rest of its chunks are ignored
+  if (offset != show_.received || len > show_.meta.size - show_.received ||
+      offset + len > show_.acked + kShowWindow) {  // (a phone ignoring the window: refuse, safely)
+    abortShow(ShowStatus::Aborted, true);
+    return;
+  }
+  if (len == 0) return;
+  if (!listener_.onShowData(offset, data, len)) {
+    abortShow(ShowStatus::FlashError, true);
+    return;
+  }
+  show_.crc.update(data, len);
+  show_.received += static_cast<uint32_t>(len);
+  if (show_.received - show_.acked >= kShowAckEvery || show_.received == show_.meta.size) {
+    show_.acked = show_.received;
+    listener_.onShowStatus(ShowStatus::Progress, show_.received, show_.meta.id);
+  }
+}
+
+void Receiver::handleShowEnd() {
+  if (!show_.active) return;
+  show_.active = false;
+  ShowStatus st = ShowStatus::BadData;
+  if (show_.received == show_.meta.size && show_.crc.value() == show_.meta.crc32) {
+    st = listener_.onShowEnd(show_.meta);
+  }
+  if (st != ShowStatus::Done) listener_.onShowAbort();
+  listener_.onShowStatus(st, show_.received, show_.meta.id);
+}
+
+void Receiver::abortShow(ShowStatus why, bool notifyPeer) {
+  if (!show_.active) return;
+  show_.active = false;
+  listener_.onShowAbort();
+  if (notifyPeer) listener_.onShowStatus(why, show_.received, show_.meta.id);
 }
 
 void Receiver::abortArt(bool notifyPeer) {

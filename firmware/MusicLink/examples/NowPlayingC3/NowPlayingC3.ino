@@ -35,7 +35,7 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.2.1"
+#define NOWPLAYING_C3_VERSION "1.3.0"
 // The exact build, sent to the phone (its Library compares it with the list on GitHub). The
 // library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
 #ifndef LIBRARY_BUILD_ID
@@ -128,6 +128,7 @@ void setup() {
   });
 #endif
   app.setBuildId(LIBRARY_BUILD_ID);
+  app.enableShows();  // animations from the phone's Library, played as the screensaver (PROTOCOL.md §11)
   started = app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");

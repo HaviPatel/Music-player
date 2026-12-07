@@ -351,6 +351,50 @@ class NowPlayingUI {
     drawText(InterRegular16, line2, W_ / 2, H_ / 2 + 4, white, red);
   }
 
+  // ---- v1.3 shows: a full-screen animation (the screensaver) ----
+  // beginShow() blacks the screen and pauses the rest of the UI (it still takes every state
+  // change, it just draws nothing); drawShowFrame() draws one baseline JPEG frame centred
+  // (halved until it fits a smaller screen), tone-mapped like the covers; endShow() redraws
+  // (unless the caller is about to draw a whole screen itself).
+  void beginShow() {
+    if (showMode_) return;
+    showMode_ = true;
+    anim_.active = false;
+    showW_ = showH_ = 0;
+    tft_.fillScreen(0);
+  }
+  bool showing() const { return showMode_; }
+  bool drawShowFrame(const uint8_t* jpeg, uint32_t len) {
+    if (!showMode_ || testMode_ || jpeg_ == nullptr || jpeg == nullptr || len < 4) return false;
+    JPEGDEC& j = *jpeg_;
+    if (!j.openRAM(const_cast<uint8_t*>(jpeg), static_cast<int>(len), jpegShowCb)) return false;
+    int w = j.getWidth(), h = j.getHeight(), opt = 0;
+    while ((w > W_ || h > H_) && opt < JPEG_SCALE_EIGHTH) {
+      opt = opt == 0 ? JPEG_SCALE_HALF : opt * 2;
+      w = (w + 1) / 2;
+      h = (h + 1) / 2;
+    }
+    if (w != showW_ || h != showH_) tft_.fillScreen(0);  // (a frame of another size: clear its border)
+    showW_ = w;
+    showH_ = h;
+    showX_ = (W_ - w) / 2;
+    showY_ = (H_ - h) / 2;
+    const uint32_t t0 = millis();
+    j.setUserPointer(this);
+    j.setPixelType(RGB8888);
+    tft_.startWrite();
+    const bool ok = j.decode(0, 0, opt) == 1;
+    tft_.endWrite();
+    j.close();
+    lastJpegMs_ = millis() - t0;
+    return ok;
+  }
+  void endShow(bool redrawNow = true) {
+    if (!showMode_) return;
+    showMode_ = false;
+    if (redrawNow) redraw();
+  }
+
  private:
   static constexpr int kMaxW = 320, kMaxH = 320;  // biggest panel sides (row/column arrays)
   static constexpr int kMaxCover = 248;           // biggest cover edge, spring overshoot included
@@ -418,7 +462,7 @@ class NowPlayingUI {
 
   uint32_t copyBytes() const { return static_cast<uint32_t>(copyCap_) * copyCap_ * 2; }
   uint32_t bandBytes() const { return static_cast<uint32_t>(kBandRows + 1) * artSize_ * 3; }
-  bool canDraw() const { return screen_ != Screen::None && !testMode_; }
+  bool canDraw() const { return screen_ != Screen::None && !testMode_ && !showMode_; }
   bool landscape() const { return W_ * 100 > H_ * 115; }
   bool lyricsFull() const { return mode_ == 1; }
   bool lyricsBeside() const { return mode_ == 0 && (flags_ & 1) != 0 && landscape(); }
@@ -922,6 +966,32 @@ class NowPlayingUI {
   }
 
   static int jpegBandCb(JPEGDRAW* d) { return static_cast<NowPlayingUI*>(d->pUser)->onJpegBlock(d); }
+
+  // Show frames: each decoded block straight to the screen, a row at a time through rowBuf_.
+  static int jpegShowCb(JPEGDRAW* d) { return static_cast<NowPlayingUI*>(d->pUser)->onShowBlock(d); }
+  int onShowBlock(JPEGDRAW* d) {
+    int used = d->iWidthUsed;
+    if (d->x + used > showW_) used = showW_ - d->x;
+    int rows = d->iHeight;
+    if (d->y + rows > showH_) rows = showH_ - d->y;
+    const uint32_t* px = reinterpret_cast<const uint32_t*>(d->pPixels);
+    const int x0 = showX_ + d->x;
+    for (int r = 0; r < rows; ++r) {
+      const int y = showY_ + d->y + r;
+      if (y < 0 || y >= H_) continue;
+      // clip to the screen (a frame wider than it after the halving steps)
+      const int c0 = x0 < 0 ? -x0 : 0;
+      const int c1 = x0 + used > W_ ? W_ - x0 : used;
+      if (c1 <= c0) continue;
+      const uint32_t* src = px + r * d->iWidth;
+      for (int c = c0; c < c1; ++c) {
+        const uint32_t p = src[c];  // 0xAABBGGRR
+        rowBuf_[c - c0] = tonePx(p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF, x0 + c, y);
+      }
+      tft_.pushImage(x0 + c0, y, c1 - c0, 1, rowBuf_);
+    }
+    return 1;
+  }
 
   int onJpegBlock(JPEGDRAW* d) {
     const int w = imgW_;
@@ -2428,6 +2498,8 @@ class NowPlayingUI {
   int W_ = 0, H_ = 0;
   Screen screen_ = Screen::None;
   bool testMode_ = false;
+  bool showMode_ = false;  // a show has the screen (beginShow .. endShow)
+  int showX_ = 0, showY_ = 0, showW_ = 0, showH_ = 0;
   char caption_[64] = "";
   char deviceName_[32] = "MusicLink";
 

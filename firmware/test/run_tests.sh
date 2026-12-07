@@ -21,7 +21,7 @@ FLAGS=(-std=c++17 -Wall -Wextra -Werror -Wshadow -pedantic -g -O1
 
 echo "== compiling with $CXX ${FLAGS[*]}"
 "$CXX" "${FLAGS[@]}" -I"$SRC" -I"$OUT" \
-  "$HERE/test_protocol.cpp" "$SRC/MusicLinkProtocol.cpp" -o "$OUT/test_protocol"
+  "$HERE/test_protocol.cpp" "$SRC/MusicLinkProtocol.cpp" "$SRC/MusicLinkShows.cpp" -o "$OUT/test_protocol"
 
 echo "== running"
 ASAN_OPTIONS="detect_leaks=1:abort_on_error=1" UBSAN_OPTIONS="print_stacktrace=1" "$OUT/test_protocol"

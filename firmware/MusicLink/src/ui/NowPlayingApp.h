@@ -1,6 +1,7 @@
 // NowPlayingApp.h — everything the NowPlayingTFT / NowPlayingC3 sketches share besides the
 // display set-up: MusicLink callbacks -> NowPlayingUI, BOOT-button gestures (optionally also
 // on/off) and optional extra buttons, optimistic play/pause, backlight PWM with idle dimming,
+// the v1.3 screensaver (a show from the phone after a minute without music),
 // `[mem]` logging and the live Serial tuning (b / p / c / k / g / s / t / save / reset / mem /
 // help, kept in NVS).
 //
@@ -252,6 +253,13 @@ class NowPlayingApp {
   // updater. Call before begin().
   void enableUpdateRequests(std::function<void(const char* secret)> handler) { updateHandler_ = std::move(handler); }
 
+  // v1.3: keep shows from the phone (PROTOCOL.md §11, in the "spiffs" partition) and play the
+  // screensaver: once the music has been stopped (paused, nothing playing, no phone) for the
+  // delay the phone set (60 s by default), full screen at normal brightness for up to 10 minutes,
+  // then the usual dimming. Music, a button, the phone's settings or a new track end it.
+  // Call before begin().
+  void enableShows() { showsWanted_ = true; }
+
   // Settings saved with "save" (unless config.h changed since). Call first in setup().
   void loadSettings() {
     Preferences prefs;
@@ -318,7 +326,7 @@ class NowPlayingApp {
     next_.begin();
 
     link_.onConnectionChanged([this](bool connected) {
-      activity();
+      wake(false);  // (the screen is redrawn right below)
       optimistic_ = false;
       if (connected) {
         ui_.showConnected();
@@ -328,8 +336,8 @@ class NowPlayingApp {
       nptui::printMemory(connected ? "connected" : "disconnected");
     });
     link_.onTrackChanged([this](const MusicLinkTrack& t) {
-      activity();
       ui_.setTrack(t);
+      wake();  // (after setTrack: ending a show redraws with the new track)
     });
     link_.onPlaybackChanged([this](const MusicLinkPlayback& p) {
       activity();
@@ -349,8 +357,8 @@ class NowPlayingApp {
       ui_.showIdle();
     });
     link_.onDisplaySettings([this](const MusicLinkDisplaySettings& wanted) {
-      activity();
       applySettings(nptui::fromDisplay(wanted, settings_.panel));
+      wake();
       Serial.println("display settings from the phone");
       printSettings();
     });
@@ -362,10 +370,11 @@ class NowPlayingApp {
     link_.onLyricsCleared([this]() { ui_.lyricsChanged(); });
     if (updateHandler_) {
       link_.onUpdateRequest([this](const char* secret) {
-        activity();
+        wake(false);
         updateHandler_(secret);
       });
     }
+    link_.onShowsChanged([this]() { showsChanged(); });
 
     MusicLinkConfig lc;
     lc.deviceName = cfg_.deviceName;
@@ -380,11 +389,14 @@ class NowPlayingApp {
     lc.displaySettings = true;
     lc.buildId = buildId_;
     lc.updateMode = static_cast<bool>(updateHandler_);
+    lc.shows = showsWanted_;
     const bool ok = link_.begin(lc);
     bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
     link_.reportDisplay(nptui::toDisplay(settings_));  // DISPLAY_STATE after the phone's HELLO
     Serial.printf("[mem] lyrics store %lu bytes\n", static_cast<unsigned long>(link_.lyricsMemoryBytes()));
+    refreshScreensaver();
+    if (ssId_[0] != '\0') Serial.printf("[show] screensaver \"%s\" after %u s\n", ssId_, ssDelayS_);
 
     // Keep >= 40 KB free for BLE at run time; without the copy the animation decodes every frame.
     if (ESP.getFreeHeap() < 40u * 1024u && ui_.coverCopyOk()) {
@@ -406,22 +418,22 @@ class NowPlayingApp {
     pollSerial();
 
     switch (boot_.poll()) {
-      case nptui::GestureButton::SHORT_PRESS: activity(); togglePlayPause(); break;
-      case nptui::GestureButton::LONG_PRESS: activity(); link_.next(); break;
-      case nptui::GestureButton::DOUBLE_PRESS: activity(); link_.previous(); break;
+      case nptui::GestureButton::SHORT_PRESS: wake(); togglePlayPause(); break;
+      case nptui::GestureButton::LONG_PRESS: wake(); link_.next(); break;
+      case nptui::GestureButton::DOUBLE_PRESS: wake(); link_.previous(); break;
       case nptui::GestureButton::HOLD: powerOff(); break;  // returns only through a restart
       default: break;
     }
     if (play_.pressed()) {
-      activity();
+      wake();
       togglePlayPause();
     }
     if (next_.pressed()) {
-      activity();
+      wake();
       link_.next();
     }
     if (prev_.pressed()) {
-      activity();
+      wake();
       link_.previous();
     }
     if (optimistic_ && millis() - optimisticSince_ >= kOptimisticTimeoutMs) {
@@ -429,6 +441,7 @@ class NowPlayingApp {
       ui_.setPlaying(shownAsPlaying(link_.playback()));
     }
 
+    updateScreensaver();
     updateBacklight();
     if (saveDue_ && millis() - changedAt_ >= kSaveDelayMs) {  // debounced: slider drags write once
       saveDue_ = false;
@@ -443,6 +456,7 @@ class NowPlayingApp {
   static const uint8_t kLedcChannel = 1;  // core 2.x only (C3 has channels 0-5)
   static const uint32_t kSavedMagic = 0x4E505433;  // "NPT3" (v1.1 layout)
   static const uint32_t kSaveDelayMs = 2000;
+  static const uint32_t kShowMaxMs = 10u * 60u * 1000u;  // the screensaver runs this long, then dimming
 
   struct Saved {
     uint32_t magic;
@@ -511,6 +525,103 @@ class NowPlayingApp {
     }
   }
 
+  // ---- v1.3 screensaver ----
+  // Something the user did (a button, the phone's settings, a new track, a connection): ends a
+  // running show and starts the screensaver delay again.
+  // redraw = false: the caller draws the whole screen itself right after.
+  void wake(bool redraw = true) {
+    activity();
+    wakeAt_ = millis();
+    ssDone_ = false;
+    closeShow(redraw);
+  }
+
+  void refreshScreensaver() {
+    char id[musiclink::kMaxShowIdBytes + 1];
+    uint16_t delayS = 0;
+    link_.screensaver(id, delayS);  // "" when there is none (or shows are off)
+    memcpy(ssId_, id, sizeof ssId_);
+    ssDelayS_ = delayS != 0 ? delayS : 60;
+  }
+
+  // Installed / deleted / another screensaver: a running show switches over in place.
+  void showsChanged() {
+    refreshScreensaver();
+    Serial.printf("[show] screensaver \"%s\", %u s\n", ssId_, ssDelayS_);
+    if (!showOpen_) return;
+    showOpen_ = false;
+    link_.showClose();
+    if (ssId_[0] == '\0' || !openShow()) ui_.endShow(true);
+  }
+
+  bool openShow() {
+    uint32_t size = 0;
+    const uint8_t* d = link_.showOpen(ssId_, size);
+    musiclink::ShowHeader h;
+    if (d == nullptr || !musiclink::parseShowHeader(d, size, h)) {
+      link_.showClose();
+      Serial.printf("[show] \"%s\" could not be opened\n", ssId_);
+      return false;
+    }
+    showData_ = d;
+    showSize_ = size;
+    showHdr_ = h;
+    showStart_ = millis();
+    showFrame_ = -1;
+    showOpen_ = true;
+    Serial.printf("[show] \"%s\": %ux%u, %u frames of %u ms\n", ssId_, h.width, h.height, h.frameCount, h.frameMs);
+    return true;
+  }
+
+  void closeShow(bool redraw = true) {
+    if (!showOpen_) return;
+    showOpen_ = false;
+    showData_ = nullptr;
+    link_.showClose();
+    ui_.endShow(redraw);
+  }
+
+  void updateScreensaver() {
+    const uint32_t now = millis();
+    // stopped music: paused, connected with nothing playing, or no phone
+    const bool quiet = (ui_.idle() || ui_.paused()) && !ui_.testPattern() && !link_.showReceiving();
+    if (!quiet) {
+      quiet_ = false;
+      ssDone_ = false;
+      closeShow();  // (a show arriving: its flash writes would stall every frame anyway)
+      return;
+    }
+    if (!quiet_) {
+      quiet_ = true;
+      quietSince_ = now;
+    }
+    if (!showOpen_) {
+      if (ssDone_ || ssId_[0] == '\0') return;
+      const uint32_t from = static_cast<int32_t>(wakeAt_ - quietSince_) > 0 ? wakeAt_ : quietSince_;
+      if (now - from < ssDelayS_ * 1000u) return;
+      if (!openShow()) {
+        ssDone_ = true;  // (don't retry every loop; the next wake or change tries again)
+        return;
+      }
+      activity();  // full brightness while it plays
+      ui_.beginShow();
+    }
+    if (now - showStart_ >= kShowMaxMs) {
+      closeShow();
+      ssDone_ = true;  // now the usual dimming
+      return;
+    }
+    uint32_t idx = (now - showStart_) / showHdr_.frameMs;
+    if (idx >= showHdr_.frameCount) {
+      idx = (showHdr_.flags & 1u) != 0 ? idx % showHdr_.frameCount : showHdr_.frameCount - 1u;
+    }
+    if (static_cast<int32_t>(idx) == showFrame_) return;
+    showFrame_ = static_cast<int32_t>(idx);
+    const uint8_t* jpeg = nullptr;
+    uint32_t n = 0;
+    if (musiclink::showFrame(showData_, showSize_, static_cast<uint16_t>(idx), jpeg, n)) ui_.drawShowFrame(jpeg, n);
+  }
+
   // ---- backlight: settings.backlight while something happens, dimmed after a quiet while,
   // changes fade smoothly ----
   void activity() { lastActivity_ = millis(); }
@@ -528,7 +639,9 @@ class NowPlayingApp {
   void updateBacklight() {
     if (cfg_.backlightPin < 0) return;
     const bool quiet = ui_.idle() || ui_.paused();
-    const bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() &&
+    // a screensaver still to come (or playing) keeps the backlight up; it dims after it
+    const bool screensaverDue = ssId_[0] != '\0' && !ssDone_;
+    const bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() && !screensaverDue &&
                      millis() - lastActivity_ >= cfg_.dimAfterS * 1000u;
     const int target = dim ? cfg_.backlightDim : settings_.backlight;
     if (target == backlightNow_ || millis() - lastFadeStep_ < 10) return;
@@ -646,7 +759,7 @@ class NowPlayingApp {
     if (*arg) *arg++ = '\0';
     const bool hasArg = *arg != '\0';
     const float v = hasArg ? static_cast<float>(atof(arg)) : 0.0f;
-    activity();
+    wake();
 
     Settings next = settings_;
     if (strcmp(line, "b") == 0 && hasArg) {
@@ -756,4 +869,17 @@ class NowPlayingApp {
   uint32_t lastFadeStep_ = 0;
   char lineBuf_[48] = {};
   size_t lineLen_ = 0;
+  // v1.3 screensaver
+  bool showsWanted_ = false;
+  char ssId_[musiclink::kMaxShowIdBytes + 1] = {};  // "" = none
+  uint16_t ssDelayS_ = 60;
+  bool ssDone_ = false;     // it ran its 10 minutes (or failed) in this quiet stretch
+  bool quiet_ = false;
+  uint32_t quietSince_ = 0, wakeAt_ = 0;
+  bool showOpen_ = false;
+  const uint8_t* showData_ = nullptr;
+  uint32_t showSize_ = 0;
+  musiclink::ShowHeader showHdr_;
+  uint32_t showStart_ = 0;
+  int32_t showFrame_ = -1;
 };

@@ -243,6 +243,40 @@ int main(int argc, char** argv) {
 
   MusicLinkTrack t;
   std::vector<uint8_t> artBuf;
+  if (variant == "show") {
+    // v1.3 screensaver: artdir is a .show file. Paused screen -> frames 0, 12, 24, 36 -> back.
+    const std::vector<uint8_t> show = readFile(artDir);
+    musiclink::ShowHeader h;
+    if (!musiclink::parseShowFile(show.data(), show.size(), h)) {
+      fprintf(stderr, "not a valid .show file: %s\n", artDir.c_str());
+      return 1;
+    }
+    ui.setView(0, 0, SHOW_PROGRESS ? 2 : 0);
+    ui.showConnected();
+    setTrack(t, 0x51319466, 200040, "Blinding Lights", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    ui.setPlaying(false);
+    run(ui, 800, 100, 61500, 200040);
+    dump(tft, out + "_0paused.ppm");
+    ui.beginShow();
+    for (uint16_t i = 0; i < h.frameCount; i = static_cast<uint16_t>(i + (h.frameCount + 3) / 4)) {
+      const uint8_t* jpeg = nullptr;
+      uint32_t n = 0;
+      if (!musiclink::showFrame(show.data(), show.size(), i, jpeg, n) || !ui.drawShowFrame(jpeg, n)) {
+        fprintf(stderr, "frame %u failed\n", i);
+        return 1;
+      }
+      ui.setTrack(t);  // state changes during a show draw nothing
+      run(ui, 100, 50, 61500, 200040);
+      char name[32];
+      snprintf(name, sizeof name, "_%02u.ppm", static_cast<unsigned>(1 + i));
+      dump(tft, out + name);
+    }
+    printf("frame decode %u ms (host)\n", static_cast<unsigned>(ui.lastJpegMs()));
+    ui.endShow();
+    dump(tft, out + "_99back.ppm");
+    return 0;
+  }
   if (variant == "landscape") {
     // rotated at run time, like Serial "r 1" / the app: lyrics beside the cover + progress
     ui.setView(1, 0, 1 | 2);

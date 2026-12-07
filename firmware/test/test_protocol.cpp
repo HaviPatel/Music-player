@@ -2,6 +2,7 @@
 // Every byte-level expectation comes from docs/protocol-vectors.json (via the generated
 // vectors.h); hand-built frames are only used for error paths the vectors don't cover,
 // and the helpers that build them are themselves checked against the vectors.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "MusicLinkProtocol.h"
+#include "MusicLinkShows.h"
 #include "vectors.h"
 
 using namespace musiclink;
@@ -285,6 +287,43 @@ struct Recorder : ReceiverListener {
   void onArtStatus(uint32_t id, ArtStatus st) override {
     statuses.emplace_back(id, st);
     events.push_back(std::string("status:") + toString(st));
+  }
+  // v1.3 shows: a RAM "flash" behind the listener
+  ShowStatus showBeginAnswer = ShowStatus::Ready;
+  bool showDataOk = true;
+  Bytes showData;
+  ShowBeginFrame showMeta;
+  std::vector<std::pair<ShowStatus, uint32_t>> showStatuses;
+  std::string deleted, screensaverId;
+  uint16_t screensaverDelay = 0;
+  ShowStatus onShowBegin(const ShowBeginFrame& b) override {
+    showMeta = b;
+    showData.clear();
+    events.push_back("show_begin");
+    return showBeginAnswer;
+  }
+  bool onShowData(uint32_t offset, const uint8_t* data, size_t len) override {
+    if (!showDataOk || offset != showData.size()) return false;
+    showData.insert(showData.end(), data, data + len);
+    return true;
+  }
+  ShowStatus onShowEnd(const ShowBeginFrame&) override {
+    events.push_back("show_end");
+    return ShowStatus::Done;
+  }
+  void onShowAbort() override { events.push_back("show_abort"); }
+  void onShowStatus(ShowStatus st, uint32_t received, const char*) override {
+    showStatuses.emplace_back(st, received);
+    events.push_back(std::string("show:") + toString(st));
+  }
+  void onShowDelete(const char* id) override {
+    deleted = id;
+    events.push_back("show_delete");
+  }
+  void onSetScreensaver(const char* id, uint16_t d) override {
+    screensaverId = id;
+    screensaverDelay = d;
+    events.push_back("set_screensaver");
   }
 };
 
@@ -1402,6 +1441,591 @@ TEST(v11_lyrics_store) {
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// v1.3 §11 shows
+// ---------------------------------------------------------------------------
+static Bytes mkShowBegin(const std::string& id, const std::string& build, uint32_t size, uint32_t crc) {
+  Bytes b{0x70, static_cast<uint8_t>(id.size())};
+  b.insert(b.end(), id.begin(), id.end());
+  b.push_back(static_cast<uint8_t>(build.size()));
+  b.insert(b.end(), build.begin(), build.end());
+  for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(size >> (8 * i)));
+  for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(crc >> (8 * i)));
+  return b;
+}
+static Bytes mkShowChunk(uint32_t offset, const uint8_t* data, size_t n) {
+  Bytes b{0x71};
+  for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(offset >> (8 * i)));
+  b.insert(b.end(), data, data + n);
+  return b;
+}
+
+TEST(v13_show_frames_parse) {
+  const Bytes file = VB("show_file_hex");
+  CHECK_EQ(crc32(file.data(), file.size()), VU32("show_file_crc32"));
+  CHECK_BYTES(mkShowBegin("xm5", "xm5@1.0.0+3f2a1b0", static_cast<uint32_t>(file.size()), VU32("show_file_crc32")),
+              frameVec("show_begin"));
+  CHECK_BYTES(mkShowChunk(0, file.data(), 40), frameVec("show_chunk_0"));
+  CHECK_BYTES(mkShowChunk(40, file.data() + 40, file.size() - 40), frameVec("show_chunk_1"));
+
+  ShowBeginFrame b;
+  const Bytes fb = frameVec("show_begin");
+  CHECK(parseShowBegin(fb.data(), fb.size(), b));
+  CHECK_STR(b.id, "xm5");
+  CHECK_STR(b.build, "xm5@1.0.0+3f2a1b0");
+  CHECK_EQ(b.size, file.size());
+  CHECK_EQ(b.crc32, VU32("show_file_crc32"));
+  ShowBeginFrame t;
+  CHECK(!parseShowBegin(fb.data(), fb.size() - 1, t));
+  CHECK(!parseShowBegin(fb.data(), 3, t));
+  // an id longer than 31 bytes parses as "" (refused later), a long build is cut
+  const Bytes longer = mkShowBegin(std::string(40, 'a'), std::string(80, 'b'), 10, 0);
+  CHECK(parseShowBegin(longer.data(), longer.size(), t));
+  CHECK_STR(t.id, "");
+  CHECK_EQ(std::strlen(t.build), kMaxShowBuildBytes);
+
+  uint32_t off = 0;
+  const uint8_t* data = nullptr;
+  size_t n = 0;
+  const Bytes c1 = frameVec("show_chunk_1");
+  CHECK(parseShowChunk(c1.data(), c1.size(), off, data, n));
+  CHECK_EQ(off, 40u);
+  CHECK_EQ(n, file.size() - 40);
+  CHECK(std::memcmp(data, file.data() + 40, n) == 0);
+  CHECK(!parseShowChunk(c1.data(), 4, off, data, n));
+
+  char id[kMaxShowIdBytes + 1];
+  const Bytes del = frameVec("show_delete");
+  CHECK(parseShowDelete(del.data(), del.size(), id));
+  CHECK_STR(id, "xm5");
+  CHECK(!parseShowDelete(del.data(), del.size() - 1, id));
+  uint16_t delay = 0;
+  const Bytes ss = frameVec("set_screensaver");
+  CHECK(parseSetScreensaver(ss.data(), ss.size(), id, delay));
+  CHECK_STR(id, "xm5");
+  CHECK_EQ(delay, 60u);
+  CHECK(!parseSetScreensaver(ss.data(), ss.size() - 1, id, delay));
+  const Bytes off0 = frameVec("set_screensaver_off");
+  CHECK(parseSetScreensaver(off0.data(), off0.size(), id, delay));
+  CHECK_STR(id, "");
+
+  CHECK(isValidShowId("xm5"));
+  CHECK(isValidShowId("a-b-0"));
+  CHECK(isValidShowId(std::string(31, 'z').c_str()));
+  CHECK(!isValidShowId(std::string(32, 'z').c_str()));
+  CHECK(!isValidShowId(""));
+  CHECK(!isValidShowId("XM5"));
+  CHECK(!isValidShowId("x m"));
+  CHECK(!isValidShowId(nullptr));
+}
+
+TEST(v13_show_frames_encode) {
+  uint8_t buf[kMaxShowsFrameSize];
+  size_t n = encodeShowStatus(buf, sizeof buf, ShowStatus::Ready, 0, "xm5");
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("show_status_ready"));
+  n = encodeShowStatus(buf, sizeof buf, ShowStatus::Progress, 4096, "xm5");
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("show_status_progress"));
+  n = encodeShowStatus(buf, sizeof buf, ShowStatus::Done, 72, "xm5");
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("show_status_done"));
+  n = encodeShowStatus(buf, sizeof buf, ShowStatus::NoSpace, 0, "xm5");
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("show_status_no_space"));
+  CHECK_EQ(encodeShowStatus(buf, kMaxShowStatusFrameSize - 1, ShowStatus::Ready, 0, "xm5"), 0u);
+  CHECK_STR(toString(ShowStatus::FlashError), "FLASH_ERROR");
+
+  const ShowListEntry items[] = {{"xm5", "xm5@1.0.0+3f2a1b0", 153600}};
+  n = encodeShows(buf, sizeof buf, 1302528, 1433600, "xm5", 60, items, 1);
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("shows"));
+  n = encodeShows(buf, sizeof buf, 1433600, 1433600, "", 60, nullptr, 0);
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("shows_empty"));
+  CHECK_EQ(encodeShows(buf, sizeof buf - 1, 0, 0, "", 60, nullptr, 0), 0u);
+  CHECK_EQ(encodeShows(buf, sizeof buf, 0, 0, "", 60, items, kMaxShows + 1), 0u);
+  // the largest SHOWS fits
+  const std::string longId(40, 'i'), longBuild(90, 'b');
+  ShowListEntry many[kMaxShows];
+  for (auto& e : many) e = {longId.c_str(), longBuild.c_str(), 1};
+  CHECK_EQ(encodeShows(buf, sizeof buf, 0, 0, longId.c_str(), 60, many, kMaxShows), kMaxShowsFrameSize);
+}
+
+TEST(v13_info_with_shows) {
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics |
+                  kFeatureUpdateMode | kFeatureShows;
+  info.firmwareName = "MusicLink C3 1.3";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.3.0+3f2a1b0";
+  uint8_t buf[kMaxInfoSize];
+  const size_t n = encodeInfo(buf, sizeof buf, info);
+  CHECK_BYTES(Bytes(buf, buf + n), VB("info_example_v13"));
+}
+
+TEST(v13_show_file_checks) {
+  const Bytes file = VB("show_file_hex");
+  ShowHeader h;
+  CHECK(parseShowFile(file.data(), file.size(), h));
+  CHECK_EQ(h.width, 8u);
+  CHECK_EQ(h.height, 8u);
+  CHECK_EQ(h.frameCount, 2u);
+  CHECK_EQ(h.frameMs, 100u);
+  CHECK_EQ(h.flags, 1u);
+  const uint8_t* jpeg = nullptr;
+  uint32_t jn = 0;
+  CHECK(showFrame(file.data(), file.size(), 1, jpeg, jn));
+  CHECK_EQ(jn, 10u);
+  CHECK(jpeg != nullptr && jpeg[0] == 0xFF && jpeg[1] == 0xD8 && jpeg[jn - 1] == 0xD9);
+  CHECK(!showFrame(file.data(), file.size(), 2, jpeg, jn));
+  // every damaged variant is refused
+  auto bad = [&](size_t at, uint8_t v) {
+    Bytes f = file;
+    f[at] = v;
+    ShowHeader x;
+    return !parseShowFile(f.data(), f.size(), x);
+  };
+  CHECK(bad(0, 'X'));         // magic
+  CHECK(bad(4, 2));           // version
+  CHECK(bad(5, 2));           // format
+  CHECK(bad(6, 0));           // width 0 (low byte; high byte already 0)
+  CHECK(bad(10, 0));          // 0 frames
+  CHECK(bad(12, 10));         // frameMs 10
+  CHECK(bad(32, 0x10));       // frame 0 starts inside the table
+  CHECK(bad(36, 0xF0));       // frame 0 runs past the end
+  CHECK(bad(48, 0x00));       // frame 0 does not start with FF D8
+  CHECK(!parseShowFile(file.data(), file.size() - 1, h));  // frame 1 cut off
+  CHECK(!parseShowFile(file.data(), 40, h));               // table cut off
+  CHECK(!parseShowHeader(file.data(), 31, h));
+}
+
+TEST(v13_receiver_show_transfer) {
+  const Bytes file = VB("show_file_hex");
+  Recorder rec;
+  Receiver rx(rec);
+  feedFrames(rx, {frameVec("show_begin"), frameVec("show_chunk_0")});
+  CHECK(rx.showInProgress());
+  feedFrames(rx, {frameVec("track"), frameVec("show_chunk_1"), frameVec("show_end")});
+  CHECK(!rx.showInProgress());
+  CHECK_BYTES(rec.showData, file);
+  CHECK(rec.showStatuses.size() == 3u);
+  if (rec.showStatuses.size() == 3u) {
+    CHECK(rec.showStatuses[0].first == ShowStatus::Ready);
+    CHECK(rec.showStatuses[1].first == ShowStatus::Progress);  // the last byte always gets one
+    CHECK_EQ(rec.showStatuses[1].second, file.size());
+    CHECK(rec.showStatuses[2].first == ShowStatus::Done);
+    CHECK_EQ(rec.showStatuses[2].second, file.size());
+  }
+  CHECK_STR(rec.track.title, "Blinding Lights");
+
+  // bad CRC -> BAD_DATA (and the listener drops what it stored)
+  Recorder r2;
+  Receiver rx2(r2);
+  const Bytes wrongCrc = mkShowBegin("xm5", "b", static_cast<uint32_t>(file.size()), 1234);
+  feedFrames(rx2, {wrongCrc, frameVec("show_chunk_0"), frameVec("show_chunk_1"), frameVec("show_end")});
+  CHECK(!r2.showStatuses.empty() && r2.showStatuses.back().first == ShowStatus::BadData);
+  CHECK(r2.events.back() == "show:BAD_DATA");
+  CHECK(std::find(r2.events.begin(), r2.events.end(), "show_abort") != r2.events.end());
+
+  // END before everything arrived -> BAD_DATA
+  Recorder r3;
+  Receiver rx3(r3);
+  feedFrames(rx3, {frameVec("show_begin"), frameVec("show_chunk_0"), frameVec("show_end")});
+  CHECK(!r3.showStatuses.empty() && r3.showStatuses.back().first == ShowStatus::BadData);
+  CHECK_EQ(r3.showStatuses.back().second, 40u);
+
+  // a gap in the offsets -> ABORTED, later chunks ignored
+  Recorder r4;
+  Receiver rx4(r4);
+  feedFrames(rx4, {frameVec("show_begin"), frameVec("show_chunk_1"), frameVec("show_chunk_0"), frameVec("show_end")});
+  CHECK(r4.showStatuses.size() == 2u);
+  if (r4.showStatuses.size() == 2u) CHECK(r4.showStatuses[1].first == ShowStatus::Aborted);
+  CHECK(!rx4.showInProgress());
+
+  // the listener refuses (no space): no transfer
+  Recorder r5;
+  r5.showBeginAnswer = ShowStatus::NoSpace;
+  Receiver rx5(r5);
+  feedFrames(rx5, {frameVec("show_begin"), frameVec("show_chunk_0")});
+  CHECK(r5.showStatuses.size() == 1u && r5.showStatuses[0].first == ShowStatus::NoSpace);
+  CHECK(r5.showData.empty());
+
+  // bad id / size 0 -> BAD_REQUEST without asking the listener
+  Recorder r6;
+  Receiver rx6(r6);
+  feedFrames(rx6, {mkShowBegin("XM5", "b", 10, 0), mkShowBegin("xm5", "b", 0, 0)});
+  CHECK(r6.showStatuses.size() == 2u);
+  for (auto& st : r6.showStatuses) CHECK(st.first == ShowStatus::BadRequest);
+  CHECK(std::find(r6.events.begin(), r6.events.end(), "show_begin") == r6.events.end());
+
+  // flash write fails -> FLASH_ERROR
+  Recorder r7;
+  r7.showDataOk = false;
+  Receiver rx7(r7);
+  feedFrames(rx7, {frameVec("show_begin"), frameVec("show_chunk_0")});
+  CHECK(!r7.showStatuses.empty() && r7.showStatuses.back().first == ShowStatus::FlashError);
+
+  // a new BEGIN aborts the unfinished one (ABORTED, then READY); a disconnect aborts silently
+  Recorder r8;
+  Receiver rx8(r8);
+  feedFrames(rx8, {frameVec("show_begin"), frameVec("show_chunk_0"), frameVec("show_begin")});
+  CHECK(r8.showStatuses.size() == 3u);
+  if (r8.showStatuses.size() == 3u) {
+    CHECK(r8.showStatuses[1].first == ShowStatus::Aborted);
+    CHECK(r8.showStatuses[2].first == ShowStatus::Ready);
+  }
+  rx8.reset();
+  CHECK(!rx8.showInProgress());
+  CHECK(r8.showStatuses.size() == 3u);
+  CHECK(r8.events.back() == "show_abort");
+
+  // DELETE / SET_SCREENSAVER reach the listener; chunks with no transfer are ignored
+  Recorder r9;
+  Receiver rx9(r9);
+  feedFrames(rx9, {frameVec("show_chunk_0"), frameVec("show_end"), frameVec("show_delete"), frameVec("set_screensaver")});
+  CHECK(r9.showStatuses.empty());
+  CHECK_STR(r9.deleted.c_str(), "xm5");
+  CHECK_STR(r9.screensaverId.c_str(), "xm5");
+  CHECK_EQ(r9.screensaverDelay, 60u);
+  CHECK_EQ(rx9.stats().malformedFrames, 0u);
+}
+
+TEST(v13_receiver_show_window_and_acks) {
+  // 10 000 bytes in 500-byte chunks: PROGRESS every >= 2048 bytes and at the end; a phone that
+  // runs more than WINDOW past the last ack is cut off.
+  Bytes data(10000);
+  for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(i * 7);
+  const uint32_t crc = crc32(data.data(), data.size());
+  Recorder rec;
+  Receiver rx(rec);
+  rx.onFrame(mkShowBegin("big", "b", 10000, crc).data(), mkShowBegin("big", "b", 10000, crc).size());
+  for (uint32_t off = 0; off < 10000; off += 500) {
+    const Bytes c = mkShowChunk(off, data.data() + off, 500);
+    rx.onFrame(c.data(), c.size());
+  }
+  rx.onFrame(frameVec("show_end").data(), 1);
+  std::vector<uint32_t> acks;
+  for (auto& st : rec.showStatuses)
+    if (st.first == ShowStatus::Progress) acks.push_back(st.second);
+  CHECK(acks == std::vector<uint32_t>({2500, 5000, 7500, 10000}));
+  CHECK(rec.showStatuses.back().first == ShowStatus::Done);
+
+  Recorder r2;
+  Receiver rx2(r2);
+  const Bytes b2 = mkShowBegin("big", "b", 10000, crc);
+  rx2.onFrame(b2.data(), b2.size());
+  // 1 byte acked at 2048? no: the first 4096 bytes may go unacked, byte 4097 may not
+  const Bytes c1 = mkShowChunk(0, data.data(), 2000);
+  const Bytes c2 = mkShowChunk(2000, data.data() + 2000, 47);   // 2047: still no ack
+  const Bytes c3 = mkShowChunk(2047, data.data() + 2047, 2049);  // 4096 total: allowed
+  rx2.onFrame(c1.data(), c1.size());
+  rx2.onFrame(c2.data(), c2.size());
+  CHECK(r2.showStatuses.size() == 1u);  // READY only
+  rx2.onFrame(c3.data(), c3.size());
+  CHECK(r2.showStatuses.size() == 2u && r2.showStatuses.back().second == 4096u);
+  // acked at 4096: up to 8192 may follow
+  const Bytes c4 = mkShowChunk(4096, data.data() + 4096, 4097);
+  rx2.onFrame(c4.data(), c4.size());
+  CHECK(r2.showStatuses.back().first == ShowStatus::Aborted);
+}
+
+// A RAM "flash" with NOR rules: erase sets 0xFF, write can only clear bits.
+struct RamFlash : ShowFlash {
+  Bytes mem;
+  int failWritesAfter = -1;  // number of writes before writes start failing (-1 = never)
+  int writes = 0, erases = 0, maps = 0;
+  bool mapped = false;
+  uint32_t mapOff = 0, mapLen = 0;
+  explicit RamFlash(uint32_t n) : mem(n, 0xFF) {}
+  uint32_t size() const override { return static_cast<uint32_t>(mem.size()); }
+  bool erase(uint32_t off, uint32_t len) override {
+    if (off % kSector || len % kSector || off + len > mem.size()) return false;
+    if (mapped && off < mapOff + mapLen && mapOff < off + len) std::abort();  // a pinned show was erased
+    ++erases;
+    std::memset(mem.data() + off, 0xFF, len);
+    return true;
+  }
+  bool write(uint32_t off, const void* d, size_t len) override {
+    if (off + len > mem.size()) return false;
+    if (failWritesAfter >= 0 && writes >= failWritesAfter) return false;
+    ++writes;
+    const uint8_t* p = static_cast<const uint8_t*>(d);
+    for (size_t i = 0; i < len; ++i) mem[off + i] &= p[i];
+    return true;
+  }
+  bool read(uint32_t off, void* d, size_t len) override {
+    if (off + len > mem.size()) return false;
+    std::memcpy(d, mem.data() + off, len);
+    return true;
+  }
+  const uint8_t* map(uint32_t off, uint32_t len) override {
+    ++maps;
+    mapped = true;
+    mapOff = off;
+    mapLen = (len + kSector - 1) / kSector * kSector;
+    return mem.data() + off;
+  }
+  void unmap() override { mapped = false; }
+};
+
+static Bytes makeShow(uint16_t frames, size_t frameBytes, uint8_t seed) {
+  // header + table + frames of FF D8 <pattern> FF D9
+  Bytes f(32, 0);
+  const char magic[] = "MLSH";
+  std::memcpy(f.data(), magic, 4);
+  f[4] = 1;
+  f[5] = 1;
+  f[6] = 8;
+  f[8] = 8;
+  f[10] = static_cast<uint8_t>(frames);
+  f[11] = static_cast<uint8_t>(frames >> 8);
+  f[12] = 100;
+  f[14] = 1;
+  const uint32_t tableEnd = 32 + 8u * frames;
+  for (uint16_t i = 0; i < frames; ++i) {
+    const uint32_t off = tableEnd + static_cast<uint32_t>(i * frameBytes), n = static_cast<uint32_t>(frameBytes);
+    for (int k = 0; k < 4; ++k) f.push_back(static_cast<uint8_t>(off >> (8 * k)));
+    for (int k = 0; k < 4; ++k) f.push_back(static_cast<uint8_t>(n >> (8 * k)));
+  }
+  for (uint16_t i = 0; i < frames; ++i) {
+    Bytes jpg(frameBytes, static_cast<uint8_t>(seed + i));
+    jpg[0] = 0xFF;
+    jpg[1] = 0xD8;
+    jpg[frameBytes - 2] = 0xFF;
+    jpg[frameBytes - 1] = 0xD9;
+    f.insert(f.end(), jpg.begin(), jpg.end());
+  }
+  ShowHeader h;
+  if (!parseShowFile(f.data(), f.size(), h)) std::abort();
+  return f;
+}
+
+static ShowStatus install(ShowStore& st, const char* id, const Bytes& file, const char* build = "b@1") {
+  ShowBeginFrame m;
+  std::snprintf(m.id, sizeof m.id, "%s", id);
+  std::snprintf(m.build, sizeof m.build, "%s", build);
+  m.size = static_cast<uint32_t>(file.size());
+  m.crc32 = crc32(file.data(), file.size());
+  const ShowStatus s = st.installBegin(m);
+  if (s != ShowStatus::Ready) return s;
+  for (size_t off = 0; off < file.size(); off += 500) {
+    const size_t n = file.size() - off < 500 ? file.size() - off : 500;
+    if (!st.installWrite(static_cast<uint32_t>(off), file.data() + off, n)) {
+      st.installAbort();
+      return ShowStatus::FlashError;
+    }
+  }
+  return st.installCommit();
+}
+
+TEST(v13_show_store_install_play_delete) {
+  RamFlash fl(64 * 1024);  // 2 directory sectors + 14 data sectors
+  ShowStore st(fl);
+  CHECK(st.begin());
+  CHECK_EQ(st.totalBytes(), 56u * 1024);
+  CHECK_EQ(st.freeBytes(), 56u * 1024);
+  CHECK_EQ(st.count(), 0u);
+
+  const Bytes a = makeShow(3, 3000, 1);  // 9056 bytes -> 3 sectors
+  CHECK(install(st, "xm5", a, "xm5@1.0.0") == ShowStatus::Done);
+  CHECK_EQ(st.count(), 1u);
+  CHECK_EQ(st.freeBytes(), 44u * 1024);
+  char ss[kMaxShowIdBytes + 1];
+  uint16_t delay = 0;
+  st.screensaver(ss, delay);
+  CHECK_STR(ss, "xm5");  // the first show becomes the screensaver
+  CHECK_EQ(delay, 60u);
+
+  uint32_t size = 0;
+  const uint8_t* p = st.open("xm5", size);
+  CHECK(p != nullptr && size == a.size() && std::memcmp(p, a.data(), a.size()) == 0);
+  st.close();
+  CHECK(st.open("nope", size) == nullptr);
+
+  // the SHOWS frame
+  uint8_t buf[kMaxShowsFrameSize];
+  const size_t n = st.encodeShowsFrame(buf, sizeof buf);
+  ShowListEntry items[] = {{"xm5", "xm5@1.0.0", static_cast<uint32_t>(a.size())}};
+  uint8_t want[kMaxShowsFrameSize];
+  const size_t wn = encodeShows(want, sizeof want, 44u * 1024, 56u * 1024, "xm5", 60, items, 1);
+  CHECK_BYTES(Bytes(buf, buf + n), Bytes(want, want + wn));
+
+  // a second show, then settings, then a restart keeps everything
+  const Bytes b = makeShow(2, 1000, 9);
+  CHECK(install(st, "logo", b) == ShowStatus::Done);
+  CHECK(st.setScreensaver("logo", 120));
+  CHECK(!st.setScreensaver("nope", 120));
+  CHECK(st.setScreensaver("logo", 0));  // 0 keeps the delay
+  ShowStore again(fl);
+  CHECK(again.begin());
+  CHECK_EQ(again.count(), 2u);
+  again.screensaver(ss, delay);
+  CHECK_STR(ss, "logo");
+  CHECK_EQ(delay, 120u);
+  ShowStore::Entry e;
+  CHECK(again.find("xm5", e) && e.size == a.size() && std::strcmp(e.build, "xm5@1.0.0") == 0);
+
+  // deleting the screensaver's show turns it off
+  CHECK(again.remove("logo"));
+  CHECK(!again.remove("logo"));
+  again.screensaver(ss, delay);
+  CHECK_STR(ss, "");
+  CHECK_EQ(again.count(), 1u);
+  CHECK(again.setScreensaver("", 0));
+  // a show installed while none is set becomes the screensaver again
+  CHECK(install(again, "logo", b) == ShowStatus::Done);
+  again.screensaver(ss, delay);
+  CHECK_STR(ss, "logo");
+}
+
+TEST(v13_show_store_replace_and_space) {
+  RamFlash fl(48 * 1024);  // 10 data sectors
+  ShowStore st(fl);
+  CHECK(st.begin());
+  const Bytes v1 = makeShow(4, 4000, 1);  // 16 064 -> 4 sectors
+  const Bytes v2 = makeShow(4, 4000, 2);
+  CHECK(install(st, "xm5", v1, "xm5@1") == ShowStatus::Done);
+  // room for both copies: the old one stays until the new one is done
+  CHECK(install(st, "xm5", v2, "xm5@2") == ShowStatus::Done);
+  CHECK_EQ(st.count(), 1u);
+  uint32_t size = 0;
+  const uint8_t* p = st.open("xm5", size);
+  CHECK(p != nullptr && std::memcmp(p, v2.data(), v2.size()) == 0);
+  st.close();
+  ShowStore::Entry e;
+  CHECK(st.find("xm5", e) && std::strcmp(e.build, "xm5@2") == 0);
+
+  // the new copy went after the old one: sectors 2-5 and 10-11 are free, the largest gap counts
+  CHECK_EQ(st.freeBytes(), 16u * 1024);
+  const Bytes big = makeShow(4, 4000, 3);  // into sectors 2-5
+  CHECK(install(st, "big", big) == ShowStatus::Done);
+  CHECK_EQ(st.freeBytes(), 8u * 1024);
+  CHECK(install(st, "more", makeShow(3, 4000, 4)) == ShowStatus::NoSpace);  // 3 sectors
+  // too big for the whole store
+  ShowBeginFrame huge;
+  std::snprintf(huge.id, sizeof huge.id, "huge");
+  huge.size = 41 * 1024;
+  CHECK(st.installBegin(huge) == ShowStatus::BadRequest);
+
+  // replacing a show with no room for two copies: the old one goes at BEGIN
+  const Bytes v3 = makeShow(4, 4000, 5);
+  CHECK(install(st, "xm5", v3, "xm5@3") == ShowStatus::Done);
+  CHECK(st.find("xm5", e) && std::strcmp(e.build, "xm5@3") == 0);
+  p = st.open("xm5", size);
+  CHECK(p != nullptr && std::memcmp(p, v3.data(), v3.size()) == 0);
+  // ...but not while it is playing (pinned): NO_SPACE, and it keeps playing
+  CHECK(install(st, "xm5", v1, "xm5@4") == ShowStatus::NoSpace);
+  CHECK(std::memcmp(p, v3.data(), v3.size()) == 0);
+  // a deleted show that is still playing stays readable until it is closed
+  CHECK(st.remove("xm5"));
+  CHECK(install(st, "other", v1) == ShowStatus::NoSpace);  // its sectors are still pinned
+  CHECK(std::memcmp(p, v3.data(), v3.size()) == 0);
+  st.close();
+  CHECK(install(st, "other", v1) == ShowStatus::Done);
+
+  // 8 shows at most
+  RamFlash fl2(64 * 1024);
+  ShowStore st2(fl2);
+  CHECK(st2.begin());
+  const Bytes tiny = makeShow(1, 100, 6);
+  for (int i = 0; i < 8; ++i) {
+    const char id[] = {'s', static_cast<char>('0' + i), '\0'};
+    CHECK(install(st2, id, tiny) == ShowStatus::Done);
+  }
+  CHECK(install(st2, "s8", tiny) == ShowStatus::NoSpace);
+  CHECK(install(st2, "s3", tiny) == ShowStatus::Done);  // replacing is still fine
+}
+
+TEST(v13_show_store_bad_files_and_flash_errors) {
+  RamFlash fl(48 * 1024);
+  ShowStore st(fl);
+  CHECK(st.begin());
+  // a file the receiver's CRC accepted but that is not a valid .show -> BAD_DATA, nothing stored
+  Bytes junk = makeShow(2, 500, 1);
+  junk[0] = 'X';
+  CHECK(install(st, "junk", junk) == ShowStatus::BadData);
+  CHECK_EQ(st.count(), 0u);
+  // out-of-order or overlong writes are refused
+  const Bytes a = makeShow(2, 500, 1);
+  ShowBeginFrame m;
+  std::snprintf(m.id, sizeof m.id, "a");
+  m.size = static_cast<uint32_t>(a.size());
+  m.crc32 = crc32(a.data(), a.size());
+  CHECK(st.installBegin(m) == ShowStatus::Ready);
+  CHECK(st.installing());
+  CHECK(!st.installWrite(10, a.data(), 10));
+  CHECK(!st.installWrite(0, a.data(), a.size() + 1));
+  CHECK(st.installWrite(0, a.data(), a.size()));
+  st.installAbort();
+  CHECK(!st.installing());
+  CHECK(st.installCommit() == ShowStatus::Aborted);
+  CHECK_EQ(st.count(), 0u);
+  // the flash drops a write silently (bits stay set): the read-back catches it
+  struct Lossy : RamFlash {
+    using RamFlash::RamFlash;
+    bool write(uint32_t off, const void* d, size_t len) override {
+      if (off >= 3 * kSector) return true;  // "succeeds", writes nothing
+      return RamFlash::write(off, d, len);
+    }
+  } lossy(48 * 1024);
+  ShowStore ls(lossy);
+  CHECK(ls.begin());
+  CHECK(install(ls, "a", makeShow(2, 3000, 1)) == ShowStatus::FlashError);
+  CHECK_EQ(ls.count(), 0u);
+  // the directory write fails: FLASH_ERROR and the old directory is still in effect
+  RamFlash f2(48 * 1024);
+  ShowStore s2(f2);
+  CHECK(s2.begin());
+  CHECK(install(s2, "a", a) == ShowStatus::Done);
+  f2.failWritesAfter = f2.writes + 3;  // the next show's file goes through, its directory does not
+  CHECK(install(s2, "b", a) == ShowStatus::FlashError);
+  CHECK_EQ(s2.count(), 1u);
+  ShowStore s3(f2);
+  CHECK(s3.begin());
+  CHECK_EQ(s3.count(), 1u);
+  ShowStore::Entry e;
+  CHECK(s3.find("a", e));
+  // too small to use
+  RamFlash small(8 * 1024);
+  ShowStore s4(small);
+  CHECK(!s4.begin());
+  CHECK(install(s4, "a", a) == ShowStatus::FlashError);
+}
+
+TEST(v13_show_store_power_cut_and_damage) {
+  RamFlash fl(48 * 1024);
+  {
+    ShowStore st(fl);
+    CHECK(st.begin());
+    CHECK(install(st, "a", makeShow(1, 100, 1)) == ShowStatus::Done);   // directory copy 0
+    CHECK(install(st, "b", makeShow(1, 100, 2)) == ShowStatus::Done);   // copy 1
+  }
+  // a power cut while copy 0 was being rewritten (erased, half written): copy 1 still counts
+  std::memset(fl.mem.data(), 0xFF, 4096);
+  std::memset(fl.mem.data(), 0x00, 100);
+  {
+    ShowStore st(fl);
+    CHECK(st.begin());
+    CHECK_EQ(st.count(), 2u);
+    // and the next save goes to the damaged copy, leaving the good one alone
+    CHECK(st.remove("a"));
+    CHECK_EQ(st.count(), 1u);
+  }
+  {
+    ShowStore st(fl);
+    CHECK(st.begin());
+    CHECK_EQ(st.count(), 1u);
+    ShowStore::Entry e;
+    CHECK(st.find("b", e));
+  }
+  // both copies damaged: an empty store that works
+  fl.mem[10] ^= 1;
+  fl.mem[4096 + 10] ^= 1;
+  ShowStore st(fl);
+  CHECK(st.begin());
+  CHECK_EQ(st.count(), 0u);
+  CHECK(install(st, "c", makeShow(1, 100, 3)) == ShowStatus::Done);
+}
+
 int main() {
   int failedTests = 0;
   for (const TestCase& t : registry()) {

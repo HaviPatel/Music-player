@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.2.1"
+#define MUSICLINK_VERSION "1.3.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 2
+#define MUSICLINK_VERSION_MINOR 3
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -112,6 +112,10 @@ struct MusicLinkConfig {
   // v1.2: the sketch takes UPDATE_MODE (onUpdateRequest) and answers with replyUpdate().
   // Sets INFO bit 4.
   bool updateMode = false;
+  // v1.3: keep shows (animations, §11) in the default partition scheme's "spiffs" partition,
+  // used as raw storage (so no SPIFFS/LittleFS in the same sketch). The phone installs them;
+  // the sketch plays them (screensaver(), showOpen()). Sets INFO bit 5 when the partition exists.
+  bool shows = false;
 };
 
 struct MusicLinkStats {
@@ -141,6 +145,7 @@ class MusicLink {
   using LyricsCallback = std::function<void(const MusicLinkLyricsInfo& lyrics)>;
   using LyricsClearedCallback = std::function<void()>;
   using UpdateRequestCallback = std::function<void(const char* secret)>;
+  using ShowsChangedCallback = std::function<void()>;
 
   MusicLink();
   ~MusicLink();
@@ -185,6 +190,20 @@ class MusicLink {
   // v1.2: UPDATE_STATUS (ssid = the updater's hotspot on Ready, else ""). Waits up to ~15 ms
   // for BLE buffers; false if it could not be sent.
   bool replyUpdate(MusicLinkUpdateStatus status, const char* ssid = "");
+  // v1.3: a show was installed or deleted, or the screensaver setting changed.
+  void onShowsChanged(ShowsChangedCallback cb) { showsChangedCb_ = std::move(cb); }
+
+  // ---- v1.3 shows (config.shows) ----
+  bool showsReady() const;  // the store is up (config.shows and a "spiffs" partition)
+  // The screensaver show (id: musiclink::kMaxShowIdBytes + 1 bytes, "" = none) and how long the
+  // music must be stopped before it starts. False when there is none.
+  bool screensaver(char* id, uint16_t& delaySec) const;
+  // A stored show's whole .show file (§11.3), mapped from flash: valid until showClose() or the
+  // next showOpen(), and kept even if the phone deletes or replaces it meanwhile. nullptr if it
+  // is not stored. musiclink::parseShowHeader() / showFrame() read it.
+  const uint8_t* showOpen(const char* id, uint32_t& size);
+  void showClose();
+  bool showReceiving() const;  // a show is arriving from the phone right now
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and
@@ -247,4 +266,5 @@ class MusicLink {
   LyricsCallback lyricsCb_;
   LyricsClearedCallback lyricsClearedCb_;
   UpdateRequestCallback updateCb_;
+  ShowsChangedCallback showsChangedCb_;
 };

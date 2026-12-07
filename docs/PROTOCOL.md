@@ -389,3 +389,94 @@ to the updater on its own, with the same hotspot and secret, and `/info` reports
 | `secret` | 8–63 characters, `A–Z a–z 0–9` |
 | `buildId` | ≤ 63 bytes |
 | `ssid` | ≤ 32 bytes |
+
+---
+
+## 11. Shows (v1.3, backward compatible)
+
+`protocolVersion` stays **1**. A **show** is an animation (or a still picture) the device keeps in
+its own storage and plays by itself, without the phone: today as a screensaver after the music has
+been paused (or nothing has played) for `delaySec`. The phone sends it over Bluetooth while the
+music keeps playing.
+
+```
+phone                                   ESP32
+  | SHOW_BEGIN(id, build, size, crc)  ──>
+  |  <────────────── SHOW_STATUS(READY, 0, id)       (or NO_SPACE / BAD_REQUEST)
+  | SHOW_CHUNK(0, …) SHOW_CHUNK(n, …) …              (at most WINDOW bytes past the last ack)
+  |  <────────────── SHOW_STATUS(PROGRESS, received, id)   (every 2048 bytes)
+  | SHOW_END  ───────────────────────>               verify size, CRC-32 and the file
+  |  <────────────── SHOW_STATUS(DONE, size, id)     (or BAD_DATA / FLASH_ERROR / ABORTED)
+  |  <────────────── SHOWS(…)                        the new list
+```
+
+### 11.1 INFO additions
+* `features` bit5 = **shows** supported. Such a device sends `SHOWS` once after every `HELLO`.
+
+### 11.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x70` | phone → ESP32 | **SHOW_BEGIN** | `showId str`, `build str`, `size u32`, `crc32 u32` |
+| `0x71` | phone → ESP32 | **SHOW_CHUNK** | `offset u32`, `data[…]` |
+| `0x72` | phone → ESP32 | **SHOW_END** | *(empty)* |
+| `0x73` | phone → ESP32 | **SHOW_DELETE** | `showId str` |
+| `0x74` | phone → ESP32 | **SET_SCREENSAVER** | `showId str` (empty = none), `delaySec u16` (0 = keep, else 5–3600) |
+| `0x85` | ESP32 → phone | **SHOW_STATUS** | `status u8`, `received u32`, `showId str` |
+| `0x86` | ESP32 → phone | **SHOWS** | `freeBytes u32`, `totalBytes u32`, `screensaver str`, `delaySec u16`, `count u8`, then `count` × (`showId str`, `build str`, `size u32`) |
+
+* `showId`: 1–31 characters `a–z 0–9 -`, the library item's id. `build`: ≤ 63 bytes, the library
+  build (`xm5@1.0.0+3f2a1b0`); the phone compares it with its list, as with `buildId` (§10.1).
+* `status`: `0` READY, `1` PROGRESS, `2` DONE, `3` NO_SPACE, `4` BAD_DATA (size, CRC-32 or the
+  file's contents are wrong), `5` ABORTED, `6` FLASH_ERROR, `7` BAD_REQUEST (bad id, size 0 or
+  larger than the store). `received` is the number of bytes stored so far.
+* `SHOWS.freeBytes` is the largest show that fits next to the stored ones (shows start on 4 KB
+  boundaries). Replacing a show can also use its old space. `delaySec` is the screensaver delay
+  (60 by default).
+* A `SHOW_DELETE` or `SET_SCREENSAVER` is answered with `SHOWS`. Deleting the screensaver's show
+  turns the screensaver off; the first show installed while none is set becomes the screensaver.
+
+**Phone rules**
+* One transfer at a time. Send chunks only after `READY`, with strictly sequential offsets, and
+  never more than **WINDOW = 4096** bytes past the last `received` the device reported.
+* Chunk data size = as much as fits in **one packet**: `min(ATT_MTU − 4, 511) − 5` bytes.
+* Control frames (`TRACK`, `PLAYBACK`, art …) may be sent between chunks and take priority.
+* No `PROGRESS` for 10 s, or any status other than `READY`/`PROGRESS`/`DONE`: stop that transfer.
+
+**ESP32 rules**
+* A new `SHOW_BEGIN`, a disconnect or a chunk with an unexpected offset aborts an unfinished
+  transfer (`ABORTED`); a show with that id stays as it was until a transfer replacing it is done.
+  Exception: when the new version only fits in the old one's place, the old one is deleted at
+  `SHOW_BEGIN`. The show on screen is never overwritten (that is `NO_SPACE`).
+* Stored bytes are written to flash as they arrive (the window bounds what is in flight).
+* On `SHOW_END`: `received == size`, the CRC-32 of the stored bytes and the file (§11.3) must
+  check out, else `BAD_DATA`. Only then does the new show (or the new version) replace the old one.
+
+### 11.3 The .show file
+
+```
+offset  size  field
+ 0      4     magic "MLSH"
+ 4      1     version = 1
+ 5      1     format = 1 (baseline JPEG frames)
+ 6      2     width        1..320 px
+ 8      2     height       1..320 px
+10      2     frameCount   1..1024
+12      2     frameMs      20..10000, how long each frame shows
+14      2     flags        bit0 loop
+16     16     reserved (0)
+32      8×n   frame table: frameCount × (offset u32, size u32), offsets from the file's start
+…             the frames: complete JPEGs (FF D8 … FF D9)
+```
+
+The device checks the header ranges, that the table and every frame lie inside the file, and that
+each frame starts with `FF D8`. It shows each frame centred on a black screen.
+`tools/showfile.py` packs and checks files. Golden vectors: `show_file_hex` (2 frames of 8×8) and
+the `show_*` / `shows*` frames, `info_example_v13`.
+
+### 11.4 Limits
+| Limit | Value |
+|---|---|
+| `showId` | 1–31 characters, `a–z 0–9 -` |
+| shows on a device | up to 8 (the store's size limits it first: 1.4 MB on the C3) |
+| WINDOW (unacknowledged bytes) | 4096 |
