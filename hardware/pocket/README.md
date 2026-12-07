@@ -1,37 +1,59 @@
 # MusicLink Pocket case
 
-## v3: click-in faceplate, keyring hole, and a screwed version
+## Pocket Pro: the finished design
 
-![Pocket v3 (left) and v3 Screw (right), real STL renders](MusicLink_Pocket_v3_preview.png)
+![Pocket Pro, real STL render](MusicLink_Pocket_Pro_preview.png)
 
-Two looks around the same stack. Both have:
-- **The BOOT tab moved 1 mm** away from the charging port, compared with v1/v2.
-- **A faceplate that clicks in.** The lip has small 45° ridges on its left and right sides
-  that snap into matching grooves in the tray walls, so it sits tight and pulls off with a fingernail.
-- **A keyring / lanyard hole.** It takes a split ring or a cord.
+One design language, two builds:
 
-| | v3 | v3 Screw |
+| | Pocket Pro | Pocket Pro Screw |
 |---|---|---|
-| File | `MusicLink_Pocket_v3.stl` | `MusicLink_Pocket_v3_Screw.stl` |
-| Outside | 74 × 40 × 18.3 mm (same as v2) | 74 × 46.9 × 18.3 mm (a 6.9 mm "chin" at the end away from the charging port) |
-| Holding it shut | click-in faceplate | click-in faceplate + 2 × M3×5 screws from the **back** into M3×4×5 brass inserts |
-| Keyring hole | Ø3.4 through the corner next to the USB-C side's free strip | Ø4 in the middle of the chin, between the screws |
-| Back | ⏻ BOOT tab | ⏻ BOOT tab, the two screw heads flush in recesses, an engraved Apple Music style note |
-| Print (estimate) | about 15 min, 12 g | about 20 min, 16 g |
+| File | `MusicLink_Pocket_Pro.stl` | `MusicLink_Pocket_Pro_Screw.stl` |
+| Outside | 76 × 42 × 18.3 mm | 76 × 48.4 × 18.3 mm (a chin at the end away from the charging port) |
+| Holding it shut | faceplate clicks in, no visible fasteners | the same + 2 × M3×5 screws from the back into M3×4×5 brass inserts |
+| Print (estimate) | about 18 min, 15 g | about 23 min, 18 g |
 
-![Backs: v3 (left) and v3 Screw (right)](MusicLink_Pocket_v3_backs.png)
+**The design:**
+- **Body.** R5 corners, flat sides, a 1 mm round on the front edge and a soft 3 mm round on the
+  back edge, so it sits nicely in the hand. The back round is kept to 45° where it meets the bed,
+  so it prints without supports.
+- **Faceplate.** It sits **flush inside a 1.5 mm frame**, like a phone's glass, resting on a
+  hidden ledge with a 0.12 mm hairline reveal all round.
+  - Ridges on its edge click into a groove in the frame.
+  - The window has rounded corners and a 0.5 mm bevel.
+  - A **pin hole in the back** pushes it out, like a SIM tray: a paperclip in the hole next to the
+    right edge.
+- **Lanyard loop.** Two 2.2 mm holes side by side on the right side, near the top corner. A hidden
+  U-channel inside a solid block joins them: thread a cord in one hole and out the other.
+- **BOOT.** A pill-shaped flexing tab with a finger dimple and a small ⏻. It's 1 mm further from the
+  charging port than v1/v2.
+- **Back.** An Apple Music style note mark, centred. The Screw build adds two screw heads that sit
+  flush in recesses in the chin.
+- **USB-C.** A stadium-shaped opening on the north side.
 
-**v3 Screw assembly:**
-1. Melt the two brass inserts into the tips of the faceplate's posts: iron at about 210–220 °C,
-   pressed straight down until flush.
-2. Stack in the tray, charging port to the north. Press the faceplate on until it clicks.
-3. Turn it over and drive the two M3×5 screws in from the back. Snug is enough.
+![Pocket Pro and Pocket Pro Screw](MusicLink_Pocket_Pro_family.png)
 
-The front stays clean: no screw heads, just the screen.
+![Side lanyard holes and USB-C](MusicLink_Pocket_Pro_detail.png)
 
-![How v3 Screw goes together](MusicLink_Pocket_v3_Screw_exploded.png)
+![Backs](MusicLink_Pocket_Pro_backs.png)
 
-Both print with no supports, with the same settings as below. The only overhangs are short bridges: the USB-C opening and the screw recesses. The tray prints floor down and the faceplate face down (on v3 Screw its posts point up). `generate_pocket_v3.py` makes both STLs and checks that the stack touches neither part and that the faceplate only meets the tray where it should.
+**Assembly:**
+1. Screw build only: melt the two brass inserts into the tips of the faceplate's posts with the
+   iron at about 210–220 °C, pressed straight down until flush.
+2. Put the stack in, charging port to the north, with a strip of foam tape under the battery.
+3. Press the faceplate into the frame until it clicks flush.
+4. Screw build only: drive the two M3×5 screws in from the back. Snug is enough.
+5. Thread the lanyard: push the cord into one side hole until it comes out of the other.
+
+![How Pocket Pro Screw goes together](MusicLink_Pocket_Pro_Screw_exploded.png)
+
+**Printing:** the tray prints floor down and the faceplate face down; on the Screw build its posts
+point up. No supports. The only overhangs are short bridges: the logo, the button dimple, the
+screw recesses and the top of the USB-C opening. Settings are the same as below.
+
+`generate_pocket_pro.py` makes both STLs. It checks that the stack touches neither part and that
+the faceplate only meets the body where it should. The meshes come out clean: watertight, with no
+zero-length edges.
 
 ## v2: the laptop's faceplate, no screws
 
