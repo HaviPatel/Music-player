@@ -1,5 +1,38 @@
 # MusicLink Pocket case
 
+## v3: click-in faceplate, keyring hole, and a screwed version
+
+![Pocket v3 (left) and v3 Screw (right), real STL renders](MusicLink_Pocket_v3_preview.png)
+
+Two looks around the same stack. Both have:
+- **The BOOT tab moved 1 mm** away from the charging port, compared with v1/v2.
+- **A faceplate that clicks in.** The lip has small 45° ridges on its left and right sides
+  that snap into matching grooves in the tray walls, so it sits tight and pulls off with a fingernail.
+- **A keyring / lanyard hole.** It takes a split ring or a cord.
+
+| | v3 | v3 Screw |
+|---|---|---|
+| File | `MusicLink_Pocket_v3.stl` | `MusicLink_Pocket_v3_Screw.stl` |
+| Outside | 74 × 40 × 18.3 mm (same as v2) | 74 × 46.9 × 18.3 mm (a 6.9 mm "chin" at the end away from the charging port) |
+| Holding it shut | click-in faceplate | click-in faceplate + 2 × M3×5 screws from the **back** into M3×4×5 brass inserts |
+| Keyring hole | Ø3.4 through the corner next to the USB-C side's free strip | Ø4 in the middle of the chin, between the screws |
+| Back | ⏻ BOOT tab | ⏻ BOOT tab, the two screw heads flush in recesses, an engraved Apple Music style note |
+| Print (estimate) | about 15 min, 12 g | about 20 min, 16 g |
+
+![Backs: v3 (left) and v3 Screw (right)](MusicLink_Pocket_v3_backs.png)
+
+**v3 Screw assembly:**
+1. Melt the two brass inserts into the tips of the faceplate's posts: iron at about 210–220 °C,
+   pressed straight down until flush.
+2. Stack in the tray, charging port to the north. Press the faceplate on until it clicks.
+3. Turn it over and drive the two M3×5 screws in from the back. Snug is enough.
+
+The front stays clean: no screw heads, just the screen.
+
+![How v3 Screw goes together](MusicLink_Pocket_v3_Screw_exploded.png)
+
+Both print with no supports, with the same settings as below. The only overhangs are short bridges: the USB-C opening and the screw recesses. The tray prints floor down and the faceplate face down (on v3 Screw its posts point up). `generate_pocket_v3.py` makes both STLs and checks that the stack touches neither part and that the faceplate only meets the tray where it should.
+
 ## v2: the laptop's faceplate, no screws
 
 ![Pocket v2, real STL render](MusicLink_Pocket_v2_preview.png)

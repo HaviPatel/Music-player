@@ -21,6 +21,12 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   stack doesn't touch the case. Firmware: hold BOOT 3 s = off (`BOOT_HOLD_OFF_MS`, light sleep).
   `generate_pocket_v2.py`: no screws. The laptop lid's faceplate (74 × 40, press-fit lip) on a 16.3 mm
   tray for the same stack, with the same USB-C/BOOT spots. It imports the laptop and v1 numbers.
+  `generate_pocket_v3.py` makes v3 and v3 Screw. Both have the BOOT tab 1 mm further from the charging
+  port (`BTN_SHIFT`; the user's correction), lip ridges that click into tray grooves, and a keyring hole.
+  - v3 is v2's 74 × 40 with the keyring hole in the SE corner.
+  - v3 Screw adds a 6.9 mm south chin (74 × 46.9): 2 M3 screws from the back (flush counterbores in
+    floor pads) into brass inserts in faceplate posts, the keyring hole in the middle of the chin, and
+    an Apple-Music-style note engraved on the back, mirrored so it reads from behind.
 
 ## Checks
 - `bash firmware/test/run_tests.sh` — firmware protocol tests
