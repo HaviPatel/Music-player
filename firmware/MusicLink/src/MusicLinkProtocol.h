@@ -1,4 +1,5 @@
-// MusicLinkProtocol.h — portable implementation of the MusicLink BLE protocol v1 (+ v1.1 §9).
+// MusicLinkProtocol.h — portable implementation of the MusicLink BLE protocol v1 (+ v1.1 §9,
+// v1.2 §10).
 //
 // This file and MusicLinkProtocol.cpp contain NO Arduino / ESP-IDF / NimBLE code and
 // compile on any C++17 host. They implement everything in docs/PROTOCOL.md that does
@@ -10,6 +11,7 @@
 //   * the artwork transfer state machine (ART_BEGIN/CHUNK/END)  §5
 //   * position extrapolation                                    §3.1
 //   * display settings (SET_DISPLAY / DISPLAY_STATE) and lyrics (LYRICS_*), v1.1  §9
+//   * installs from the phone (UPDATE_MODE / UPDATE_STATUS, INFO buildId), v1.2  §10
 //
 // The BLE glue (MusicLink.h/.cpp) feeds GATT writes into musiclink::Receiver and sends
 // whatever it is told to send. Host unit tests (firmware/test) exercise this layer
@@ -58,10 +60,12 @@ enum class FrameType : uint8_t {
   LyricsBegin = 0x50,  // v1.1 §9.3
   LyricsLines = 0x51,
   LyricsNone = 0x52,
+  UpdateMode = 0x60,   // v1.2 §10
   Command = 0x80,
   ArtStatus = 0x81,
   SyncRequest = 0x82,
   DisplayState = 0x83,  // v1.1 §9.2
+  UpdateStatus = 0x84,  // v1.2 §10
 };
 
 enum class PlayState : uint8_t { Stopped = 0, Playing = 1, Paused = 2, Buffering = 3 };
@@ -94,6 +98,7 @@ enum FeatureBits : uint8_t {
   kFeatureControls = 1u << 1,
   kFeatureDisplaySettings = 1u << 2,  // v1.1: SET_DISPLAY / DISPLAY_STATE
   kFeatureLyrics = 1u << 3,           // v1.1: LYRICS_* (INFO carries maxLyricsBytes)
+  kFeatureUpdateMode = 1u << 4,       // v1.2: UPDATE_MODE / UPDATE_STATUS (§10)
 };
 
 const char* toString(PlayState s);
@@ -244,6 +249,34 @@ bool parseLyricsNone(const uint8_t* frame, size_t len, uint32_t& trackId);
 // NUL-terminated (textLen bytes).
 bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen);
 
+// ---------------------------------------------------------------------------
+// v1.2 §10 installs from the phone
+// ---------------------------------------------------------------------------
+constexpr size_t kMinUpdateSecret = 8;
+constexpr size_t kMaxUpdateSecret = 63;  // WPA2 passphrase limit
+constexpr size_t kMaxBuildIdBytes = 63;
+constexpr size_t kMaxSsidBytes = 32;
+
+enum class UpdateStatus : uint8_t {
+  Ready = 0,           // restarting into the updater: join `ssid` with the secret
+  NoUpdater = 1,       // none installed (or overwritten since)
+  UpdaterTooOld = 2,   // an updater that can't take installs from the phone
+  BadSecret = 3,       // secret not 8-63 characters of A-Z a-z 0-9
+};
+
+struct UpdateModeFrame {
+  char secret[kMaxUpdateSecret + 1] = {};  // NUL-terminated; "" when the secret is invalid
+  bool valid = false;                      // 8-63 characters, A-Z a-z 0-9
+};
+
+// UPDATE_MODE. Fails only for a wrong type or a truncated frame; an unusable secret parses
+// with valid = false (the device answers BAD_SECRET).
+bool parseUpdateMode(const uint8_t* frame, size_t len, UpdateModeFrame& out);
+constexpr size_t kMaxUpdateStatusFrameSize = 2 + 1 + kMaxSsidBytes;
+// UPDATE_STATUS; `ssid` is cut to 32 bytes on a code point (nullptr = "").
+size_t encodeUpdateStatus(uint8_t* out, size_t cap, UpdateStatus status, const char* ssid);
+const char* toString(UpdateStatus s);
+
 // Fixed-size lyrics storage for one track (no allocation after init()). Text is kept
 // NUL-terminated in one pool; lines beyond the byte or line budget are dropped.
 class LyricsStore {
@@ -309,7 +342,7 @@ class LyricsStore {
 constexpr size_t kCommandFrameSize = 6;
 constexpr size_t kArtStatusFrameSize = 6;
 constexpr size_t kSyncRequestFrameSize = 1;
-constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2;
+constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2 + 1 + kMaxBuildIdBytes;
 
 size_t encodeCommand(uint8_t* out, size_t cap, Command cmd, int32_t arg = 0);
 size_t encodeArtStatus(uint8_t* out, size_t cap, uint32_t artId, ArtStatus status);
@@ -325,6 +358,9 @@ struct DeviceInfo {
   uint8_t jpegQuality = 0;  // 1..100, 0 = phone decides
   const char* firmwareName = "MusicLink ESP32";  // truncated to 255 bytes on a code point
   uint16_t maxLyricsBytes = 0;  // v1.1: appended after the name when > 0 (§9.1)
+  // v1.2: appended after maxLyricsBytes (which is then always sent) when not empty (§10.1);
+  // cut to 63 bytes on a code point.
+  const char* buildId = nullptr;
 };
 size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info);
 
@@ -438,6 +474,8 @@ class ReceiverListener {
   virtual void onLyricsBegin(const LyricsBeginFrame&) {}
   virtual void onLyricsLines(const LyricsLinesFrame&) {}
   virtual void onLyricsNone(uint32_t /*trackId*/) {}
+  // v1.2 §10.
+  virtual void onUpdateMode(const UpdateModeFrame&) {}
 };
 
 class Receiver {

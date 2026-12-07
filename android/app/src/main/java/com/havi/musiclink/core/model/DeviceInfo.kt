@@ -31,6 +31,10 @@ data class DeviceInfo(
     val supportsLyrics: Boolean = false,
     /** INFO trailing field: budget for all lyric line texts together, in bytes. */
     val maxLyricsBytes: Int = 0,
+    /** INFO features bit4 (v1.2 §10): can hand over to its Wi-Fi updater (UPDATE_MODE). */
+    val supportsUpdateMode: Boolean = false,
+    /** INFO trailing field (v1.2 §10.1): the exact program build, e.g. "nowplaying-c3@1.2.0+3f2a1b0"; "" = unknown. */
+    val buildId: String = "",
 ) {
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0

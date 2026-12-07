@@ -340,6 +340,51 @@ bool parseLyricsNone(const uint8_t* f, size_t len, uint32_t& trackId) {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// v1.2 §10 installs from the phone
+// ---------------------------------------------------------------------------
+bool parseUpdateMode(const uint8_t* f, size_t len, UpdateModeFrame& out) {
+  if (!isType(f, len, FrameType::UpdateMode)) return false;
+  size_t pos = 1;
+  if (!skipStr(f, len, pos)) return false;
+  const size_t n = f[1];
+  bool ok = n >= kMinUpdateSecret && n <= kMaxUpdateSecret;
+  for (size_t i = 0; ok && i < n; ++i) {
+    const uint8_t c = f[2 + i];
+    ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+  }
+  out.valid = ok;
+  if (ok) {
+    memcpy(out.secret, f + 2, n);
+    out.secret[n] = '\0';
+  } else {
+    out.secret[0] = '\0';
+  }
+  return true;
+}
+
+size_t encodeUpdateStatus(uint8_t* out, size_t cap, UpdateStatus status, const char* ssid) {
+  const char* s = ssid != nullptr ? ssid : "";
+  const size_t n = utf8TruncatedLength(s, kMaxSsidBytes);
+  const size_t total = 3 + n;
+  if (out == nullptr || cap < total) return 0;
+  out[0] = static_cast<uint8_t>(FrameType::UpdateStatus);
+  out[1] = static_cast<uint8_t>(status);
+  out[2] = static_cast<uint8_t>(n);
+  memcpy(out + 3, s, n);
+  return total;
+}
+
+const char* toString(UpdateStatus s) {
+  switch (s) {
+    case UpdateStatus::Ready: return "READY";
+    case UpdateStatus::NoUpdater: return "NO_UPDATER";
+    case UpdateStatus::UpdaterTooOld: return "UPDATER_TOO_OLD";
+    case UpdateStatus::BadSecret: return "BAD_SECRET";
+  }
+  return "?";
+}
+
 bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen) {
   if (f.lines == nullptr || pos + 5 > f.linesLength) return false;
   const uint8_t* p = f.lines + pos;
@@ -498,7 +543,11 @@ size_t encodeSyncRequest(uint8_t* out, size_t cap) {
 size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   const char* name = info.firmwareName != nullptr ? info.firmwareName : "";
   const size_t n = utf8TruncatedLength(name, kMaxStringBytes);
-  const size_t total = 12 + 1 + n + (info.maxLyricsBytes > 0 ? 2 : 0);
+  const char* build = info.buildId != nullptr ? info.buildId : "";
+  const size_t b = utf8TruncatedLength(build, kMaxBuildIdBytes);
+  // §10.1: a buildId needs maxLyricsBytes in front of it, so it is then always sent
+  const bool lyricsField = info.maxLyricsBytes > 0 || b > 0;
+  const size_t total = 12 + 1 + n + (lyricsField ? 2 : 0) + (b > 0 ? 1 + b : 0);
   if (out == nullptr || cap < total) return 0;
   out[0] = info.protocolVersion;
   out[1] = static_cast<uint8_t>(info.artFormat);
@@ -509,7 +558,11 @@ size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   out[11] = info.jpegQuality;
   out[12] = static_cast<uint8_t>(n);
   memcpy(out + 13, name, n);
-  if (info.maxLyricsBytes > 0) wr16(out + 13 + n, info.maxLyricsBytes);
+  if (lyricsField) wr16(out + 13 + n, info.maxLyricsBytes);
+  if (b > 0) {
+    out[15 + n] = static_cast<uint8_t>(b);
+    memcpy(out + 16 + n, build, b);
+  }
   return total;
 }
 
@@ -696,6 +749,11 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
     case FrameType::LyricsNone: {
       uint32_t tid = 0;
       if ((ok = parseLyricsNone(f, len, tid))) listener_.onLyricsNone(tid);
+      break;
+    }
+    case FrameType::UpdateMode: {
+      UpdateModeFrame u;
+      if ((ok = parseUpdateMode(f, len, u))) listener_.onUpdateMode(u);
       break;
     }
     default:

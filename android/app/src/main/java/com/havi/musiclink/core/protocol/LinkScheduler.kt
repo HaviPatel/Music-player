@@ -5,7 +5,7 @@ package com.havi.musiclink.core.protocol
  * coroutine context.
  *
  * Instead of a FIFO it keeps one slot per kind of message, which gives the spec's rules for free:
- * - **priority**: HELLO, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, then lyrics and
+ * - **priority**: HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, then lyrics and
  *   artwork: a transfer that hasn't started goes first (§9.3 "TRACK, PLAYBACK, artwork, then
  *   lyrics"), but once its ART_BEGIN is out, lyrics frames overtake its chunks (control > lyrics > art);
  * - **coalescing**: only the newest pending TRACK, PLAYBACK and SET_DISPLAY exist, and only one
@@ -18,11 +18,12 @@ class LinkScheduler(
     /** Builds the PLAYBACK frame when it is actually sent (live position); null skips it. */
     private val playbackFrame: () -> ByteArray?,
 ) {
-    enum class Kind { HELLO, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS }
+    enum class Kind { HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS }
 
     class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null)
 
     private var hello: ByteArray? = null
+    private var updateMode: ByteArray? = null
     private var sessionClear: ByteArray? = null
     private var track: ByteArray? = null
     private var playbackPending = false
@@ -35,11 +36,16 @@ class LinkScheduler(
     val activeTransfer: ArtTransfer? get() = transfer
 
     val isIdle: Boolean
-        get() = hello == null && sessionClear == null && track == null && !playbackPending &&
+        get() = hello == null && updateMode == null && sessionClear == null && track == null && !playbackPending &&
             artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty()
 
     fun queueHello(frame: ByteArray) {
         hello = frame
+    }
+
+    /** §10: UPDATE_MODE goes out right after any HELLO (the newest one if asked twice). */
+    fun queueUpdateMode(frame: ByteArray) {
+        updateMode = frame
     }
 
     /** Replaces any pending TRACK; a pending SESSION_CLEAR is obsolete once a track exists. */
@@ -96,6 +102,7 @@ class LinkScheduler(
 
     fun clear() {
         hello = null
+        updateMode = null
         sessionClear = null
         track = null
         playbackPending = false
@@ -109,6 +116,10 @@ class LinkScheduler(
         hello?.let {
             hello = null
             return Outgoing(Kind.HELLO, it)
+        }
+        updateMode?.let {
+            updateMode = null
+            return Outgoing(Kind.UPDATE_MODE, it)
         }
         sessionClear?.let {
             sessionClear = null

@@ -17,6 +17,7 @@ import com.havi.musiclink.core.art.ArtEncoder
 import com.havi.musiclink.core.ble.BleScanner
 import com.havi.musiclink.core.ble.BluetoothEnvironment
 import com.havi.musiclink.core.ble.ConnectionManager
+import com.havi.musiclink.core.library.LibraryManager
 import com.havi.musiclink.core.link.LinkEngine
 import com.havi.musiclink.core.lyrics.LyricsService
 import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
@@ -26,6 +27,8 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.model.InstallState
+import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
 import com.havi.musiclink.core.model.LyricsStatus
@@ -94,6 +97,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         connectionManager.state.value is ConnectionState.Connected
     }
     private val _permissions = MutableStateFlow(PermissionStatus())
+    private val libraryManager = LibraryManager(
+        context = app,
+        scope = mainScope,
+        log = log,
+        engine = engine,
+        connection = connectionManager.state,
+        reconnect = { device -> connect(device) },
+    )
 
     override val nowPlaying: StateFlow<NowPlaying?> = media.nowPlaying
     override val connection: StateFlow<ConnectionState> = connectionManager.state
@@ -103,6 +114,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val logs: StateFlow<List<LogEntry>> = log.entries
     override val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
+    override val library: StateFlow<LibraryState> = libraryManager.state
+    override val install: StateFlow<InstallState> = libraryManager.install
 
     /**
      * Live DISPLAY_STATE while connected to a device that supports it; while (re)connecting, the
@@ -202,6 +215,16 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun clearLogs() = log.clear()
 
     override fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) = engine.updateDisplay(transform)
+
+    override fun refreshLibrary() = libraryManager.refresh()
+
+    override fun installFromLibrary(itemId: String, overWifi: Boolean) = libraryManager.install(itemId, overWifi)
+
+    override fun cancelInstall() = libraryManager.cancelInstall()
+
+    override fun dismissInstall() = libraryManager.dismissInstall()
+
+    override fun knowsUpdateHotspot(device: BleDevice): Boolean = libraryManager.knowsHotspot(device)
 
     // ---- hooks for the core's Android components -------------------------------------------------
 

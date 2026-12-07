@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.1.0"
+#define MUSICLINK_VERSION "1.2.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 1
+#define MUSICLINK_VERSION_MINOR 2
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -68,6 +68,9 @@ struct MusicLinkArtwork {
 using MusicLinkDisplaySettings = musiclink::DisplaySettings;
 using MusicLinkDisplayMode = musiclink::DisplayMode;
 
+// v1.2 installs from the phone (PROTOCOL.md §10): Ready, NoUpdater, UpdaterTooOld, BadSecret.
+using MusicLinkUpdateStatus = musiclink::UpdateStatus;
+
 // v1.1 lyrics (§9.3) for the current track. The lines themselves are read with
 // MusicLink::lyricsLine() / lyricsLineAt().
 struct MusicLinkLyricsInfo {
@@ -103,6 +106,12 @@ struct MusicLinkConfig {
   // v1.1: the sketch applies SET_DISPLAY (onDisplaySettings) and reports what is in effect
   // with reportDisplay(). Sets INFO bit 2.
   bool displaySettings = false;
+  // v1.2: the exact program build, sent in INFO so the phone can tell what is installed
+  // (e.g. "nowplaying-c3@1.2.0+3f2a1b0", max 63 bytes). nullptr/"" = not sent.
+  const char* buildId = nullptr;
+  // v1.2: the sketch takes UPDATE_MODE (onUpdateRequest) and answers with replyUpdate().
+  // Sets INFO bit 4.
+  bool updateMode = false;
 };
 
 struct MusicLinkStats {
@@ -131,6 +140,7 @@ class MusicLink {
   using DisplaySettingsCallback = std::function<void(const MusicLinkDisplaySettings& wanted)>;
   using LyricsCallback = std::function<void(const MusicLinkLyricsInfo& lyrics)>;
   using LyricsClearedCallback = std::function<void()>;
+  using UpdateRequestCallback = std::function<void(const char* secret)>;
 
   MusicLink();
   ~MusicLink();
@@ -168,6 +178,13 @@ class MusicLink {
   void onLyricsChanged(LyricsCallback cb) { lyricsCb_ = std::move(cb); }
   // v1.1: lyrics dropped (TRACK for another track, session cleared, disconnect).
   void onLyricsCleared(LyricsClearedCallback cb) { lyricsClearedCb_ = std::move(cb); }
+  // v1.2: the phone wants to install a program (UPDATE_MODE with a valid secret: 8-63 of
+  // A-Z a-z 0-9; bad ones are answered BAD_SECRET by the library). Answer with replyUpdate();
+  // after Ready, restart into the updater. Without a callback the library answers NO_UPDATER.
+  void onUpdateRequest(UpdateRequestCallback cb) { updateCb_ = std::move(cb); }
+  // v1.2: UPDATE_STATUS (ssid = the updater's hotspot on Ready, else ""). Waits up to ~15 ms
+  // for BLE buffers; false if it could not be sent.
+  bool replyUpdate(MusicLinkUpdateStatus status, const char* ssid = "");
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and
@@ -229,4 +246,5 @@ class MusicLink {
   DisplaySettingsCallback displayCb_;
   LyricsCallback lyricsCb_;
   LyricsClearedCallback lyricsClearedCb_;
+  UpdateRequestCallback updateCb_;
 };

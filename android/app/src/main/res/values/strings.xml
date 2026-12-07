@@ -7,6 +7,7 @@
     <string name="tab_now_playing">Now Playing</string>
     <string name="tab_devices">Devices</string>
     <string name="tab_settings">Settings</string>
+    <string name="tab_library">Library</string>
 
     <!-- Common -->
     <string name="common_cancel">Cancel</string>
@@ -73,6 +74,7 @@
     <string name="device_detail_disconnect">Disconnect</string>
     <string name="device_detail_cancel_connecting">Cancel</string>
     <string name="device_detail_device_header">Device</string>
+    <string name="device_detail_program">Program</string>
     <string name="device_detail_info_footer">Firmware details appear once the device is connected.</string>
     <string name="device_detail_name">Name</string>
     <string name="device_detail_firmware">Firmware</string>
@@ -267,4 +269,58 @@
     <string name="widget_sample_artist" translatable="false">Lumen &amp; Sol</string>
     <string name="widget_sample_elapsed" translatable="false">01:24</string>
     <string name="widget_sample_remaining" translatable="false">−01:58</string>
+
+    <!-- Library (installs programs on the display, PROTOCOL.md §10) -->
+    <string name="library_title">Library</string>
+    <string name="library_display_header">Your Display</string>
+    <string name="library_no_display">No Display</string>
+    <string name="library_running">Running</string>
+    <string name="library_running_value">%1$s %2$s</string>
+    <string name="library_running_local">%1$s %2$s (from your computer)</string>
+    <string name="library_running_unknown">Unknown</string>
+    <string name="library_footer_connect">Connect to your display to install programs on it.</string>
+    <string name="library_footer_unsupported">The program on this display can’t install from the phone yet. Put the new music player on once from your computer (firmware/README.md: “Installs from the phone”); after that everything installs from here.</string>
+    <string name="library_footer_ready">Tap Install: the app sends the program over the display’s own Wi-Fi. Android asks once to connect to it.</string>
+    <string name="library_item_meta">Version %1$s · %2$s</string>
+    <string name="library_install">Install</string>
+    <string name="library_update">Update</string>
+    <string name="library_reinstall">Reinstall</string>
+    <string name="library_installed">Installed</string>
+    <string name="library_preview_description">%1$s on the display</string>
+    <string name="library_step_downloading">Downloading…</string>
+    <string name="library_step_asking">Getting the display ready…</string>
+    <string name="library_step_joining">Connecting to the display’s Wi-Fi… tap Connect if Android asks</string>
+    <string name="library_step_sending">Installing… don’t switch the display off</string>
+    <string name="library_step_restarting">Starting the new program…</string>
+    <string name="library_check">Check for Updates</string>
+    <string name="library_source">From github.com/havipatel/music-player</string>
+    <string name="library_checked_ago">Checked %1$s.</string>
+    <string name="library_check_failed">Couldn’t check for updates: %1$s</string>
+    <string name="library_empty_title">Nothing Here Yet</string>
+    <string name="library_empty_loading">Getting the list from GitHub…</string>
+    <string name="library_empty_message">The list comes from GitHub. Check your internet connection and tap Check for Updates.</string>
+    <string name="library_done_title">Installed</string>
+    <string name="library_done_message">%1$s %2$s is running on your display.</string>
+    <string name="library_failed_title">Couldn’t Install %1$s</string>
+    <string name="library_try_again">Try Again</string>
+    <string name="library_try_over_wifi">Install Over Its Wi-Fi</string>
+    <string name="library_open_wifi">Wi-Fi Settings</string>
+    <string name="library_problem_not_connected">Connect to your display first (Devices tab), then try again.</string>
+    <string name="library_problem_not_supported">The program on your display can’t install from the phone yet. Put the new music player on once from your computer, then try again.</string>
+    <string name="library_problem_no_updater">Your display has no updater program yet. Put C3Updater on once from your computer (firmware/README.md), then try again.</string>
+    <string name="library_problem_updater_too_old">Your display’s updater is an older one. Put the new C3Updater on once from your computer (firmware/README.md), then try again.</string>
+    <string name="library_problem_no_answer">The display didn’t answer. Make sure it’s on and close by, then try again.</string>
+    <string name="library_problem_old_android">Installing needs Android 10 or newer.</string>
+    <string name="library_problem_wifi_off">Turn Wi-Fi on (it doesn’t have to be connected to anything), then try again.</string>
+    <string name="library_problem_download_failed">The program couldn’t be downloaded from GitHub. Check your internet connection and try again.</string>
+    <string name="library_problem_corrupt_download">The download came out damaged. Try again.</string>
+    <string name="library_problem_wifi_not_joined">The phone couldn’t join the display’s Wi-Fi. Keep the phone close, tap Connect when Android asks, and try again. If Android can’t find it, turn Location on too.</string>
+    <string name="library_problem_updater_unreachable">The phone joined the display’s Wi-Fi, but the display didn’t answer. It goes back to its music by itself; try again in a moment.</string>
+    <string name="library_problem_too_big">This program doesn’t fit on your display.</string>
+    <string name="library_problem_upload_failed">Sending the program was interrupted. The display kept its old program; try again.</string>
+    <string name="library_problem_rejected">The display refused the program. It kept its old program.</string>
+    <string name="library_problem_didnt_come_back">The program was sent, but the display didn’t come back on Bluetooth. If its screen says “Didn’t start”, install again over its Wi-Fi (or pick another program).</string>
+    <string name="library_problem_wrong_build">The display restarted, but it’s running something else. Try again.</string>
+    <string name="library_problem_cancelled">Cancelled.</string>
+    <string name="library_problem_detail">%1$s (%2$s)</string>
 </resources>

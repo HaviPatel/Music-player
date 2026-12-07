@@ -14,6 +14,9 @@ import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.model.InstallState
+import com.havi.musiclink.core.model.LibraryItem
+import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
 import com.havi.musiclink.core.model.LyricsStatus
@@ -43,6 +46,8 @@ class FakeMusicLink(
     permissions: PermissionStatus = AllGranted,
     display: DisplaySettings? = DisplaySettings(),
     lyrics: LyricsStatus = LyricsStatus.SYNCED,
+    library: LibraryState = sampleLibrary(),
+    install: InstallState = InstallState.Idle,
 ) : MusicLinkFacade {
 
     private val nowPlayingState = MutableStateFlow(nowPlaying)
@@ -54,6 +59,8 @@ class FakeMusicLink(
     private val permissionsState = MutableStateFlow(permissions)
     private val displayState = MutableStateFlow(display)
     private val lyricsState = MutableStateFlow(lyrics)
+    private val libraryState = MutableStateFlow(library)
+    private val installState = MutableStateFlow(install)
 
     override val nowPlaying: StateFlow<NowPlaying?> = nowPlayingState.asStateFlow()
     override val connection: StateFlow<ConnectionState> = connectionState.asStateFlow()
@@ -64,6 +71,8 @@ class FakeMusicLink(
     override val permissions: StateFlow<PermissionStatus> = permissionsState.asStateFlow()
     override val display: StateFlow<DisplaySettings?> = displayState.asStateFlow()
     override val lyrics: StateFlow<LyricsStatus> = lyricsState.asStateFlow()
+    override val library: StateFlow<LibraryState> = libraryState.asStateFlow()
+    override val install: StateFlow<InstallState> = installState.asStateFlow()
 
     override fun refreshPermissions() = Unit
 
@@ -128,6 +137,23 @@ class FakeMusicLink(
         displayState.update { current -> current?.let(transform) }
     }
 
+    override fun refreshLibrary() {
+        libraryState.update { it.copy(checkedAt = System.currentTimeMillis(), error = null) }
+    }
+
+    override fun installFromLibrary(itemId: String, overWifi: Boolean) {
+        val item = libraryState.value.items.firstOrNull { it.id == itemId } ?: return
+        installState.value = InstallState.Done(item.id, item.build)
+    }
+
+    override fun cancelInstall() = Unit
+
+    override fun dismissInstall() {
+        installState.value = InstallState.Idle
+    }
+
+    override fun knowsUpdateHotspot(device: BleDevice): Boolean = true
+
     companion object {
         val SampleDevice = BleDevice(address = "24:6F:28:1A:2B:3C", name = "MusicLink-2B3C")
 
@@ -144,6 +170,31 @@ class FakeMusicLink(
             supportsDisplaySettings = true,
             supportsLyrics = true,
             maxLyricsBytes = 6_144,
+            supportsUpdateMode = true,
+            buildId = "nowplaying-c3@1.1.0+5e1d2c4",
+        )
+
+        val SampleLibraryItem = LibraryItem(
+            id = "nowplaying-c3",
+            kind = "program",
+            name = "Music player",
+            summary = "The cover, song and artist from Apple Music, with lyrics. BOOT plays and pauses, skips, and switches off.",
+            version = "1.2.0",
+            build = "nowplaying-c3@1.2.0+3f2a1b0",
+            board = "pocket-c3",
+            boardName = "Pocket: ESP32-C3 SuperMini + 2.0\" ST7789",
+            file = "nowplaying-c3-pocket-c3.bin",
+            size = 1_165_072,
+            md5 = "ff451f4ad442d6937a4613ba1d26b622",
+            sha256 = "49833ebdae3c457a5ee17d2d5eb4caf5b9d79ac4bdec3639dfeac683185b721b",
+            preview = "nowplaying-c3.png",
+        )
+
+        fun sampleLibrary(): LibraryState = LibraryState(
+            items = listOf(SampleLibraryItem),
+            commit = "3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a",
+            builtAt = "2026-12-07T04:11:19Z",
+            checkedAt = System.currentTimeMillis() - 5 * 60_000,
         )
 
         val AllGranted = PermissionStatus(

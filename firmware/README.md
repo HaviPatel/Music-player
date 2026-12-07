@@ -375,6 +375,42 @@ and on Windows allow the IDE through the firewall when it asks. `OTA_PASSWORD` m
 for a password. Upload NowPlayingC3 to the network port, never C3Updater: the updater only
 changes over USB.
 
+### Installs from the phone: the Library (v1.2)
+
+The Music Link app's **Library** tab installs programs on the C3 with one tap, no laptop. The list
+lives on GitHub: on every push, GitHub Actions builds each item in `firmware/library` with the
+pocket build's pins and publishes it as the release **library** (`firmware/library/README.md`).
+
+What happens when you tap **Install** (details: `docs/PROTOCOL.md` §10):
+1. The app downloads the program and checks it.
+2. It asks NowPlayingC3 over Bluetooth to start the updater. C3Updater then opens its **own
+   hotspot**, named like the device (`MusicLink-XXXX`), with a password the phone made up for this
+   display.
+3. Android asks once to connect to the device; tap **Connect**. The phone keeps its mobile data.
+4. The app sends the program over that Wi-Fi; the C3 restarts into it and reconnects to the app.
+
+**Trial starts (the safety net):** a newly installed program has to run properly for 15 s. If it
+starts 3 times in a row without doing that (it crashes, or hangs: a watchdog restarts it), the
+board goes back to the updater by itself, with the same hotspot. The screen says "Didn't start":
+install again from the app (**Install Over Its Wi-Fi**). No USB cable needed. Switching off with
+BOOT, or going to update mode, counts as running properly.
+
+**One-time setup** (installs from the phone need C3Updater 2.0 and NowPlayingC3 1.2 on the board):
+1. Put the new C3Updater on over USB exactly as the first time (copy your `config.h` in, upload,
+   unplug). It's the only USB upload, and a short one.
+2. The screen says "Update mode": upload NowPlayingC3 from the IDE to the **MusicLink-XXXX**
+   network port, as usual.
+3. Open the app's **Library** tab. It shows *Running: Music player 1.2.0 (from your computer)*.
+   From now on use **Install** / **Update** there.
+
+The BOOT way (hold BOOT while off, upload from the IDE) keeps working too.
+
+If the Library says...
+- *"can't install from the phone yet"*: the board runs a NowPlayingC3 from before 1.2 (step 2).
+- *"no updater"* or *"an older updater"*: step 1.
+- *"couldn't join the display's Wi-Fi"*: keep the phone close, tap Connect when Android asks;
+  some phones also need Location on to find it.
+
 The display stays off the strapping pins 2, 8 (blue LED) and 9 (BOOT). SPI runs at **40 MHz**;
 use `TFT_SPI_FREQ 27000000` if long jumper wires give noise. Colours look like a negative:
 `PANEL_INVERT false`; red and blue swapped: `PANEL_RGB_ORDER true`. The ST7789 has no panel

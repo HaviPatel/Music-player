@@ -134,6 +134,10 @@ fun DeviceDetailScreen(
                     title = stringResource(R.string.device_detail_firmware),
                     value = info?.firmwareName?.takeIf { it.isNotBlank() } ?: none,
                 )
+                val program = info?.buildId.orEmpty()
+                if (program.isNotBlank()) {
+                    GroupedRow(title = stringResource(R.string.device_detail_program), value = program)
+                }
                 GroupedRow(
                     title = stringResource(R.string.device_detail_protocol),
                     value = info?.let { stringResource(R.string.common_protocol_version, it.protocolVersion) } ?: none,

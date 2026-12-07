@@ -7,7 +7,7 @@ directions, and checks every decoded field against `docs/PROTOCOL.md`.
 ```
 bash tools/interop/run.sh            # build + run everything (~35 s); exit != 0 on any failure
 bash tools/interop/run.sh --fetch    # same, with the pinned kotlinc + kotlinx-coroutines (downloaded once)
-bash tools/interop/run.sh engine     # only one Kotlin part: d2p | raw | engine (check.py still runs)
+bash tools/interop/run.sh engine     # only one Kotlin part: d2p | raw | engine | v11 | v12 (check.py still runs)
 ```
 
 Needs g++ (or `$CXX`), python3, a JDK 17+, kotlinc 2.x and the `kotlinx-coroutines-core-jvm` /
@@ -62,6 +62,12 @@ Scenario groups:
   `lineAt` must match "last start ≤ position" for forward and backward seeks; lines for another track
   are ignored, a TRACK for another track and a disconnect clear. INFO with feature bits 2/3 and the
   trailing `maxLyricsBytes` is encoded by both sides byte-identically and decoded by Kotlin.
+* **v12** (`v12/`, PROTOCOL.md §10) at MTU 23/185/517: `PhoneFrames.updateMode` with secrets from
+  `UpdateSecrets.generate` (8 to 63 characters) → firmware `parseUpdateMode` → `UPDATE_STATUS` (firmware
+  encoder; device_sim answers like NowPlayingC3 with an updater: READY + hotspot) → Kotlin decode;
+  secrets the app would never send (short, long, space, dash, non-ASCII) come back `BAD_SECRET`. INFO
+  with feature bit 4 and the trailing `buildId` (empty, normal, cut at 63 bytes) is encoded by both
+  sides byte-identically and decoded by Kotlin.
 
 Every session also checks the packet stream itself. Phone packets are at most min(MTU−3, 512) bytes,
 SEQ is continuous per direction, and frames never interleave. Each ART_CHUNK is exactly one packet

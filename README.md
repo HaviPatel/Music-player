@@ -32,6 +32,12 @@ pause, next, previous and seek.
 * The ESP32 receives the **position** as a timestamped value and extrapolates it locally, so
   progress bars move smoothly without the phone sending updates every second.
 * The app runs as a **foreground service** with auto-reconnect, and can start on boot.
+* The app's **Library** tab installs programs on the display with one tap (ESP32-C3 with the
+  C3Updater next to the music). GitHub Actions builds them from [`firmware/library`](firmware/library)
+  and publishes them as the release `library`. The phone starts the display's updater over Bluetooth,
+  joins its own hotspot and sends the program over Wi-Fi. A new program that doesn't start properly
+  three times sends the display back to the updater, so nothing needs a USB cable
+  ([`docs/PROTOCOL.md`](docs/PROTOCOL.md) §10, [`firmware/README.md`](firmware/README.md)).
 
 ---
 

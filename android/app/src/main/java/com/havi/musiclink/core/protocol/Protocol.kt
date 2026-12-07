@@ -37,6 +37,12 @@ object Protocol {
     const val MAX_FRAME_BYTES = 2048
     const val MAX_STRING_BYTES = 255
 
+    // v1.2 §10: installs from the phone
+    const val MIN_UPDATE_SECRET = 8
+    const val MAX_UPDATE_SECRET = 63
+    const val MAX_BUILD_ID_BYTES = 63
+    const val MAX_SSID_BYTES = 32
+
     const val PLAYBACK_HEARTBEAT_MS = 5_000L
     const val MTU_REQUEST_TIMEOUT_MS = 2_000L
 
@@ -63,11 +69,15 @@ object FrameType {
     const val LYRICS_LINES = 0x51
     const val LYRICS_NONE = 0x52
 
+    // v1.2 (§10)
+    const val UPDATE_MODE = 0x60
+
     // ESP32 → phone
     const val COMMAND = 0x80
     const val ART_STATUS = 0x81
     const val SYNC_REQUEST = 0x82
     const val DISPLAY_STATE = 0x83
+    const val UPDATE_STATUS = 0x84
 }
 
 /** PLAYBACK.state values. */
@@ -105,6 +115,25 @@ enum class DeviceCommand(val wire: Int) {
 
     companion object {
         fun fromWire(value: Int): DeviceCommand? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** UPDATE_STATUS.status values (§10.2). */
+enum class UpdateStatusCode(val wire: Int) {
+    /** Restarting into the updater: join the hotspot `ssid` with the secret. */
+    READY(0),
+
+    /** No updater installed (or it was overwritten). */
+    NO_UPDATER(1),
+
+    /** An updater from before installs from the phone. */
+    UPDATER_TOO_OLD(2),
+
+    /** The secret isn't 8–63 characters of A–Z a–z 0–9. */
+    BAD_SECRET(3);
+
+    companion object {
+        fun fromWire(value: Int): UpdateStatusCode? = entries.firstOrNull { it.wire == value }
     }
 }
 

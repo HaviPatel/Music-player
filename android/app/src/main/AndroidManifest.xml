@@ -31,8 +31,17 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Some players expose artwork as an http(s) URI instead of a bitmap -->
+    <!-- Some players expose artwork as an http(s) URI instead of a bitmap; the Library's list and
+         programs come from GitHub -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Library installs: join the display's own Wi-Fi for a moment (Android 10+ asks the user) -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
 
     <queries>
         <package android:name="com.apple.android.music" />

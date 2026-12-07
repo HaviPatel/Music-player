@@ -243,6 +243,15 @@ class NowPlayingApp {
     boot_.setHold(powerOffMs_);
   }
 
+  // v1.2: the exact program build, sent in INFO so the phone can tell what is installed
+  // (e.g. "nowplaying-c3@1.2.0+3f2a1b0"). Call before begin().
+  void setBuildId(const char* buildId) { buildId_ = buildId; }
+
+  // v1.2: installs from the phone (PROTOCOL.md §10). handler(secret) runs (from loop()) when the
+  // phone asks; it answers with MusicLink::replyUpdate() and, after Ready, restarts into the
+  // updater. Call before begin().
+  void enableUpdateRequests(std::function<void(const char* secret)> handler) { updateHandler_ = std::move(handler); }
+
   // Settings saved with "save" (unless config.h changed since). Call first in setup().
   void loadSettings() {
     Preferences prefs;
@@ -351,6 +360,12 @@ class NowPlayingApp {
                     li.state == MusicLinkLyricsInfo::State::NoLyrics ? " (none for this track)" : "");
     });
     link_.onLyricsCleared([this]() { ui_.lyricsChanged(); });
+    if (updateHandler_) {
+      link_.onUpdateRequest([this](const char* secret) {
+        activity();
+        updateHandler_(secret);
+      });
+    }
 
     MusicLinkConfig lc;
     lc.deviceName = cfg_.deviceName;
@@ -363,6 +378,8 @@ class NowPlayingApp {
     lc.hasControls = cfg_.bootPin >= 0 || cfg_.playPin >= 0;
     lc.maxLyricsBytes = cfg_.maxLyricsBytes;
     lc.displaySettings = true;
+    lc.buildId = buildId_;
+    lc.updateMode = static_cast<bool>(updateHandler_);
     const bool ok = link_.begin(lc);
     bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
@@ -716,6 +733,8 @@ class NowPlayingApp {
   PanelHook panelHook_;
   std::function<void()> sleepDisplay_;
   std::function<void()> holdWhileOff_;
+  std::function<void(const char*)> updateHandler_;
+  const char* buildId_ = nullptr;
   uint32_t powerOffMs_ = 0;  // enablePowerOff(): BOOT hold time, 0 = off
   bool bleStarted_ = false;
   bool saveDue_ = false;

@@ -16,9 +16,11 @@
   Battery straight to the 5V pin (no booster): when a nearly empty battery makes it restart, it
   shows "Battery low" and switches off; charge it, then press BOOT.
   Updates over Wi-Fi (no USB cable): switch off, hold BOOT 3 s again = update mode, then upload
-  to the "MusicLink-XXXX" network port. This needs the C3Updater example on the board too (it
-  lives in the second program slot, so this sketch has no Wi-Fi and keeps its RAM); see
-  firmware/README.md. Partition Scheme: "Default".
+  to the "MusicLink-XXXX" network port. Or install from the Music Link app's Library: the phone
+  does all of that by itself. This needs the C3Updater example on the board too (it lives in the
+  second program slot, so this sketch has no Wi-Fi and keeps its RAM); see firmware/README.md.
+  Partition Scheme: "Default". A newly installed version is on trial: if it doesn't run properly
+  for 15 s three starts in a row, the board goes back to the updater (MusicLinkUpdater.h).
 
   Serial Monitor (115200 baud, "Newline"): live tuning, type "help".
     b <0-255>  brightness          c / k / g / s <x>  contrast / black level / gamma / saturation
@@ -28,9 +30,17 @@
     reset      back to config.h    mem                heap numbers
 */
 #include <MusicLink.h>
+#include <MusicLinkUpdater.h>  // trial starts after an install
 #include <ui/NowPlayingApp.h>  // JPEGDEC + the shared UI
 
 #include "config.h"
+
+#define NOWPLAYING_C3_VERSION "1.2.0"
+// The exact build, sent to the phone (its Library compares it with the list on GitHub). The
+// library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
+#ifndef LIBRARY_BUILD_ID
+#define LIBRARY_BUILD_ID "nowplaying-c3@" NOWPLAYING_C3_VERSION "+local"
+#endif
 
 // Defaults for options added in v1.1, so a config.h from an older version still compiles.
 #ifndef DISPLAY_ROTATION
@@ -85,7 +95,8 @@ NowPlayingApp<UI> app(ui, musicLink, kAppConfig);
 void setup() {
   Serial.begin(115200);
   delay(300);  // USB CDC: give the PC a moment to open the port
-  Serial.println("\n=== MusicLink NowPlayingC3 ===");
+  Serial.println("\n=== MusicLink NowPlayingC3 " NOWPLAYING_C3_VERSION " ===");
+  mlupdater::trialBegin();  // newly installed? count this start (3 without running properly -> updater)
   nptui::printMemory("boot");
   app.loadSettings();
 
@@ -94,15 +105,31 @@ void setup() {
   display.fillScreen(0);
   app.beginBacklight();
 
+  // Switching off on purpose means this version works (ends its trial, if any).
 #if OTA_UPDATES
   // hold BOOT = off (before begin); while off, hold BOOT again = update mode (C3Updater)
-  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); }, [] { updater::request(display); });
+  app.enablePowerOff(
+      BOOT_HOLD_OFF_MS,
+      [] {
+        mlupdater::trialConfirm();
+        display.sleep();
+      },
+      [] { updater::request(display); });
+  // the Music Link app's Library installs programs (PROTOCOL.md §10)
+  app.enableUpdateRequests([](const char* secret) { updater::fromPhone(display, musicLink, secret); });
 #else
-  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] { display.sleep(); });  // hold BOOT = off (before begin)
+  app.enablePowerOff(BOOT_HOLD_OFF_MS, [] {  // hold BOOT = off (before begin)
+    mlupdater::trialConfirm();
+    display.sleep();
+  });
 #endif
+  app.setBuildId(LIBRARY_BUILD_ID);
   app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");
 }
 
-void loop() { app.loop(); }
+void loop() {
+  app.loop();
+  mlupdater::trialLoop();  // a new version confirms itself after 15 s of running
+}

@@ -1,0 +1,22 @@
+{
+  "comment": "What the Music Link app's Library offers. firmware/scripts/build_library.py builds every item for its board and writes the published list (GitHub release 'library').",
+  "boards": {
+    "pocket-c3": {
+      "name": "Pocket: ESP32-C3 SuperMini + 2.0\" ST7789",
+      "fqbn": "esp32:esp32:esp32c3",
+      "header": "boards/pocket-c3.h"
+    }
+  },
+  "items": [
+    {
+      "id": "nowplaying-c3",
+      "kind": "program",
+      "name": "Music player",
+      "summary": "The cover, song and artist from Apple Music, with lyrics. BOOT plays and pauses, skips, and switches off.",
+      "version": "1.2.0",
+      "sketch": "examples/NowPlayingC3",
+      "board": "pocket-c3",
+      "preview": "previews/nowplaying-c3.png"
+    }
+  ]
+}

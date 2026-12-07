@@ -464,6 +464,18 @@ object Symbols {
         }
     }
 
+    /** `square.grid.2x2.fill`: the Library tab. */
+    val SquareGrid2x2Fill: ImageVector by lazy {
+        symbol("square.grid.2x2.fill") {
+            fill(
+                "M5.2,3 H9 A2.2,2.2 0 0 1 11.2,5.2 V9 A2.2,2.2 0 0 1 9,11.2 H5.2 A2.2,2.2 0 0 1 3,9 V5.2 A2.2,2.2 0 0 1 5.2,3 Z" +
+                    "M15,3 H18.8 A2.2,2.2 0 0 1 21,5.2 V9 A2.2,2.2 0 0 1 18.8,11.2 H15 A2.2,2.2 0 0 1 12.8,9 V5.2 A2.2,2.2 0 0 1 15,3 Z" +
+                    "M5.2,12.8 H9 A2.2,2.2 0 0 1 11.2,15 V18.8 A2.2,2.2 0 0 1 9,21 H5.2 A2.2,2.2 0 0 1 3,18.8 V15 A2.2,2.2 0 0 1 5.2,12.8 Z" +
+                    "M15,12.8 H18.8 A2.2,2.2 0 0 1 21,15 V18.8 A2.2,2.2 0 0 1 18.8,21 H15 A2.2,2.2 0 0 1 12.8,18.8 V15 A2.2,2.2 0 0 1 15,12.8 Z",
+            )
+        }
+    }
+
     /** `quote.bubble.fill`-style lyrics glyph: speech bubble with text lines. */
     val LyricsBubble: ImageVector by lazy {
         symbol("text.bubble.fill") {

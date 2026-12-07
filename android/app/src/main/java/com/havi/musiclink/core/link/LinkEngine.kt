@@ -32,7 +32,9 @@ import com.havi.musiclink.core.protocol.PlaybackWire
 import com.havi.musiclink.core.protocol.Protocol
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
+import com.havi.musiclink.core.protocol.UpdateStatusCode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -96,11 +99,37 @@ internal class LinkEngine(
         displayEdits.trySend(Unit)
     }
 
+    /** The device's answer to UPDATE_MODE (§10.2). */
+    data class UpdateModeReply(val code: Int, val ssid: String) {
+        /** Null for a status this app doesn't know. */
+        val status: UpdateStatusCode? get() = UpdateStatusCode.fromWire(code)
+    }
+
+    private class UpdateRequest(val secret: String, val reply: CompletableDeferred<UpdateModeReply?>)
+
+    private val updateRequests = Channel<UpdateRequest>(Channel.UNLIMITED)
+
+    /**
+     * Asks the connected device to hand over to its Wi-Fi updater (UPDATE_MODE, §10) and returns
+     * its UPDATE_STATUS. Null when there is no session, the device doesn't support it, or no answer
+     * comes within [timeoutMs]. Thread-safe.
+     */
+    suspend fun requestUpdateMode(secret: String, timeoutMs: Long = UPDATE_REPLY_TIMEOUT_MS): UpdateModeReply? {
+        val request = UpdateRequest(secret, CompletableDeferred())
+        updateRequests.trySend(request)
+        return withTimeoutOrNull(timeoutMs) { request.reply.await() }
+    }
+
     /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
     suspend fun runSession(transport: LinkTransport, setup: LinkSetup): String {
         // A resync asked for while disconnected is covered by the full sync below: drain it.
         while (resyncRequests.tryReceive().isSuccess || displayEdits.tryReceive().isSuccess) {
             // drain
+        }
+        // Install requests from before this link belong to a link that is gone.
+        while (true) {
+            val stale = updateRequests.tryReceive().getOrNull() ?: break
+            stale.reply.complete(null)
         }
         _stats.value = LinkStats(
             mtu = setup.mtu,
@@ -171,6 +200,9 @@ internal class LinkEngine(
         private var displayEchoesAwaited = 0
         private var displaySentAt = 0L
 
+        /** UPDATE_MODE sent, UPDATE_STATUS not yet received (§10). */
+        private var pendingUpdate: CompletableDeferred<UpdateModeReply?>? = null
+
         private var unflushedBytes = 0L
         private var unflushedPackets = 0L
         private var lastStatsFlush = 0L
@@ -202,6 +234,7 @@ internal class LinkEngine(
                 }
             }
             if (info.supportsDisplaySettings) scope.launch { sendDisplayEdits() }
+            scope.launch { sendUpdateRequests() }
             scope.launch {
                 settings.map { it.sendArtwork to it.artQuality }.distinctUntilChanged().collect { updateArt() }
             }
@@ -309,6 +342,28 @@ internal class LinkEngine(
                 scheduler.queueSetDisplay(DisplayCodec.setDisplay(settingsNow))
                 wake()
             }
+        }
+
+        /** §10: one UPDATE_MODE per install request; the reply arrives as UPDATE_STATUS. */
+        private suspend fun sendUpdateRequests() {
+            for (request in updateRequests) {
+                if (!info.supportsUpdateMode) {
+                    log.w(TAG, "This device can't install programs from the phone")
+                    request.reply.complete(null)
+                    continue
+                }
+                pendingUpdate?.complete(null) // superseded
+                pendingUpdate = request.reply
+                log.i(TAG, "Asking the device to start its updater")
+                scheduler.queueUpdateMode(PhoneFrames.updateMode(request.secret))
+                wake()
+            }
+        }
+
+        private fun handleUpdateStatus(message: DeviceMessage.UpdateStatus) {
+            log.i(TAG, "Device answered ${message.status ?: "status ${message.code}"}${if (message.ssid.isEmpty()) "" else " (hotspot ${message.ssid})"}")
+            pendingUpdate?.complete(UpdateModeReply(message.code, message.ssid))
+            pendingUpdate = null
         }
 
         /**
@@ -506,6 +561,7 @@ internal class LinkEngine(
                     is DeviceMessage.Command -> handleCommand(message)
                     is DeviceMessage.ArtStatus -> handleArtStatus(message)
                     is DeviceMessage.DisplayState -> handleDisplayState(message.settings)
+                    is DeviceMessage.UpdateStatus -> handleUpdateStatus(message)
                     DeviceMessage.SyncRequest -> {
                         log.i(TAG, "Device requested a full sync")
                         fullSync(forgetDeliveredArt = true)
@@ -600,6 +656,7 @@ internal class LinkEngine(
         const val STATUS_TIMEOUT_MS = 10_000L
         const val DISPLAY_SEND_INTERVAL_MS = 100L
         const val DISPLAY_ECHO_TIMEOUT_MS = 2_000L
+        const val UPDATE_REPLY_TIMEOUT_MS = 8_000L
 
         /** Marker for "lyrics are off: LYRICS_NONE was queued". */
         val LYRICS_OFF = Any()

@@ -1,8 +1,8 @@
 # Ideas
 
 Where the keychain is heading: now-playing as a vinyl disc made from the album art, a clock,
-weather, photos from the phone, and more later. The ideas below are plans only; none of them is
-started yet.
+weather, photos from the phone, and more later. Idea 2's first step (installing programs) is built;
+the rest are plans.
 
 ## 1. Canvas mode: the app can show anything
 
@@ -16,7 +16,7 @@ nothing is stored on the C3. It can show:
 
 It comes after the library below: it is for live things the phone makes on the spot.
 
-## 2. Library: Claude makes it, the app installs it (the chosen plan)
+## 2. Library: Claude makes it, the app installs it (the chosen plan; step 1 built)
 
 There's no AI inside the app. You ask Claude in a Claude Code session ("make the XM5 headphones
 rotating", "a clock face", "a snake game"). Claude makes it, checks it, shows you a preview, and
@@ -48,7 +48,8 @@ shows (quick), and full programs are rare.
   2. Over Bluetooth, it tells the C3 to go to update mode, so there's no BOOT holding.
   3. The phone joins the C3's MusicLink-XXXX hotspot. Android asks "connect?" each time; that's a
      system rule.
-  4. The app sends the file the same way the Arduino IDE does (ArduinoOTA).
+  4. The app sends the file over HTTP (simpler and more reliable from a phone than the IDE's
+     ArduinoOTA way, which still works for the laptop).
 - **Installing a show:** the app sends the file over Bluetooth into the storage area. You then pick
   it on the display or in the app (for example Now Playing ↔ XM5 animation).
 - **Safety net (a must).** Claude can compile and preview here, but can't test on your hardware.
@@ -58,8 +59,9 @@ shows (quick), and full programs are rare.
   that can do all this. After that, everything is from the phone.
 
 **Order to build it in:**
-1. The pipeline, with the music player as the first library item: GitHub publishing, the app's
-   Library screen, install over Wi-Fi from the phone, and the safety net.
+1. **Built.** The pipeline, with the music player as the first library item: GitHub publishing
+   (`firmware/library`), the app's Library tab, installs over Wi-Fi from the phone and the safety
+   net (PROTOCOL.md §10, firmware/README.md "Installs from the phone").
 2. Shows: the storage area, the player in NowPlayingC3, and sending over Bluetooth. The first show
    is the XM5 animation: about 48 frames per turn, JPEG, about 0.5 MB.
 3. Canvas mode (idea 1), for live things the phone makes on the spot.

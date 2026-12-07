@@ -56,6 +56,7 @@ enum class EvType : uint8_t {
   Resync,
   DisplaySet,  // v1.1 SET_DISPLAY
   Lyrics,      // v1.1 lyrics store changed
+  UpdateRequest,  // v1.2 UPDATE_MODE
 };
 
 struct Event {
@@ -122,6 +123,7 @@ const char* evName(EvType t) {
     case EvType::Resync: return "resync";
     case EvType::DisplaySet: return "set-display";
     case EvType::Lyrics: return "lyrics";
+    case EvType::UpdateRequest: return "update-request";
   }
   return "?";
 }
@@ -208,6 +210,9 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   bool haveReported = false;
   bool helloSeen = false;       // DISPLAY_STATE goes out after HELLO (§9.2)
   bool displayDirty = false;    // DISPLAY_STATE still to send
+  // v1.2
+  char rxUpdateSecret[kMaxUpdateSecret + 1] = {};  // last valid UPDATE_MODE secret
+  uint32_t rxUpdateVersion = 0;
   int8_t pendingIdx = -1;    // completed image waiting for loop()
   int8_t loopOwnedIdx = -1;  // image handed to the sketch
   ArtBeginFrame pendingMeta;
@@ -233,7 +238,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   MusicLinkTrack scratchTrack;  // keeps a 1 KB copy off the stack
   uint32_t seenConnGen = 0, seenSessionGen = 0, seenArtClearGen = 0;
   uint32_t seenTrackVersion = 0, seenPlaybackVersion = 0;
-  uint32_t seenDisplayVersion = 0, seenLyricsVersion = 0;
+  uint32_t seenDisplayVersion = 0, seenLyricsVersion = 0, seenUpdateVersion = 0;
   bool dispatching = false;
 
   // -------------------------------------------------------------------------
@@ -629,6 +634,20 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     if (!lyrics.ready()) return;
     if (lyrics.setNone(trackId)) pushEventLocked(EvType::Lyrics);
   }
+  void onUpdateMode(const UpdateModeFrame& u) override {
+    if (!u.valid || !cfg.updateMode) {  // answered right here; the sketch never sees it
+      const UpdateStatus st = !u.valid ? UpdateStatus::BadSecret : UpdateStatus::NoUpdater;
+      uint8_t f[kMaxUpdateStatusFrameSize];
+      const size_t n = encodeUpdateStatus(f, sizeof f, st, "");
+      trySend(f, n, connGen.load());
+      hostLog("UPDATE_MODE answered %s", toString(st));
+      return;
+    }
+    Lock l(stateMutex);
+    memcpy(rxUpdateSecret, u.secret, sizeof rxUpdateSecret);
+    ++rxUpdateVersion;
+    pushEventLocked(EvType::UpdateRequest);
+  }
 };
 
 // ===========================================================================
@@ -732,10 +751,12 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   info.features = static_cast<uint8_t>((config.hasDisplay ? kFeatureDisplay : 0) |
                                        (config.hasControls ? kFeatureControls : 0) |
                                        (config.displaySettings ? kFeatureDisplaySettings : 0) |
-                                       (d->lyrics.ready() ? kFeatureLyrics : 0));
+                                       (d->lyrics.ready() ? kFeatureLyrics : 0) |
+                                       (config.updateMode ? kFeatureUpdateMode : 0));
   info.maxLyricsBytes = d->lyrics.ready() ? d->lyrics.maxBytes() : 0;
   info.jpegQuality = config.jpegQuality > 100 ? 100 : config.jpegQuality;
   info.firmwareName = d->fwName;
+  info.buildId = config.buildId;  // encodeInfo copies it (cut to 63 bytes)
   uint8_t infoBuf[kMaxInfoSize];
   const size_t infoLen = encodeInfo(infoBuf, sizeof infoBuf, info);
   d->infoChr->setValue(infoBuf, infoLen);
@@ -902,6 +923,21 @@ void MusicLink::dispatchEvents() {
       lyricsCb_(li);
     }
   };
+  auto doUpdateRequest = [&]() {
+    char secret[kMaxUpdateSecret + 1];
+    {
+      Lock l(d->stateMutex);
+      if (d->rxUpdateVersion == d->seenUpdateVersion) return;
+      d->seenUpdateVersion = d->rxUpdateVersion;
+      memcpy(secret, d->rxUpdateSecret, sizeof secret);
+    }
+    if (d->cfg.debug) Serial.println("[MusicLink] UPDATE_MODE (install from the phone)");
+    if (updateCb_) {
+      updateCb_(secret);
+    } else {
+      replyUpdate(MusicLinkUpdateStatus::NoUpdater);
+    }
+  };
   auto doSessionCleared = [&]() {
     {
       Lock l(d->stateMutex);
@@ -925,6 +961,7 @@ void MusicLink::dispatchEvents() {
       case EvType::SessionCleared: doSessionCleared(); break;
       case EvType::DisplaySet: doDisplaySet(); break;
       case EvType::Lyrics: doLyrics(); break;
+      case EvType::UpdateRequest: doUpdateRequest(); break;
       case EvType::Resync: {
         // The queue overflowed: replay what was missed from the change counters, in a
         // sensible order (connection, session, art clear, then current state).
@@ -950,6 +987,7 @@ void MusicLink::dispatchEvents() {
           doDisplaySet();
         }
         doLyrics();
+        if (d->connected) doUpdateRequest();
         break;
       }
     }
@@ -977,6 +1015,18 @@ bool MusicLink::next() { return sendCommand(MusicLinkCommand::Next); }
 bool MusicLink::previous() { return sendCommand(MusicLinkCommand::Previous); }
 bool MusicLink::seekTo(uint32_t positionMs) {
   return sendCommand(MusicLinkCommand::SeekTo, positionMs > 0x7FFFFFFFu ? 0x7FFFFFFF : static_cast<int32_t>(positionMs));
+}
+
+// ---- v1.2 installs from the phone ----
+bool MusicLink::replyUpdate(MusicLinkUpdateStatus status, const char* ssid) {
+  if (impl_ == nullptr) return false;
+  uint8_t f[kMaxUpdateStatusFrameSize];
+  const size_t n = encodeUpdateStatus(f, sizeof f, status, ssid);
+  const bool ok = impl_->sendFromLoop(f, n);
+  if (impl_->cfg.debug) {
+    Serial.printf("[MusicLink] UPDATE_STATUS %s%s\n", toString(status), ok ? "" : " NOT sent");
+  }
+  return ok;
 }
 
 // ---- v1.1 display settings / lyrics ----

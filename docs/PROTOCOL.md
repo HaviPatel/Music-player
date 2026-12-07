@@ -320,3 +320,72 @@ The phone looks up lyrics for the current track (e.g. LRCLIB) and sends them as 
 | Lyrics line | ≤ 120 bytes |
 | Lyrics lines | ≤ 400 |
 | Lyrics total | ≤ INFO `maxLyricsBytes` |
+
+---
+
+## 10. Installs from the phone (v1.2, backward compatible)
+
+`protocolVersion` stays **1**. The phone installs a new program (firmware image) on a device that
+has a Wi-Fi **updater** next to its music program (the ESP32-C3's two app slots, see
+`firmware/README.md`). Bluetooth only starts it: the image itself goes over Wi-Fi, to the
+updater's own hotspot.
+
+```
+phone                                   ESP32 (music program)
+  | UPDATE_MODE(secret)  ──────────────>
+  |  <────────────── UPDATE_STATUS(READY, ssid)
+  |                                     restarts into the updater (BLE drops)
+  | joins Wi-Fi `ssid`, password `secret`
+  | GET  http://192.168.4.1/info
+  | POST http://192.168.4.1/update  (the image)
+  |  <────────────── 200 {"ok":true}    restarts into the new program (BLE comes back)
+```
+
+### 10.1 INFO additions
+* `features` bit4 = **UPDATE_MODE** supported: the device has an updater it can hand over to.
+* New trailing field after `maxLyricsBytes`: `buildId str`, the exact program build
+  (e.g. `nowplaying-c3@1.2.0+3f2a1b0`; the phone compares it with its library list). A device that
+  sends `buildId` always sends `maxLyricsBytes` before it (0 = no lyrics).
+
+### 10.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x60` | phone → ESP32 | **UPDATE_MODE** | `secret str` |
+| `0x84` | ESP32 → phone | **UPDATE_STATUS** | `status u8`, `ssid str` |
+
+* `secret`: 8–63 characters, each `A–Z a–z 0–9`. The phone keeps one per device (random, ≥ 16
+  characters) and sends it with every request. It is the hotspot's WPA2 password and the upload's
+  key.
+* `status`: `0` READY, `1` NO_UPDATER (none installed, or it was overwritten),
+  `2` UPDATER_TOO_OLD (an updater that can't take installs from the phone), `3` BAD_SECRET.
+  `ssid` is the hotspot name on READY and empty otherwise.
+* After READY the device restarts into the updater within about a second.
+
+### 10.3 The updater (HTTP)
+Hotspot `ssid` (WPA2, password `secret`), the device at **192.168.4.1**, HTTP on port **80**:
+
+* `GET /info` → `200` JSON: `{"updater": "C3Updater 2.0", "api": 2, "name": "<ssid>",
+  "slotBytes": <largest image>, "program": "<project name of the installed program, or empty>",
+  "failed": <bool, §10.4>}`. Readers ignore unknown keys.
+* `POST /update`, headers `X-Secret: <secret>`, `X-Size: <image bytes>`, optionally
+  `X-MD5: <32 lowercase hex digits>`; body `multipart/form-data` with one file part holding the
+  image (the `.bin` arduino-cli builds). The device checks the secret, the size (≤ `slotBytes`),
+  the MD5 and that the image is valid for its chip, then answers `200 {"ok":true}` and restarts
+  into the new program. Errors: `403` wrong secret, `400` anything else, both
+  `{"ok":false,"error":"<reason>"}`; the device stays in the updater.
+* Without an upload for 5 minutes, or on BOOT, the updater goes back to the old program.
+
+### 10.4 Trial starts (safety net)
+After every install the new program is **on trial**. It confirms itself once it runs properly
+(about 15 s after start, or when it is switched off or hands over to the updater). If it starts
+3 times without confirming (it crashes or hangs: a watchdog restarts a hang), the device goes back
+to the updater on its own, with the same hotspot and secret, and `/info` reports
+`"failed": true` until a new program is installed.
+
+### 10.5 Limits
+| Limit | Value |
+|---|---|
+| `secret` | 8–63 characters, `A–Z a–z 0–9` |
+| `buildId` | ≤ 63 bytes |
+| `ssid` | ≤ 32 bytes |

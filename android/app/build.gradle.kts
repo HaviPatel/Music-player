@@ -15,6 +15,12 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0.0"
+        // The Library's list (PROTOCOL.md §10): published by GitHub Actions as the release "library".
+        buildConfigField(
+            "String",
+            "LIBRARY_URL",
+            "\"https://github.com/havipatel/music-player/releases/download/library/library.json\"",
+        )
     }
 
     signingConfigs {

@@ -34,6 +34,7 @@ import com.havi.musiclink.ui.navigation.Tab
 import com.havi.musiclink.ui.screens.devices.DeviceDetailScreen
 import com.havi.musiclink.ui.screens.devices.DevicesScreen
 import com.havi.musiclink.ui.screens.display.DisplayScreen
+import com.havi.musiclink.ui.screens.library.LibraryScreen
 import com.havi.musiclink.ui.screens.nowplaying.NowPlayingScreen
 import com.havi.musiclink.ui.screens.settings.DiagnosticsScreen
 import com.havi.musiclink.ui.screens.settings.SettingsScreen
@@ -44,7 +45,7 @@ val AppNavigator.isShowingNowPlaying: Boolean
     get() = selectedTab == Tab.NowPlaying && currentRoute == Route.NowPlaying
 
 /**
- * UITabBarController: Now Playing / Devices / Settings, each with its own navigation stack whose
+ * UITabBarController: Now Playing / Library / Devices / Settings, each with its own navigation stack whose
  * pages (and scroll positions) survive tab switches. Content scrolls under the frosted tab bar.
  */
 @Composable
@@ -54,13 +55,14 @@ fun MainScreen(navigator: AppNavigator, modifier: Modifier = Modifier) {
     val tabBarScrollEdge = remember { TabBarScrollEdge() }
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    // Back from the root of Devices/Settings returns to Now Playing before leaving the app.
+    // Back from the root of Library/Devices/Settings returns to Now Playing before leaving the app.
     BackHandler(enabled = navigator.selectedTab != Tab.NowPlaying && navigator.currentStack.size == 1) {
         navigator.select(Tab.NowPlaying)
     }
 
     val tabItems = listOf(
         TabBarItem(stringResource(R.string.tab_now_playing), Symbols.PlayCircleFill),
+        TabBarItem(stringResource(R.string.tab_library), Symbols.SquareGrid2x2Fill),
         TabBarItem(stringResource(R.string.tab_devices), Symbols.AntennaRadiowaves),
         TabBarItem(stringResource(R.string.tab_settings), Symbols.GearshapeFill),
     )
@@ -118,6 +120,7 @@ private fun RouteContent(route: Route, navigator: AppNavigator) {
         )
         Route.Diagnostics -> DiagnosticsScreen(onBack = { navigator.pop() })
         Route.Display -> DisplayScreen(onBack = { navigator.pop() }, backTitle = displayBackTitle(navigator))
+        Route.Library -> LibraryScreen(onShowDevices = { navigator.select(Tab.Devices) })
     }
 }
 

@@ -109,14 +109,28 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 This is the first step toward a phone-controlled **display keychain** (custom thin PCB later;
 prototype on the ESP32 + TFT above). Wanted features: now-playing as a vinyl-style disc made
 from the album art, digital/analog clock, weather, photos sent from the phone, more later.
-Ideas list (not started): `docs/IDEAS.md`. The chosen plan is the **Library**: Claude writes
-programs (firmware) and shows (animations/pictures) in sessions and pushes them, and GitHub Actions
-publishes them as a Release with a list file (the repo is public, so the app needs no login). The
-app's Library screen installs them with one tap:
-- programs: BLE "go to update mode" → C3Updater hotspot → ArduinoOTA from the phone;
-- shows: over BLE into the default scheme's spare ~1.4 MB storage partition, played by NowPlayingC3.
-A safety net falls back to the updater after 3 failed starts. Canvas mode (live BLE streaming)
-comes later. An AI bot inside the app was parked in favour of this.
+Ideas list: `docs/IDEAS.md`. The chosen plan is the **Library**: Claude writes programs (firmware)
+and later shows (animations/pictures) in sessions and pushes them; GitHub Actions publishes them
+as the release `library` with a list file (the repo is public, so the app needs no login).
+**Programs: built** (PROTOCOL.md §10, v1.2):
+- `firmware/library/` (items + `boards/pocket-c3.h` with the user's pins, previews);
+  `firmware/scripts/build_library.py`; the CI job `library` publishes on pushes to the default
+  branch.
+- App: Library tab (`ui/screens/library`), `core/library/` (LibraryManager, UpdaterClient,
+  DeviceHotspot = WifiNetworkSpecifier, Android 10+, LibraryCatalog).
+- Flow: BLE UPDATE_MODE(secret) → UPDATE_STATUS(READY, ssid) → C3Updater 2.0 restarts in phone mode
+  (own hotspot `ssid`, WPA2 = the phone's per-device secret) → HTTP `POST /update` (multipart,
+  X-Secret / X-Size / X-MD5; a wrong secret is 403, not 401) → the new program on trial.
+- INFO carries `buildId` (`id@version+commit`), so the app shows Installed / Update.
+- Safety net (`MusicLinkUpdater.h`): `trialBegin()` / `trialLoop()` / `trialConfirm()`, 3
+  unconfirmed starts → updater, a 30 s loop-task watchdog during the trial; switching off or update
+  mode confirms.
+- The user's one-time setup is pending: USB C3Updater 2.0, then NowPlayingC3 1.2 over the IDE
+  network port.
+
+Next: shows, over BLE into the default scheme's spare ~1.4 MB storage partition, played by
+NowPlayingC3; the first is the XM5 animation. Canvas mode (live BLE streaming) comes later. An AI
+bot inside the app was parked in favour of this.
 
 ## Working with the user
 - Plain, casual, jargon-free explanations with concrete analogies; no safety lectures.

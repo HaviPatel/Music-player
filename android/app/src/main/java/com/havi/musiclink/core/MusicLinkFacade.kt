@@ -4,6 +4,8 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.model.InstallState
+import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
 import com.havi.musiclink.core.model.LyricsStatus
@@ -38,6 +40,12 @@ interface MusicLinkFacade {
     /** Lyrics lookup for the current track. */
     val lyrics: StateFlow<LyricsStatus>
 
+    /** The Library: programs published on GitHub that can be installed on the display. */
+    val library: StateFlow<LibraryState>
+
+    /** The install in progress (or the last one's outcome until [dismissInstall]). */
+    val install: StateFlow<InstallState>
+
     /** Re-check permissions/adapter state (call from Activity.onResume and after permission results). */
     fun refreshPermissions()
 
@@ -69,4 +77,22 @@ interface MusicLinkFacade {
      * SET_DISPLAY (rapid calls, e.g. a dragged slider, are coalesced). The device saves them.
      */
     fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings)
+
+    /** Downloads the Library list again. */
+    fun refreshLibrary()
+
+    /**
+     * Installs Library item [itemId] on the connected display (PROTOCOL.md §10). [overWifi] skips
+     * Bluetooth and goes straight to the display's update-mode Wi-Fi (a display already waiting in
+     * update mode, after an earlier install from this phone).
+     */
+    fun installFromLibrary(itemId: String, overWifi: Boolean = false)
+
+    fun cancelInstall()
+
+    /** Clears a finished or failed install. */
+    fun dismissInstall()
+
+    /** True if this phone can reach [device]'s update-mode Wi-Fi (it installed something on it before). */
+    fun knowsUpdateHotspot(device: BleDevice): Boolean
 }

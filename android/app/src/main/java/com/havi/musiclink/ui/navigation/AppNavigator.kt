@@ -9,9 +9,10 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
-/** The three tabs of the main UI, in tab-bar order. */
+/** The tabs of the main UI, in tab-bar order. */
 enum class Tab(val root: Route) {
     NowPlaying(Route.NowPlaying),
+    Library(Route.Library),
     Devices(Route.Devices),
     Settings(Route.Settings),
 }
@@ -24,6 +25,7 @@ enum class Route {
     Settings,
     Diagnostics,
     Display,
+    Library,
 }
 
 /**

@@ -277,6 +277,11 @@ struct Recorder : ReceiverListener {
     lyricsNoneTrack = tid;
     events.push_back("lyrics_none");
   }
+  UpdateModeFrame update;
+  void onUpdateMode(const UpdateModeFrame& u) override {
+    update = u;
+    events.push_back(u.valid ? "update_mode" : "update_mode_bad");
+  }
   void onArtStatus(uint32_t id, ArtStatus st) override {
     statuses.emplace_back(id, st);
     events.push_back(std::string("status:") + toString(st));
@@ -1219,6 +1224,112 @@ TEST(v11_info_with_lyrics) {
   const size_t n = encodeInfo(buf, sizeof buf, info);
   CHECK_BYTES(Bytes(buf, buf + n), VB("info_example_v11"));
   CHECK_EQ(encodeInfo(buf, n - 1, info), 0u);
+}
+
+// ---------------------------------------------------------------------------
+// v1.2 §10 installs from the phone
+// ---------------------------------------------------------------------------
+TEST(v12_update_mode_parse) {
+  UpdateModeFrame u;
+  const Bytes f = frameVec("update_mode");
+  CHECK(parseUpdateMode(f.data(), f.size(), u));
+  CHECK(u.valid);
+  CHECK_STR(u.secret, "Zt8sQ2mN4vXc7LpA");
+  // truncated string, wrong type, empty frame
+  UpdateModeFrame t;
+  CHECK(!parseUpdateMode(f.data(), f.size() - 1, t));
+  CHECK(!parseUpdateMode(f.data(), 1, t));
+  CHECK(!parseUpdateMode(nullptr, 0, t));
+  const Bytes wrong = frameVec("hello");
+  CHECK(!parseUpdateMode(wrong.data(), wrong.size(), t));
+  // trailing bytes are ignored
+  Bytes longer = f;
+  longer.push_back(0x42);
+  CHECK(parseUpdateMode(longer.data(), longer.size(), t) && t.valid);
+  // unusable secrets parse, but invalid: too short, too long, a character outside A-Z a-z 0-9
+  auto frame = [](const std::string& s) {
+    Bytes b{0x60, static_cast<uint8_t>(s.size())};
+    b.insert(b.end(), s.begin(), s.end());
+    return b;
+  };
+  for (const std::string& s : {std::string("abc1234"), std::string(64, 'a'), std::string("abcd efgh"),
+                               std::string("abcdefg\xc3\xa9"), std::string("abc-defgh")}) {
+    const Bytes b = frame(s);
+    UpdateModeFrame x;
+    CHECK(parseUpdateMode(b.data(), b.size(), x));
+    CHECK(!x.valid);
+    CHECK_STR(x.secret, "");
+  }
+  for (const std::string& s : {std::string("abcdefgh"), std::string(63, 'Z')}) {
+    const Bytes b = frame(s);
+    UpdateModeFrame x;
+    CHECK(parseUpdateMode(b.data(), b.size(), x) && x.valid);
+    CHECK_STR(x.secret, s.c_str());
+  }
+}
+
+TEST(v12_update_status_encode) {
+  uint8_t buf[kMaxUpdateStatusFrameSize];
+  size_t n = encodeUpdateStatus(buf, sizeof buf, UpdateStatus::Ready, "MusicLink-1A2B");
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("update_status_ready"));
+  CHECK_EQ(encodeUpdateStatus(buf, n - 1, UpdateStatus::Ready, "MusicLink-1A2B"), 0u);
+  n = encodeUpdateStatus(buf, sizeof buf, UpdateStatus::NoUpdater, nullptr);
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("update_status_no_updater"));
+  // long names are cut to 32 bytes
+  n = encodeUpdateStatus(buf, sizeof buf, UpdateStatus::Ready, "0123456789012345678901234567890123456789");
+  CHECK_EQ(n, 3u + kMaxSsidBytes);
+  CHECK_EQ(buf[2], kMaxSsidBytes);
+  CHECK_STR(toString(UpdateStatus::UpdaterTooOld), "UPDATER_TOO_OLD");
+}
+
+TEST(v12_receiver_dispatches_update_mode) {
+  Recorder rec;
+  Receiver rx(rec);
+  rx.configureArt(ArtFormat::Jpeg, 32768);
+  const Bytes bad{0x60, 3, 'a', 'b', 'c'};
+  feedFrames(rx, {frameVec("update_mode"), bad, frameVec("update_status_ready")});  // UPDATE_STATUS: device->phone
+  CHECK(rec.events.size() == 2u);
+  if (rec.events.size() == 2u) {
+    CHECK_STR(rec.events[0].c_str(), "update_mode");
+    CHECK_STR(rec.events[1].c_str(), "update_mode_bad");
+  }
+  CHECK_EQ(rx.stats().unknownFrames, 1u);
+  CHECK_EQ(rx.stats().malformedFrames, 0u);
+}
+
+TEST(v12_info_with_build_id) {
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics | kFeatureUpdateMode;
+  info.firmwareName = "MusicLink C3 1.2";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.2.0+3f2a1b0";
+  uint8_t buf[kMaxInfoSize];
+  size_t n = encodeInfo(buf, sizeof buf, info);
+  CHECK_BYTES(Bytes(buf, buf + n), VB("info_example_v12"));
+  CHECK_EQ(encodeInfo(buf, n - 1, info), 0u);
+  // no lyrics: maxLyricsBytes is still sent (0), in front of the buildId
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureUpdateMode;
+  info.maxLyricsBytes = 0;
+  n = encodeInfo(buf, sizeof buf, info);
+  CHECK_BYTES(Bytes(buf, buf + n), VB("info_example_v12_no_lyrics"));
+  // an empty buildId changes nothing (v1.1 layout)
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics;
+  info.firmwareName = "MusicLink C3 1.1";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "";
+  n = encodeInfo(buf, sizeof buf, info);
+  CHECK_BYTES(Bytes(buf, buf + n), VB("info_example_v11"));
+  // the largest INFO fits kMaxInfoSize; buildIds are cut to 63 bytes
+  const std::string longName(300, 'n'), longBuild(100, 'b');
+  info.firmwareName = longName.c_str();
+  info.buildId = longBuild.c_str();
+  n = encodeInfo(buf, sizeof buf, info);
+  CHECK_EQ(n, kMaxInfoSize);
+  CHECK_EQ(buf[12 + 1 + kMaxStringBytes + 2], kMaxBuildIdBytes);
 }
 
 TEST(v11_lyrics_store) {

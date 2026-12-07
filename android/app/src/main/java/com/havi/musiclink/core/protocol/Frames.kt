@@ -65,6 +65,26 @@ object PhoneFrames {
     fun artClear(trackId: Long): ByteArray = FrameBuilder(FrameType.ART_CLEAR).u32(trackId).build()
 
     fun sessionClear(): ByteArray = FrameBuilder(FrameType.SESSION_CLEAR).build()
+
+    /** §10.2: hand over to the Wi-Fi updater; [secret] is its hotspot password and upload key. */
+    fun updateMode(secret: String): ByteArray {
+        require(UpdateSecrets.isValid(secret)) { "secret must be 8-63 characters of A-Z a-z 0-9" }
+        return FrameBuilder(FrameType.UPDATE_MODE).str(secret).build()
+    }
+}
+
+/** The UPDATE_MODE secret (§10.2): 8–63 characters, each A–Z a–z 0–9. */
+object UpdateSecrets {
+    private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+    fun isValid(secret: String): Boolean =
+        secret.length in Protocol.MIN_UPDATE_SECRET..Protocol.MAX_UPDATE_SECRET && secret.all { it in ALPHABET }
+
+    /** A fresh random secret ([length] characters, from [random] — pass a SecureRandom). */
+    fun generate(random: java.util.Random, length: Int = 20): String {
+        require(length in Protocol.MIN_UPDATE_SECRET..Protocol.MAX_UPDATE_SECRET)
+        return buildString(length) { repeat(length) { append(ALPHABET[random.nextInt(ALPHABET.length)]) } }
+    }
 }
 
 /** ESP32 → phone frames (§3.2). */
@@ -95,6 +115,15 @@ sealed interface DeviceMessage {
         override fun encode(): ByteArray = DisplayCodec.encode(FrameType.DISPLAY_STATE, settings)
     }
 
+    /** §10.2: the answer to UPDATE_MODE; [ssid] is the updater's hotspot on READY. */
+    data class UpdateStatus(val code: Int, val ssid: String) : DeviceMessage {
+        /** Null for status codes this app does not know. */
+        val status: UpdateStatusCode? get() = UpdateStatusCode.fromWire(code)
+
+        override fun encode(): ByteArray =
+            FrameBuilder(FrameType.UPDATE_STATUS).u8(code).str(ssid, Protocol.MAX_SSID_BYTES).build()
+    }
+
     companion object {
         /**
          * Decodes one reassembled frame. Returns null for unknown frame types and for frames
@@ -108,6 +137,12 @@ sealed interface DeviceMessage {
                 FrameType.ART_STATUS -> if (reader.remaining >= 5) ArtStatus(reader.u32(), reader.u8()) else null
                 FrameType.SYNC_REQUEST -> SyncRequest
                 FrameType.DISPLAY_STATE -> DisplayCodec.decodePayload(reader)?.let(::DisplayState)
+                FrameType.UPDATE_STATUS -> if (reader.remaining >= 2) {
+                    val code = reader.u8()
+                    reader.strOrNull()?.let { UpdateStatus(code, it) }
+                } else {
+                    null
+                }
                 else -> null
             }
         }
@@ -132,6 +167,8 @@ object DeviceInfoCodec {
         val name = reader.strOrNull().orEmpty()
         // §9.1: optional trailing u16 after the name (absent on v1.0 firmware).
         val maxLyricsBytes = if (reader.remaining >= 2) reader.u16() else 0
+        // §10.1: optional trailing buildId after that (absent before v1.2).
+        val buildId = reader.strOrNull().orEmpty()
         return DeviceInfo(
             protocolVersion = version,
             artFormat = format,
@@ -145,12 +182,15 @@ object DeviceInfoCodec {
             supportsDisplaySettings = features and 0x04 != 0,
             supportsLyrics = features and 0x08 != 0 && maxLyricsBytes > 0,
             maxLyricsBytes = maxLyricsBytes,
+            supportsUpdateMode = features and 0x10 != 0,
+            buildId = buildId,
         )
     }
 
     fun encode(info: DeviceInfo): ByteArray {
         val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0) or
-            (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0)
+            (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0) or
+            (if (info.supportsUpdateMode) 0x10 else 0)
         // FrameBuilder always starts with a "type" byte: protocolVersion takes that slot.
         val builder = FrameBuilder(info.protocolVersion)
             .u8(info.artFormat.wire)
@@ -160,7 +200,9 @@ object DeviceInfoCodec {
             .u8(features)
             .u8(info.jpegQuality)
             .str(info.firmwareName)
-        if (info.maxLyricsBytes > 0) builder.u16(info.maxLyricsBytes.coerceAtMost(0xFFFF))
+        // §10.1: a buildId needs maxLyricsBytes (then always sent, 0 = none) in front of it.
+        if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty()) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))
+        if (info.buildId.isNotEmpty()) builder.str(info.buildId, Protocol.MAX_BUILD_ID_BYTES)
         return builder.build()
     }
 }

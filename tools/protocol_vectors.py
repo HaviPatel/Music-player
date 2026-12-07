@@ -73,6 +73,10 @@ def lyrics_lines(tid, first, lines):
 
 def lyrics_none(tid): return u8(0x52) + u32(tid)
 
+# v1.2 (§10): installs from the phone
+def update_mode(secret): return u8(0x60) + string(secret)
+def update_status(status, ssid): return u8(0x84) + u8(status) + string(ssid)
+
 def info(version, fmt, w, h, max_bytes, features, jpeg_q, name):
     return (u8(version) + u8(fmt) + u16(w) + u16(h) + u32(max_bytes) + u8(features)
             + u8(jpeg_q) + string(name))
@@ -135,6 +139,10 @@ def main():
                                               (17250, "Café ☕ 日本")]),
         "lyrics_lines_unsynced": lyrics_lines(tid, 0, [(0xFFFFFFFF, "Plain line")]),
         "lyrics_none": lyrics_none(tid),
+        # v1.2 additions (PROTOCOL.md §10)
+        "update_mode": update_mode("Zt8sQ2mN4vXc7LpA"),
+        "update_status_ready": update_status(0, "MusicLink-1A2B"),
+        "update_status_no_updater": update_status(1, ""),
     }
 
     # A full phone->device session at the minimum MTU (23): every frame in
@@ -158,6 +166,10 @@ def main():
         "frames": {k: hx(v) for k, v in frames.items()},
         "info_example": hx(info(1, 1, 240, 240, 32768, 0b11, 0, "MusicLink ESP32 1.0")),
         "info_example_v11": hx(info(1, 1, 220, 220, 24576, 0b1111, 0, "MusicLink C3 1.1") + u16(8192)),
+        "info_example_v12": hx(info(1, 1, 220, 220, 24576, 0b11111, 0, "MusicLink C3 1.2") + u16(8192)
+                               + string("nowplaying-c3@1.2.0+3f2a1b0")),
+        "info_example_v12_no_lyrics": hx(info(1, 1, 220, 220, 24576, 0b10011, 0, "MusicLink C3 1.2") + u16(0)
+                                         + string("nowplaying-c3@1.2.0+3f2a1b0")),
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],
         "packetize_mtu517_track": [hx(p) for p in packetize(frames["track"], 517, 5)[0]],
         "session_mtu23": {"frames": session_order, "packets": [hx(p) for p in session_packets]},

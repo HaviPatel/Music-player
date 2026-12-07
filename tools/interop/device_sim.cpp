@@ -14,6 +14,8 @@
 //   * v1.1 (§9): DISPLAY_STATE after HELLO and after every SET_DISPLAY (clamped, applied as
 //     is, like NowPlayingApp), lyrics kept in a real LyricsStore (--lyrics bytes), cleared on a
 //     TRACK for another track and on RESET
+//   * v1.2 (§10): UPDATE_MODE answered like MusicLink + NowPlayingC3 with an updater: a bad
+//     secret gets UPDATE_STATUS(BAD_SECRET) from the glue, a good one READY + hotspot "MusicLink-51AB"
 //
 // Line protocol (stdin -> stdout). Every command is answered by zero or more lines and a
 // final "." line, so the caller can run it in lock step:
@@ -38,6 +40,8 @@
 //   CRC <hex>               crc32                                       -> "K <8 hex>"
 //   EXTRAP <state> <pos> <rate> <receivedAt> <now> <duration>           -> "X <n>"
 //   INFO11 <fmt> <w> <h> <max> <features> <q> <namehex> <maxLyrics>     -> "I <hex>" (v1.1 INFO)
+//   INFO12 <fmt> <w> <h> <max> <features> <q> <namehex> <maxLyrics> <buildhex|->
+//                                                                       -> "I <hex>" (v1.2 INFO)
 //   LYRICS                  the device's lyrics store: "L <state> <synced> <count> <announced>
 //                           <trackId hex8>" then one "Y <startMs> <texthex>" per stored line
 //   LYRICSAT <posMs>        LyricsStore::lineAt                         -> "A <index>"
@@ -272,6 +276,15 @@ class Device final : public ReceiverListener {
     if (lyrics_.ready()) lyrics_.setNone(trackId);
   }
   const LyricsStore& lyrics() const { return lyrics_; }
+  // v1.2 §10, as MusicLink::Impl + NowPlayingC3 do it: a bad secret is answered at once by the
+  // glue (BAD_SECRET); a good one reaches the sketch, which (with an updater) answers READY.
+  void onUpdateMode(const UpdateModeFrame& u) override {
+    log(Json("update_mode").num("valid", u.valid ? 1 : 0).hex("secret", u.secret, strlen(u.secret)));
+    uint8_t f[kMaxUpdateStatusFrameSize];
+    const size_t n = encodeUpdateStatus(f, sizeof f, u.valid ? UpdateStatus::Ready : UpdateStatus::BadSecret,
+                                        u.valid ? "MusicLink-51AB" : "");
+    sendFrame(f, n, "UPDATE_STATUS", u.valid ? "sketch" : "glue");
+  }
   void onTrack(const TrackInfo& t) override {
     if (lyrics_.state() != LyricsStore::State::None && lyrics_.trackId() != t.id && lyrics_.clear()) {
       log(Json("lyrics_cleared").u32hex("trackId", t.id));  // §9.3: TRACK for another track
@@ -548,6 +561,27 @@ int main(int argc, char** argv) {
       uint8_t f[kMaxInfoSize];
       const size_t n = encodeInfo(f, sizeof f, info);
       out.push_back("I " + toHex(f, n));
+    } else if (t[0] == "INFO12" && t.size() == 10 && fromHex(t[7], bytes)) {
+      const std::string name(bytes.begin(), bytes.end());
+      Bytes buildBytes;
+      if (!fromHex(t[9], buildBytes)) {
+        out.push_back("E bad build id hex");
+      } else {
+        const std::string build(buildBytes.begin(), buildBytes.end());
+        DeviceInfo info;
+        info.artFormat = static_cast<ArtFormat>(strtoul(t[1].c_str(), nullptr, 10));
+        info.artWidth = static_cast<uint16_t>(strtoul(t[2].c_str(), nullptr, 10));
+        info.artHeight = static_cast<uint16_t>(strtoul(t[3].c_str(), nullptr, 10));
+        info.maxArtBytes = static_cast<uint32_t>(strtoul(t[4].c_str(), nullptr, 10));
+        info.features = static_cast<uint8_t>(strtoul(t[5].c_str(), nullptr, 10));
+        info.jpegQuality = static_cast<uint8_t>(strtoul(t[6].c_str(), nullptr, 10));
+        info.firmwareName = name.c_str();
+        info.maxLyricsBytes = static_cast<uint16_t>(strtoul(t[8].c_str(), nullptr, 10));
+        info.buildId = build.c_str();
+        uint8_t f[kMaxInfoSize];
+        const size_t n = encodeInfo(f, sizeof f, info);
+        out.push_back("I " + toHex(f, n));
+      }
     } else if (t[0] == "REPORT") {
       device.report();
     } else if (t[0] == "LYRICS") {

@@ -167,6 +167,8 @@ def decode_device_frame(f):
         return {"type": "ART_STATUS", "artId": u32(f, 1), "code": f[5]}
     if t == 0x82:
         return {"type": "SYNC_REQUEST"}
+    if t == 0x84 and len(f) >= 3 and len(f) >= 3 + f[2]:
+        return {"type": "UPDATE_STATUS", "code": f[1], "ssid": f[3:3 + f[2]].decode("utf-8", "replace")}
     return {"type": "unknown", "hex": f.hex()}
 
 
