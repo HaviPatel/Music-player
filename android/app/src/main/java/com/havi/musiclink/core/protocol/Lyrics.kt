@@ -1,0 +1,74 @@
+package com.havi.musiclink.core.protocol
+
+/** One lyric line; [startMs] is the line's start in the track, or [LyricLine.UNSYNCED]. */
+data class LyricLine(val startMs: Long, val text: String) {
+    companion object {
+        const val UNSYNCED = 0xFFFF_FFFFL
+    }
+}
+
+/** Lyrics for one track. Empty [lines] means "no lyrics" (sent as LYRICS_NONE). */
+data class TrackLyrics(val trackId: Long, val synced: Boolean, val lines: List<LyricLine>) {
+    val found: Boolean get() = lines.isNotEmpty()
+}
+
+/** LYRICS_BEGIN / LYRICS_LINES / LYRICS_NONE encoders (§9.3). */
+object LyricsFrames {
+    const val MAX_LINE_BYTES = 120
+    const val MAX_LINES = 400
+    private const val FLAG_SYNCED = 0x01
+    private const val LINES_HEADER_BYTES = 1 + 4 + 2 + 1
+    private const val MAX_LINES_PER_FRAME = 255
+
+    fun begin(trackId: Long, lineCount: Int, synced: Boolean): ByteArray =
+        FrameBuilder(FrameType.LYRICS_BEGIN).u32(trackId).u16(lineCount).u8(if (synced) FLAG_SYNCED else 0).build()
+
+    fun lines(trackId: Long, firstIndex: Int, lines: List<LyricLine>): ByteArray {
+        require(lines.size <= MAX_LINES_PER_FRAME)
+        val builder = FrameBuilder(FrameType.LYRICS_LINES, capacity = 64).u32(trackId).u16(firstIndex).u8(lines.size)
+        for (line in lines) builder.u32(line.startMs.clampU32()).str(line.text, MAX_LINE_BYTES)
+        return builder.build()
+    }
+
+    fun none(trackId: Long): ByteArray = FrameBuilder(FrameType.LYRICS_NONE).u32(trackId).build()
+
+    /**
+     * Every frame for [lyrics] on a device with [maxLyricsBytes]: LYRICS_BEGIN, then LYRICS_LINES
+     * frames each ≤ the 2048-byte frame limit; or a single LYRICS_NONE. Lines are truncated to
+     * 120 bytes (code-point boundary), at most 400 are sent, and lines are dropped from the end
+     * until the total text fits [maxLyricsBytes].
+     */
+    fun build(lyrics: TrackLyrics, maxLyricsBytes: Int): List<ByteArray> {
+        val fitted = fit(lyrics.lines, maxLyricsBytes)
+        if (fitted.isEmpty()) return listOf(none(lyrics.trackId))
+        val frames = ArrayList<ByteArray>()
+        frames += begin(lyrics.trackId, fitted.size, lyrics.synced)
+        var first = 0
+        while (first < fitted.size) {
+            var size = LINES_HEADER_BYTES
+            var end = first
+            while (end < fitted.size && end - first < MAX_LINES_PER_FRAME) {
+                val lineBytes = 4 + 1 + fitted[end].second
+                if (size + lineBytes > Protocol.MAX_FRAME_BYTES) break
+                size += lineBytes
+                end++
+            }
+            frames += lines(lyrics.trackId, first, fitted.subList(first, end).map { it.first })
+            first = end
+        }
+        return frames
+    }
+
+    /** Lines to send with their encoded text sizes. */
+    private fun fit(lines: List<LyricLine>, maxLyricsBytes: Int): List<Pair<LyricLine, Int>> {
+        val out = ArrayList<Pair<LyricLine, Int>>()
+        var total = 0
+        for (line in lines.take(MAX_LINES)) {
+            val bytes = Utf8.truncate(Utf8.withoutNul(line.text), MAX_LINE_BYTES).size
+            if (total + bytes > maxLyricsBytes) break
+            total += bytes
+            out += line to bytes
+        }
+        return out
+    }
+}
