@@ -5,9 +5,10 @@ package com.havi.musiclink.core.protocol
  * coroutine context.
  *
  * Instead of a FIFO it keeps one slot per kind of message, which gives the spec's rules for free:
- * - **priority**: HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, then lyrics and
- *   artwork: a transfer that hasn't started goes first (§9.3 "TRACK, PLAYBACK, artwork, then
- *   lyrics"), but once its ART_BEGIN is out, lyrics frames overtake its chunks (control > lyrics > art);
+ * - **priority**: HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, show settings (SHOW_DELETE,
+ *   SET_SCREENSAVER), ART_CLEAR, then lyrics and artwork: a transfer that hasn't started goes first (§9.3
+ *   "TRACK, PLAYBACK, artwork, then lyrics"), but once its ART_BEGIN is out, lyrics frames overtake its
+ *   chunks (control > lyrics > art); a show transfer (§11) only gets the link when nothing else wants it;
  * - **coalescing**: only the newest pending TRACK, PLAYBACK and SET_DISPLAY exist, and only one
  *   track's lyrics;
  * - **supersession**: a new artwork job drops the unsent remainder of the old one.
@@ -18,9 +19,12 @@ class LinkScheduler(
     /** Builds the PLAYBACK frame when it is actually sent (live position); null skips it. */
     private val playbackFrame: () -> ByteArray?,
 ) {
-    enum class Kind { HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS }
+    enum class Kind {
+        HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, SHOW_CONTROL, ART_CLEAR, ART_BEGIN, ART_CHUNK,
+        ART_END, LYRICS, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
+    }
 
-    class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null)
+    class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null, val show: ShowTransfer? = null)
 
     private var hello: ByteArray? = null
     private var updateMode: ByteArray? = null
@@ -31,13 +35,35 @@ class LinkScheduler(
     private var transfer: ArtTransfer? = null
     private var setDisplay: ByteArray? = null
     private val lyrics = ArrayDeque<ByteArray>()
+    private val showControl = ArrayDeque<ByteArray>()
+    private var show: ShowTransfer? = null
 
     /** The artwork transfer that still has frames to send, if any. */
     val activeTransfer: ArtTransfer? get() = transfer
 
+    /** The show transfer that still has frames to send (maybe waiting for the device), if any. */
+    val activeShow: ShowTransfer? get() = show
+
     val isIdle: Boolean
         get() = hello == null && updateMode == null && sessionClear == null && track == null && !playbackPending &&
-            artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty()
+            artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && showControl.isEmpty() &&
+            show == null
+
+    /** SHOW_DELETE / SET_SCREENSAVER, in order (small; they are never coalesced). */
+    fun queueShowControl(frame: ByteArray) {
+        showControl.addLast(frame)
+    }
+
+    /** A new show transfer replaces one that hasn't finished sending (the device aborts that one). */
+    fun queueShowTransfer(newShow: ShowTransfer) {
+        show = newShow
+    }
+
+    fun cancelShow(): ShowTransfer? {
+        val dropped = show
+        show = null
+        return dropped
+    }
 
     fun queueHello(frame: ByteArray) {
         hello = frame
@@ -110,6 +136,8 @@ class LinkScheduler(
         transfer = null
         setDisplay = null
         lyrics.clear()
+        showControl.clear()
+        show = null
     }
 
     fun next(): Outgoing? {
@@ -137,6 +165,7 @@ class LinkScheduler(
             setDisplay = null
             return Outgoing(Kind.SET_DISPLAY, it)
         }
+        showControl.removeFirstOrNull()?.let { return Outgoing(Kind.SHOW_CONTROL, it) }
         artClear?.let {
             artClear = null
             return Outgoing(Kind.ART_CLEAR, it)
@@ -148,6 +177,11 @@ class LinkScheduler(
         transfer?.let { current ->
             val outgoing = current.nextFrame()
             if (current.isComplete) transfer = null
+            return outgoing
+        }
+        show?.let { current ->
+            val outgoing = current.nextFrame() ?: return null // waiting for READY / PROGRESS
+            if (current.isComplete) show = null
             return outgoing
         }
         return null

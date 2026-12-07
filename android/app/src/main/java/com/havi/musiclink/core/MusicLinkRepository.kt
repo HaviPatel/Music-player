@@ -29,6 +29,7 @@ import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
+import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
@@ -124,6 +125,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
     override val library: StateFlow<LibraryState> = libraryManager.state
     override val install: StateFlow<InstallState> = libraryManager.install
+    override val deviceShows: StateFlow<DeviceShows?> = engine.shows
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
 
     /**
@@ -242,6 +244,10 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun dismissInstall() = libraryManager.dismissInstall()
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = libraryManager.knowsHotspot(device)
+
+    override fun deleteShow(showId: String) = engine.deleteShow(showId)
+
+    override fun setScreensaver(showId: String, delaySec: Int) = engine.setScreensaver(showId, delaySec)
 
     override fun checkAppUpdate() = appUpdater.check()
 

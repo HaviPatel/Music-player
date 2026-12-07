@@ -14,6 +14,8 @@ import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.ShowEntry
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryItem
@@ -49,6 +51,7 @@ class FakeMusicLink(
     lyrics: LyricsStatus = LyricsStatus.SYNCED,
     library: LibraryState = sampleLibrary(),
     install: InstallState = InstallState.Idle,
+    deviceShows: DeviceShows? = sampleShows(),
     appUpdate: AppUpdateState = AppUpdateState.UpToDate(System.currentTimeMillis()),
 ) : MusicLinkFacade {
 
@@ -63,6 +66,7 @@ class FakeMusicLink(
     private val lyricsState = MutableStateFlow(lyrics)
     private val libraryState = MutableStateFlow(library)
     private val installState = MutableStateFlow(install)
+    private val showsState = MutableStateFlow(deviceShows)
     private val appUpdateState = MutableStateFlow(appUpdate)
 
     override val nowPlaying: StateFlow<NowPlaying?> = nowPlayingState.asStateFlow()
@@ -76,6 +80,7 @@ class FakeMusicLink(
     override val lyrics: StateFlow<LyricsStatus> = lyricsState.asStateFlow()
     override val library: StateFlow<LibraryState> = libraryState.asStateFlow()
     override val install: StateFlow<InstallState> = installState.asStateFlow()
+    override val deviceShows: StateFlow<DeviceShows?> = showsState.asStateFlow()
     override val appUpdate: StateFlow<AppUpdateState> = appUpdateState.asStateFlow()
 
     override fun refreshPermissions() = Unit
@@ -158,6 +163,16 @@ class FakeMusicLink(
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = true
 
+    override fun deleteShow(showId: String) {
+        showsState.update { s ->
+            s?.copy(items = s.items.filterNot { it.id == showId }, screensaver = if (s.screensaver == showId) "" else s.screensaver)
+        }
+    }
+
+    override fun setScreensaver(showId: String, delaySec: Int) {
+        showsState.update { s -> s?.copy(screensaver = showId, delaySec = if (delaySec > 0) delaySec else s.delaySec) }
+    }
+
     override fun checkAppUpdate() {
         appUpdateState.value = AppUpdateState.UpToDate(System.currentTimeMillis())
     }
@@ -182,6 +197,7 @@ class FakeMusicLink(
             maxLyricsBytes = 6_144,
             supportsUpdateMode = true,
             buildId = "nowplaying-c3@1.1.0+5e1d2c4",
+            supportsShows = true,
         )
 
         val SampleLibraryItem = LibraryItem(
@@ -200,8 +216,32 @@ class FakeMusicLink(
             preview = "nowplaying-c3.png",
         )
 
+        val SampleShowItem = LibraryItem(
+            id = "xm5",
+            kind = LibraryItem.KIND_SHOW,
+            name = "XM5",
+            summary = "Black over-ear headphones turning slowly on black.",
+            version = "1.0.0",
+            build = "xm5@1.0.0+3f2a1b0",
+            board = "",
+            boardName = "",
+            file = "xm5.show",
+            size = 150_424,
+            md5 = "0123456789abcdef0123456789abcdef",
+            sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            preview = "xm5.webp",
+        )
+
+        fun sampleShows(): DeviceShows = DeviceShows(
+            freeBytes = 1_282_048,
+            totalBytes = 1_433_600,
+            screensaver = "xm5",
+            delaySec = 60,
+            items = listOf(ShowEntry("xm5", "xm5@1.0.0+3f2a1b0", 150_424)),
+        )
+
         fun sampleLibrary(): LibraryState = LibraryState(
-            items = listOf(SampleLibraryItem),
+            items = listOf(SampleLibraryItem, SampleShowItem),
             commit = "3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a",
             builtAt = "2026-12-07T04:11:19Z",
             checkedAt = System.currentTimeMillis() - 5 * 60_000,

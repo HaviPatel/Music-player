@@ -2,6 +2,7 @@ package com.havi.musiclink.core.protocol
 
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplaySettings
 
 /** Encoders for every phone → ESP32 frame (§3.1). u32 arguments use their low 32 bits. */
@@ -124,6 +125,19 @@ sealed interface DeviceMessage {
             FrameBuilder(FrameType.UPDATE_STATUS).u8(code).str(ssid, Protocol.MAX_SSID_BYTES).build()
     }
 
+    /** §11.2: how a show transfer is going; [received] = bytes stored so far. */
+    data class ShowStatus(val code: Int, val received: Long, val showId: String) : DeviceMessage {
+        val status: ShowStatusCode? get() = ShowStatusCode.fromWire(code)
+
+        override fun encode(): ByteArray =
+            FrameBuilder(FrameType.SHOW_STATUS).u8(code).u32(received).str(showId, Protocol.MAX_SHOW_ID_BYTES).build()
+    }
+
+    /** §11.2: the shows the device keeps, its space and the screensaver. */
+    data class Shows(val shows: DeviceShows) : DeviceMessage {
+        override fun encode(): ByteArray = ShowFrames.encodeShows(shows)
+    }
+
     companion object {
         /**
          * Decodes one reassembled frame. Returns null for unknown frame types and for frames
@@ -143,6 +157,14 @@ sealed interface DeviceMessage {
                 } else {
                     null
                 }
+                FrameType.SHOW_STATUS -> if (reader.remaining >= 6) {
+                    val code = reader.u8()
+                    val received = reader.u32()
+                    reader.strOrNull()?.let { ShowStatus(code, received, it) }
+                } else {
+                    null
+                }
+                FrameType.SHOWS -> ShowFrames.decodeShows(reader)?.let(::Shows)
                 else -> null
             }
         }
@@ -187,13 +209,14 @@ object DeviceInfoCodec {
             maxLyricsBytes = maxLyricsBytes,
             supportsUpdateMode = features and 0x10 != 0,
             buildId = buildId,
+            supportsShows = features and 0x20 != 0,
         )
     }
 
     fun encode(info: DeviceInfo): ByteArray {
         val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0) or
             (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0) or
-            (if (info.supportsUpdateMode) 0x10 else 0)
+            (if (info.supportsUpdateMode) 0x10 else 0) or (if (info.supportsShows) 0x20 else 0)
         // FrameBuilder always starts with a "type" byte: protocolVersion takes that slot.
         val builder = FrameBuilder(info.protocolVersion)
             .u8(info.artFormat.wire)

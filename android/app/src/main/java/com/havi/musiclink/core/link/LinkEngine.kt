@@ -11,6 +11,7 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.ArtQuality
+import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PlaybackStatus
@@ -30,9 +31,13 @@ import com.havi.musiclink.core.protocol.PlayState
 import com.havi.musiclink.core.protocol.PlaybackSync
 import com.havi.musiclink.core.protocol.PlaybackWire
 import com.havi.musiclink.core.protocol.Protocol
+import com.havi.musiclink.core.protocol.ShowFrames
+import com.havi.musiclink.core.protocol.ShowStatusCode
+import com.havi.musiclink.core.protocol.ShowTransfer
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
 import com.havi.musiclink.core.protocol.UpdateStatusCode
+import com.havi.musiclink.core.protocol.Crc32
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -136,6 +141,76 @@ internal class LinkEngine(
         }
     }
 
+    // ---- v1.3 shows (§11) ----------------------------------------------------------------------
+
+    private val _shows = MutableStateFlow<DeviceShows?>(null)
+
+    /** The shows on the connected display (its last SHOWS); null without a session that supports them. */
+    val shows: StateFlow<DeviceShows?> = _shows.asStateFlow()
+
+    /** How a show install ended. */
+    sealed interface ShowResult {
+        data object Done : ShowResult
+
+        /** The display answered [code] (a [ShowStatusCode] other than DONE). */
+        data class Refused(val code: Int) : ShowResult {
+            val status: ShowStatusCode? get() = ShowStatusCode.fromWire(code)
+        }
+
+        data object NotSupported : ShowResult
+
+        /** No READY / PROGRESS / DONE in time. */
+        data object NoAnswer : ShowResult
+
+        /** The connection dropped (or there was none). */
+        data object LinkLost : ShowResult
+    }
+
+    private class ShowInstall(
+        val showId: String,
+        val build: String,
+        val data: ByteArray,
+        val onProgress: (Float) -> Unit,
+    ) {
+        val started = CompletableDeferred<Unit>()
+        val result = CompletableDeferred<ShowResult>()
+    }
+
+    private sealed interface ShowCommand {
+        class Install(val install: ShowInstall) : ShowCommand
+        class Delete(val showId: String) : ShowCommand
+        class Screensaver(val showId: String, val delaySec: Int) : ShowCommand
+    }
+
+    private val showCommands = Channel<ShowCommand>(Channel.UNLIMITED)
+
+    /**
+     * Sends a show to the connected display (SHOW_BEGIN … SHOW_END, §11.2). [onProgress] gets the
+     * share the display has stored (0..1, from the link thread). Thread-safe; cancelling stops it
+     * (the display drops the unfinished copy and keeps the old one).
+     */
+    suspend fun installShow(showId: String, build: String, data: ByteArray, onProgress: (Float) -> Unit): ShowResult {
+        val install = ShowInstall(showId, build, data, onProgress)
+        showCommands.trySend(ShowCommand.Install(install))
+        try {
+            // Picked up by a session at once, or there is none.
+            withTimeoutOrNull(SHOW_START_TIMEOUT_MS) { install.started.await() } ?: return ShowResult.LinkLost
+            return install.result.await()
+        } finally {
+            install.result.complete(ShowResult.LinkLost) // (a session still holding it then lets it go)
+        }
+    }
+
+    /** SHOW_DELETE: the display answers with SHOWS (see [shows]). No-op without a session. */
+    fun deleteShow(showId: String) {
+        showCommands.trySend(ShowCommand.Delete(showId))
+    }
+
+    /** SET_SCREENSAVER ([showId] "" = none, [delaySec] 0 = keep). The display answers with SHOWS. */
+    fun setScreensaver(showId: String, delaySec: Int = 0) {
+        showCommands.trySend(ShowCommand.Screensaver(showId, delaySec))
+    }
+
     /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
     suspend fun runSession(transport: LinkTransport, setup: LinkSetup): String {
         // A resync asked for while disconnected is covered by the full sync below: drain it.
@@ -146,6 +221,10 @@ internal class LinkEngine(
         while (true) {
             val stale = updateRequests.tryReceive().getOrNull() ?: break
             stale.reply.complete(null)
+        }
+        while (true) {
+            val stale = showCommands.tryReceive().getOrNull() ?: break
+            if (stale is ShowCommand.Install) stale.install.result.complete(ShowResult.LinkLost)
         }
         _stats.value = LinkStats(
             mtu = setup.mtu,
@@ -161,9 +240,15 @@ internal class LinkEngine(
             }
         } finally {
             _display.value = null
+            _shows.value = null
+            showInFlight?.result?.complete(ShowResult.LinkLost)
+            showInFlight = null
             _stats.update { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
         }
     }
+
+    /** The show install the current session is sending (link thread only). */
+    private var showInFlight: ShowInstall? = null
 
     private data class ArtInput(val trackId: Long, val source: Bitmap?, val send: Boolean, val quality: ArtQuality)
 
@@ -181,6 +266,7 @@ internal class LinkEngine(
         private val scope: CoroutineScope,
     ) {
         private val info = setup.info
+        private val mtu = setup.mtu
 
         /** False for devices that want no artwork, or whose INFO asks for implausible sizes. */
         private val artworkEnabled = ArtMath.artworkSupported(info)
@@ -219,6 +305,11 @@ internal class LinkEngine(
         /** UPDATE_MODE sent, UPDATE_STATUS not yet received (§10). */
         private var pendingUpdate: CompletableDeferred<UpdateModeReply?>? = null
 
+        /** §11: the transfer of [showInFlight]; [showStatuses] counts the display's answers about it. */
+        private var showTransfer: ShowTransfer? = null
+        private var showStatuses = 0L
+        private var showWatchdog: Job? = null
+
         private var unflushedBytes = 0L
         private var unflushedPackets = 0L
         private var lastStatsFlush = 0L
@@ -253,6 +344,7 @@ internal class LinkEngine(
             }
             if (info.supportsDisplaySettings) scope.launch { sendDisplayEdits() }
             scope.launch { sendUpdateRequests() }
+            scope.launch { handleShowCommands() }
             scope.launch {
                 settings.map { it.sendArtwork to it.artQuality }.distinctUntilChanged().collect { updateArt() }
             }
@@ -382,6 +474,112 @@ internal class LinkEngine(
             log.i(TAG, "Device answered ${message.status ?: "status ${message.code}"}${if (message.ssid.isEmpty()) "" else " (hotspot ${message.ssid})"}")
             pendingUpdate?.complete(UpdateModeReply(message.code, message.ssid))
             pendingUpdate = null
+        }
+
+        /** §11: show installs, deletes and the screensaver setting, as they are asked for. */
+        private suspend fun handleShowCommands() {
+            for (command in showCommands) {
+                when (command) {
+                    is ShowCommand.Install -> startShow(command.install)
+                    is ShowCommand.Delete -> if (info.supportsShows) {
+                        log.i(TAG, "Deleting show ${command.showId}")
+                        scheduler.queueShowControl(ShowFrames.delete(command.showId))
+                        wake()
+                    }
+                    is ShowCommand.Screensaver -> if (info.supportsShows) {
+                        log.i(TAG, "Screensaver: ${command.showId.ifEmpty { "none" }}")
+                        scheduler.queueShowControl(ShowFrames.setScreensaver(command.showId, command.delaySec))
+                        wake()
+                    }
+                }
+            }
+        }
+
+        private fun startShow(install: ShowInstall) {
+            install.started.complete(Unit)
+            if (!info.supportsShows) {
+                log.w(TAG, "This device doesn't keep shows")
+                install.result.complete(ShowResult.NotSupported)
+                return
+            }
+            if (install.result.isCompleted) return // the caller stopped waiting
+            showInFlight?.result?.complete(ShowResult.Refused(ShowStatusCode.ABORTED.wire)) // superseded
+            val transfer = ShowTransfer(
+                showId = install.showId,
+                build = install.build,
+                data = install.data,
+                crc32 = Crc32.of(install.data),
+                chunkSize = ShowFrames.chunkDataSize(mtu),
+            )
+            showInFlight = install
+            showTransfer = transfer
+            scheduler.queueShowTransfer(transfer)
+            log.i(TAG, "Show ${install.showId}: ${install.data.size} B in ${transfer.chunkSize} B chunks")
+            wake()
+            // No READY / PROGRESS / DONE for SHOW_STATUS_TIMEOUT_MS: the transfer has stopped (§11.2).
+            showWatchdog?.cancel()
+            showWatchdog = scope.launch {
+                while (showInFlight === install) {
+                    val seen = showStatuses
+                    delay(Protocol.SHOW_STATUS_TIMEOUT_MS)
+                    if (showInFlight === install && showStatuses == seen) {
+                        log.w(TAG, "No word from the display about show ${install.showId}")
+                        endShow(ShowResult.NoAnswer)
+                    }
+                }
+            }
+        }
+
+        private fun handleShowStatus(message: DeviceMessage.ShowStatus) {
+            val install = showInFlight
+            val transfer = showTransfer
+            if (install == null || transfer == null || message.showId != install.showId) {
+                log.d(TAG, "SHOW_STATUS ${ShowStatusCode.label(message.code)} for ${message.showId} (not ours)")
+                return
+            }
+            if (install.result.isCompleted) { // the caller gave up (cancelled): stop sending
+                endShow(null)
+                return
+            }
+            showStatuses++
+            when (message.status) {
+                ShowStatusCode.READY -> {
+                    transfer.onReady()
+                    wake()
+                }
+                ShowStatusCode.PROGRESS -> {
+                    transfer.onProgress(message.received)
+                    install.onProgress(transfer.progress)
+                    wake()
+                }
+                ShowStatusCode.DONE -> {
+                    log.i(TAG, "Show ${install.showId} installed (${message.received} B)")
+                    install.onProgress(1f)
+                    endShow(ShowResult.Done)
+                }
+                else -> {
+                    log.w(TAG, "Display stopped show ${install.showId}: ${ShowStatusCode.label(message.code)}")
+                    endShow(ShowResult.Refused(message.code))
+                }
+            }
+        }
+
+        /**
+         * The current show transfer is over: stop sending what's left and report [result] (null:
+         * the caller stopped waiting). A transfer the display may still be in the middle of gets an
+         * early SHOW_END, which it answers BAD_DATA and drops (it keeps its old copy).
+         */
+        private fun endShow(result: ShowResult?) {
+            val transfer = showTransfer
+            if (scheduler.activeShow === transfer) scheduler.cancelShow()
+            val displayStillOnIt = result == null || result == ShowResult.NoAnswer
+            if (transfer != null && transfer.isStarted && !transfer.isComplete && displayStillOnIt) {
+                scheduler.queueShowControl(ShowFrames.end())
+                wake()
+            }
+            result?.let { showInFlight?.result?.complete(it) }
+            showInFlight = null
+            showTransfer = null
         }
 
         /**
@@ -532,7 +730,7 @@ internal class LinkEngine(
             while (true) {
                 val out = scheduler.next()
                 if (out == null) {
-                    if (scheduler.activeTransfer == null) transport.setHighThroughput(false)
+                    if (scheduler.activeTransfer == null && scheduler.activeShow == null) transport.setHighThroughput(false)
                     flushStats(force = true)
                     wakeups.receive()
                     continue
@@ -541,7 +739,11 @@ internal class LinkEngine(
                     log.i(TAG, "Install stopped waiting: not sending its update request")
                     continue
                 }
-                if (out.kind == LinkScheduler.Kind.ART_BEGIN) {
+                if (out.kind == LinkScheduler.Kind.SHOW_BEGIN && showInFlight?.result?.isCompleted != false) {
+                    endShow(null) // cancelled before it went out
+                    continue
+                }
+                if (out.kind == LinkScheduler.Kind.ART_BEGIN || out.kind == LinkScheduler.Kind.SHOW_BEGIN) {
                     transport.setHighThroughput(true)
                     inFlight?.takeIf { it.transfer === out.transfer }?.beganAt = SystemClock.elapsedRealtime()
                 }
@@ -584,6 +786,8 @@ internal class LinkEngine(
                     is DeviceMessage.ArtStatus -> handleArtStatus(message)
                     is DeviceMessage.DisplayState -> handleDisplayState(message.settings)
                     is DeviceMessage.UpdateStatus -> handleUpdateStatus(message)
+                    is DeviceMessage.ShowStatus -> handleShowStatus(message)
+                    is DeviceMessage.Shows -> if (info.supportsShows) _shows.value = message.shows
                     DeviceMessage.SyncRequest -> {
                         log.i(TAG, "Device requested a full sync")
                         fullSync(forgetDeliveredArt = true)
@@ -649,6 +853,7 @@ internal class LinkEngine(
                     scheduler.queuePlayback()
                     wake()
                 }
+                if (showInFlight?.result?.isCompleted == true) endShow(null) // the caller stopped waiting (cancelled)
                 val flight = inFlight
                 if (flight != null && flight.awaitingStatusTooLong(now)) {
                     inFlight = null
@@ -679,6 +884,7 @@ internal class LinkEngine(
         const val DISPLAY_SEND_INTERVAL_MS = 100L
         const val DISPLAY_ECHO_TIMEOUT_MS = 2_000L
         const val UPDATE_REPLY_TIMEOUT_MS = 8_000L
+        const val SHOW_START_TIMEOUT_MS = 5_000L
 
         /** Marker for "lyrics are off: LYRICS_NONE was queued". */
         val LYRICS_OFF = Any()

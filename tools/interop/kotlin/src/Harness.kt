@@ -112,6 +112,8 @@ internal fun messageJson(m: DeviceMessage): Map<String, Any?> = when (m) {
     DeviceMessage.SyncRequest -> mapOf("type" to "SYNC_REQUEST")
     is DeviceMessage.DisplayState -> mapOf("type" to "DISPLAY_STATE")
     is DeviceMessage.UpdateStatus -> mapOf("type" to "UPDATE_STATUS", "code" to m.code, "ssid" to m.ssid)
+    is DeviceMessage.ShowStatus -> mapOf("type" to "SHOW_STATUS", "code" to m.code, "received" to m.received, "id" to m.showId)
+    is DeviceMessage.Shows -> mapOf("type" to "SHOWS", "count" to m.shows.items.size, "screensaver" to m.shows.screensaver)
 }
 
 // ---------------------------------------------------------------------------------------------

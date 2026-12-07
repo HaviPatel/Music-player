@@ -120,7 +120,7 @@ python3 -B "$HERE/kotlin/extract_decls.py" "$APP/art/ArtEncoder.kt" "$GEN/Artwor
 
 KT_SOURCES=(
   "$APP"/protocol/*.kt
-  "$APP/model/DeviceInfo.kt" "$APP/model/Models.kt"
+  "$APP/model/DeviceInfo.kt" "$APP/model/Models.kt" "$APP/model/Library.kt"
   "$APP/CoreLog.kt"
   "$APP/link/LinkEngine.kt"
   "$GEN/LinkTransport.kt" "$GEN/ArtworkEncoder.kt"

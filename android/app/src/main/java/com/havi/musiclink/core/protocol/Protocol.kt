@@ -43,6 +43,16 @@ object Protocol {
     const val MAX_BUILD_ID_BYTES = 63
     const val MAX_SSID_BYTES = 32
 
+    // v1.3 §11: shows
+    const val MAX_SHOW_ID_BYTES = 31
+    const val MAX_SHOW_BUILD_BYTES = 63
+
+    /** File bytes the phone may send past the device's last PROGRESS. */
+    const val SHOW_WINDOW = 4096
+
+    /** No READY / PROGRESS / DONE for this long: the transfer has stopped. */
+    const val SHOW_STATUS_TIMEOUT_MS = 10_000L
+
     const val PLAYBACK_HEARTBEAT_MS = 5_000L
     const val MTU_REQUEST_TIMEOUT_MS = 2_000L
 
@@ -72,12 +82,21 @@ object FrameType {
     // v1.2 (§10)
     const val UPDATE_MODE = 0x60
 
+    // v1.3 (§11)
+    const val SHOW_BEGIN = 0x70
+    const val SHOW_CHUNK = 0x71
+    const val SHOW_END = 0x72
+    const val SHOW_DELETE = 0x73
+    const val SET_SCREENSAVER = 0x74
+
     // ESP32 → phone
     const val COMMAND = 0x80
     const val ART_STATUS = 0x81
     const val SYNC_REQUEST = 0x82
     const val DISPLAY_STATE = 0x83
     const val UPDATE_STATUS = 0x84
+    const val SHOW_STATUS = 0x85
+    const val SHOWS = 0x86
 }
 
 /** PLAYBACK.state values. */

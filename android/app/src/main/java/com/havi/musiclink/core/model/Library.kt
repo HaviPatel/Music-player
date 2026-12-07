@@ -3,12 +3,13 @@ package com.havi.musiclink.core.model
 // Pure Kotlin (no android.* imports): shared with the library package and its JVM tests.
 
 /**
- * One thing the Library offers: a program built for one board by GitHub Actions
- * (firmware/library, published as the release "library").
+ * One thing the Library offers: a program built for one board, or a show (an animation the
+ * display plays as its screensaver), made by GitHub Actions (firmware/library, published as the
+ * release "library").
  */
 data class LibraryItem(
     val id: String,
-    /** "program" (a whole firmware); more kinds later. */
+    /** [KIND_PROGRAM] (a whole firmware, over Wi-Fi) or [KIND_SHOW] (over Bluetooth). */
     val kind: String,
     val name: String,
     val summary: String,
@@ -24,7 +25,31 @@ data class LibraryItem(
     val sha256: String,
     /** File name of a picture of it on the screen, next to library.json; null if none. */
     val preview: String? = null,
-)
+) {
+    val isShow: Boolean get() = kind == KIND_SHOW
+
+    companion object {
+        const val KIND_PROGRAM = "program"
+        const val KIND_SHOW = "show"
+    }
+}
+
+/** One show on the display (SHOWS, PROTOCOL.md §11.2). */
+data class ShowEntry(val id: String, val build: String, val size: Long)
+
+/** The shows the display keeps (SHOWS, §11.2). */
+data class DeviceShows(
+    /** The largest show that fits next to the stored ones. */
+    val freeBytes: Long,
+    val totalBytes: Long,
+    /** The screensaver's show id, "" = none. */
+    val screensaver: String,
+    /** How long the music must be stopped before it starts. */
+    val delaySec: Int,
+    val items: List<ShowEntry>,
+) {
+    fun entry(id: String): ShowEntry? = items.firstOrNull { it.id == id }
+}
 
 /** The Library list as last downloaded (or remembered from the last download). */
 data class LibraryState(
@@ -52,7 +77,7 @@ enum class InstallStep {
     /** Joining the display's own Wi-Fi (Android asks the user once). */
     JOINING_WIFI,
 
-    /** Sending the program to the display (progress 0..1). */
+    /** Sending the program (or show) to the display (progress 0..1). */
     SENDING,
 
     /** The display restarts with the new program; waiting for it on Bluetooth. */
@@ -73,6 +98,9 @@ enum class InstallProblem {
     WIFI_NOT_JOINED,
     UPDATER_UNREACHABLE,
     TOO_BIG,
+
+    /** A show doesn't fit next to the ones already on the display. */
+    NO_ROOM,
     UPLOAD_FAILED,
     REJECTED,
     DIDNT_COME_BACK,
@@ -118,6 +146,12 @@ enum class InstallAction {
             if (deviceBuild == item.build) return INSTALLED
             val running = BuildId.from(deviceBuild)
             return if (running != null && running.id == item.id) UPDATE else INSTALL
+        }
+
+        /** A show: on the display in this build, in another one, or not at all. */
+        fun ofShow(item: LibraryItem, shows: DeviceShows?): InstallAction {
+            val entry = shows?.entry(item.id) ?: return INSTALL
+            return if (entry.build == item.build) INSTALLED else UPDATE
         }
     }
 }

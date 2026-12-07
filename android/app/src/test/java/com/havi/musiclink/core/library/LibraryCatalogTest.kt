@@ -1,7 +1,9 @@
 package com.havi.musiclink.core.library
 
 import com.havi.musiclink.core.model.BuildId
+import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.InstallAction
+import com.havi.musiclink.core.model.ShowEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,7 +61,7 @@ class LibraryCatalogTest {
         fun parse(vararg items: String) = LibraryCatalog.parse("""{"schema":1,"items":[${items.joinToString(",")}]}""")
         // each broken item on its own (a duplicate id must not be what hides it)
         listOf(
-            with("kind=\"kind\":\"show\""),
+            with("kind=\"kind\":\"widget\""),
             with("file=\"file\":\"../evil.bin\""),
             with("file=\"file\":\"dir/a.bin\""),
             with("md5=\"md5\":\"abc\""),
@@ -72,6 +74,27 @@ class LibraryCatalogTest {
         val catalog = parse(good, good)
         assertEquals(listOf("a"), catalog.items.map { it.id })
         assertNull(catalog.items.single().preview)
+    }
+
+    @Test
+    fun showsAreItemsToo() {
+        val show = """{"id":"xm5","kind":"show","name":"XM5","summary":"Headphones","version":"1.0.0",
+            "build":"xm5@1.0.0+28bf3c8","file":"xm5.show","size":150424,"md5":"${"0".repeat(32)}",
+            "sha256":"${"f".repeat(64)}","preview":"xm5.webp"}"""
+        val item = LibraryCatalog.parse("""{"schema":1,"items":[$show]}""").items.single()
+        assertTrue(item.isShow)
+        assertEquals("xm5.webp", item.preview)
+        assertEquals("", item.board)
+        // its id is the show's id on the display (a-z 0-9 -), and shows have their own size limit
+        for (bad in listOf(show.replace("\"id\":\"xm5\"", "\"id\":\"XM5\""), show.replace("150424", "3000000"))) {
+            assertEquals(bad, 0, LibraryCatalog.parse("""{"schema":1,"items":[$bad]}""").items.size)
+        }
+        // what the display has decides the button
+        val shows = DeviceShows(1, 2, "", 60, listOf(ShowEntry("xm5", "xm5@1.0.0+28bf3c8", 150_424)))
+        assertEquals(InstallAction.INSTALLED, InstallAction.ofShow(item, shows))
+        assertEquals(InstallAction.UPDATE, InstallAction.ofShow(item, shows.copy(items = listOf(ShowEntry("xm5", "xm5@0.9.0+1", 1)))))
+        assertEquals(InstallAction.INSTALL, InstallAction.ofShow(item, shows.copy(items = emptyList())))
+        assertEquals(InstallAction.INSTALL, InstallAction.ofShow(item, null))
     }
 
     @Test

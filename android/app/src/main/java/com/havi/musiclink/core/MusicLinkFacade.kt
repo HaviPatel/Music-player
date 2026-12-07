@@ -5,6 +5,7 @@ import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
@@ -46,6 +47,9 @@ interface MusicLinkFacade {
 
     /** The install in progress (or the last one's outcome until [dismissInstall]). */
     val install: StateFlow<InstallState>
+
+    /** The shows on the connected display and its screensaver (PROTOCOL.md §11); null if it keeps none. */
+    val deviceShows: StateFlow<DeviceShows?>
 
     /** Updates of this app from GitHub (Settings ▸ App Update). */
     val appUpdate: StateFlow<AppUpdateState>
@@ -99,6 +103,12 @@ interface MusicLinkFacade {
 
     /** True if this phone can reach [device]'s update-mode Wi-Fi (it installed something on it before). */
     fun knowsUpdateHotspot(device: BleDevice): Boolean
+
+    /** Removes show [showId] from the display. */
+    fun deleteShow(showId: String)
+
+    /** Makes [showId] the display's screensaver ("" = none); [delaySec] 0 keeps its delay. */
+    fun setScreensaver(showId: String, delaySec: Int = 0)
 
     /** Looks for a newer build of this app on GitHub. */
     fun checkAppUpdate()

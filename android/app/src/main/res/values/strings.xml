@@ -340,4 +340,30 @@
     <string name="library_problem_cancelled">Cancelled.</string>
     <string name="library_problem_internal">Something went wrong in the app. The display kept its old program; try again.</string>
     <string name="library_problem_detail">%1$s (%2$s)</string>
+    <!-- v1.3: screensavers (shows) -->
+    <string name="library_shows_header">Screensavers</string>
+    <string name="library_shows_footer_connect">Connect to your display to put screensavers on it.</string>
+    <string name="library_shows_footer_unsupported">The program on this display can’t keep screensavers yet. Update the Music player above first.</string>
+    <string name="library_show_meta">Version %1$s · %2$s · over Bluetooth</string>
+    <string name="library_step_sending_show">Sending to the display…</string>
+    <string name="library_use_as_screensaver">Use as Screensaver</string>
+    <string name="library_remove_from_display">Remove from Display</string>
+    <string name="library_remove">Remove</string>
+    <string name="library_remove_title">Remove %1$s?</string>
+    <string name="library_remove_message">It comes off the display. You can put it back from here any time.</string>
+    <string name="library_screensaver_header">Screensaver Starts</string>
+    <string name="library_screensaver_footer">When the music has been paused (or nothing has played) this long. Music, a button or a new song brings Now Playing back; after 10 minutes the screen dims as usual.</string>
+    <string name="library_screensaver_after_seconds">After %1$d seconds</string>
+    <plurals name="library_screensaver_after_minutes">
+        <item quantity="one">After %1$d minute</item>
+        <item quantity="other">After %1$d minutes</item>
+    </plurals>
+    <string name="library_done_show">%1$s is on your display. Turn on Use as Screensaver to play it when the music stops.</string>
+    <string name="library_done_show_saver">%1$s is your display’s screensaver now: it plays when the music has stopped for a while.</string>
+    <string name="library_problem_no_room">There isn’t enough room on the display. Remove a screensaver you don’t use, then try again.</string>
+    <string name="library_show_problem_too_big">This screensaver is too big for your display.</string>
+    <string name="library_show_problem_not_supported">The program on your display can’t keep screensavers yet. Update the Music player first, then try again.</string>
+    <string name="library_show_problem_interrupted">Sending was interrupted. The display kept what it had; try again.</string>
+    <string name="library_show_problem_rejected">The display couldn’t store it. It kept what it had.</string>
+    <string name="library_show_problem_no_answer">The display stopped answering. Keep it close and on, then try again.</string>
 </resources>

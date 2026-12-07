@@ -35,6 +35,8 @@ data class DeviceInfo(
     val supportsUpdateMode: Boolean = false,
     /** INFO trailing field (v1.2 §10.1): the exact program build, e.g. "nowplaying-c3@1.2.0+3f2a1b0"; "" = unknown. */
     val buildId: String = "",
+    /** INFO features bit5 (v1.3 §11): keeps shows (SHOW_*) and plays the screensaver. */
+    val supportsShows: Boolean = false,
 ) {
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0

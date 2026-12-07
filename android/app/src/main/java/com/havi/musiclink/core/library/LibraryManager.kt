@@ -13,6 +13,8 @@ import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.InstallStep
 import com.havi.musiclink.core.model.LibraryItem
 import com.havi.musiclink.core.model.LibraryState
+import com.havi.musiclink.core.protocol.ShowFile
+import com.havi.musiclink.core.protocol.ShowStatusCode
 import com.havi.musiclink.core.protocol.UpdateSecrets
 import com.havi.musiclink.core.protocol.UpdateStatusCode
 import kotlinx.coroutines.CancellationException
@@ -38,8 +40,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * The Library: the list of programs published on GitHub (the release "library", see
- * firmware/library) and installing one on the connected display (PROTOCOL.md §10):
+ * The Library: the list of programs and shows published on GitHub (the release "library", see
+ * firmware/library) and installing one on the connected display. A show (§11) goes over Bluetooth
+ * (download, check, SHOW_BEGIN … SHOW_END). A program (§10):
  *
  * 1. download the program from GitHub and check its SHA-256 / MD5;
  * 2. ask the display over Bluetooth to start its updater (UPDATE_MODE with this phone's secret
@@ -216,7 +219,7 @@ internal class LibraryManager(
             _install.value = InstallState.Running(item.id, step, progress)
         }
         try {
-            val result = installSteps(item, overWifi, ::step)
+            val result = if (item.isShow) showSteps(item, ::step) else installSteps(item, overWifi, ::step)
             _install.value = InstallState.Done(item.id, result)
             log.i(TAG, "Installed ${item.build}")
         } catch (e: Stop) {
@@ -340,6 +343,33 @@ internal class LibraryManager(
         return build
     }
 
+    /** A show: download it, check it, send it over Bluetooth. Returns its build; throws [Stop] otherwise. */
+    private suspend fun showSteps(item: LibraryItem, step: (InstallStep, Float?) -> Unit): String {
+        val connected = connection.value as? ConnectionState.Connected ?: throw Stop(InstallProblem.NOT_CONNECTED)
+        if (!connected.info.supportsShows) throw Stop(InstallProblem.NOT_SUPPORTED, connected.info.firmwareName)
+        step(InstallStep.DOWNLOADING, 0f)
+        val bytes = withContext(Dispatchers.IO) { program(item) { p -> step(InstallStep.DOWNLOADING, p) } }
+        if (ShowFile.parse(bytes) == null) throw Stop(InstallProblem.CORRUPT_DOWNLOAD, "not a show file")
+        engine.shows.value?.let { shows ->
+            if (shows.totalBytes > 0 && bytes.size > shows.totalBytes) throw Stop(InstallProblem.TOO_BIG)
+        }
+        val still = connection.value as? ConnectionState.Connected
+        if (still == null || still.device.address != connected.device.address) throw Stop(InstallProblem.NOT_CONNECTED)
+        step(InstallStep.SENDING, 0f)
+        return when (val result = engine.installShow(item.id, item.build, bytes) { p -> step(InstallStep.SENDING, p) }) {
+            LinkEngine.ShowResult.Done -> item.build
+            LinkEngine.ShowResult.NotSupported -> throw Stop(InstallProblem.NOT_SUPPORTED, connected.info.firmwareName)
+            LinkEngine.ShowResult.NoAnswer -> throw Stop(InstallProblem.NO_ANSWER)
+            LinkEngine.ShowResult.LinkLost -> throw Stop(InstallProblem.NOT_CONNECTED, "the connection dropped")
+            is LinkEngine.ShowResult.Refused -> throw when (result.status) {
+                ShowStatusCode.NO_SPACE -> Stop(InstallProblem.NO_ROOM)
+                ShowStatusCode.BAD_DATA -> Stop(InstallProblem.UPLOAD_FAILED, "it arrived damaged")
+                ShowStatusCode.ABORTED -> Stop(InstallProblem.UPLOAD_FAILED, "interrupted")
+                else -> Stop(InstallProblem.REJECTED, ShowStatusCode.label(result.code))
+            }
+        }
+    }
+
     /** GET /info, retried while the updater is still starting its web server. */
     private suspend fun updaterInfo(client: UpdaterClient): UpdaterClient.Info? {
         val until = System.currentTimeMillis() + INFO_RETRY_MS
@@ -356,7 +386,7 @@ internal class LibraryManager(
         }
     }
 
-    /** The program's bytes: from the cache if already downloaded, else from GitHub; both checked. */
+    /** The program's (or show's) bytes: from the cache if already downloaded, else from GitHub; both checked. */
     private fun program(item: LibraryItem, progress: (Float) -> Unit): ByteArray {
         val cached = File(cache, "${item.sha256}.bin")
         if (cached.isFile && cached.length() == item.size) {
