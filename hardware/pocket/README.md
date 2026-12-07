@@ -14,9 +14,16 @@ One design language, two builds:
 | Print (estimate) | about 18 min, 15 g | about 23 min, 18 g |
 
 **The design:**
-- **Body.** R5 corners, flat sides, a 1 mm round on the front edge and a soft 3 mm round on the
-  back edge, so it sits nicely in the hand. The back round is kept to 45° where it meets the bed,
-  so it prints without supports.
+- **Continuous curvature everywhere.** Every visible curve is a G3 blend: the plan corners, the
+  front and back edges, the window corners and the logo's squircle. A circular round jumps
+  straight from flat to full bend, and reflections kink there. A G3 blend's bend grows from zero,
+  peaks in the middle and eases back to zero, with no jump in the bend or in how fast it changes.
+  That's the "continuous corner" look of Apple's hardware and icons.
+  - The bend follows k(s) ∝ sin²(πs/L).
+  - Plan corners: tangent length 7.6 mm, which looks like an R5.
+  - Front edge: a 1.35 mm quarter turn into the top face.
+  - Back edge: a G3 blend into a short 45° chamfer at the bed, so it still prints without supports.
+- **Body.** Flat sides, soft corners, a rounded back that sits nicely in the hand.
 - **Faceplate.** It sits **flush inside a 1.5 mm frame**, like a phone's glass, resting on a
   hidden ledge with a 0.12 mm hairline reveal all round.
   - Ridges on its edge click into a groove in the frame.
@@ -30,6 +37,10 @@ One design language, two builds:
 - **Back.** An Apple Music style note mark, centred. The Screw build adds two screw heads that sit
   flush in recesses in the chin.
 - **USB-C.** A stadium-shaped opening on the north side.
+
+![Curvature along a corner: circular R5 vs the G3 corner](MusicLink_Pocket_Pro_curvature.png)
+
+![Zebra stripes on a mirror finish: before (circular rounds) and after (G3)](MusicLink_Pocket_Pro_zebra.png)
 
 ![Pocket Pro and Pocket Pro Screw](MusicLink_Pocket_Pro_family.png)
 

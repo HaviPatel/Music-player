@@ -23,7 +23,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   tray for the same stack, with the same USB-C/BOOT spots. It imports the laptop and v1 numbers.
   `generate_pocket_pro.py` is the finished design (it replaced v3, which the user rejected as
   unfinished). It makes Pro (76 × 42 × 18.3) and Pro Screw (76 × 48.4, a south chin).
-  - Body: R5 corners, 1 mm front round, 3 mm back round limited to 45° at the bed.
+  - Every visible curve is a continuous-curvature G3 blend (`g3_blend`, k ∝ sin², used via
+    `cc_rect`/`profile`): plan corners with tangent length 7.6, front edge 1.35, back edge into a
+    45° bed chamfer, window and logo squircle. Parts get `simplify(0.005)`, and solids added
+    inside reach 0.5 mm into the wall, so meshes stay watertight after vertex merging.
   - Faceplate: flush inside a 1.5 mm frame on a hidden ledge, 0.12 reveal, edge ridges clicking
     into a frame groove, and a release pin hole in the back.
   - Lanyard: two side-by-side 2.2 mm holes on the right side near the NE corner, joined by a

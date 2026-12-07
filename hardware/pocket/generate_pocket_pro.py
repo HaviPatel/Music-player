@@ -46,17 +46,23 @@ from generate_shell import box, cyl, rounded_rect, to_trimesh  # noqa: E402
 
 # ---------------- SETTINGS (mm) ----------------
 W, D_MAIN = 76.0, 42.0
-R = 5.0                 # plan corner radius
+# Every visible curve is a continuous-curvature (G3) blend: its bend grows smoothly from zero
+# where it leaves a flat, peaks in the middle and eases back to zero (curvature and its rate of
+# change both continuous), like Apple's continuous corners. A blend with tangent length E looks
+# about as big as a circular round of radius E / 1.53.
+CORNER_E = 7.6          # plan corners (looks like R5)
+CORNER_N = 40           # points per corner
 WALL = 1.5              # 3 lines
 FLOOR = 1.0             # 4 layers
 FACE_T = 2.0
 CLR_Z = 0.4             # under the battery (foam tape)
-R_TOP = 1.0             # round on the front edge of the frame
-R_BACK = 3.0            # round on the back edge (limited to 45 degrees near the bed)
+TOP_E = 1.35            # front edge of the frame: quarter-turn blend into the top face
+BACK_E, BACK_V = 2.0, 1.8   # back edge: blend from the side into a 45-degree chamfer whose
+                            # corner with the side is BACK_V above the bed (prints unsupported)
 REVEAL = 0.12           # faceplate to frame, each side
 LEDGE_W, LEDGE_T = 1.2, 0.8    # hidden ledge the faceplate rests on (45-degree underside)
 SNAP_H, GROOVE_D = 0.30, 0.30  # faceplate edge ridges / frame groove
-WIN_R, WIN_BEVEL = 1.2, 0.5
+WIN_E, WIN_BEVEL = 1.8, 0.5
 BTN_SHIFT = -1.0        # BOOT tab 1 mm further from the charging port than measured for v1/v2
 SLIT = 0.45             # pill tab outline
 DISH_D, DISH_DEPTH = 6.0, 0.3
@@ -83,34 +89,77 @@ SX0 = DX0 - (STACK_W - P.SCREEN_W) / 2
 SX1 = SX0 + STACK_W
 
 
-def rr(inset, depth, z0, z1, segs=SEG, dr=0.0):
-    """The plan outline (W x depth, corner R) inset by `inset`, extruded z0..z1. Cutters that
-    meet the walls use a different segment count, so their edges never land exactly on the
-    walls' edges (that would leave zero-length edges in the mesh); dr nudges their corner radius
-    for the same reason (it moves where the arcs start)."""
-    r = max(R - inset + dr, 0.2)
-    cs = CrossSection.square([W - 2 * inset - 2 * r, depth - 2 * inset - 2 * r]).translate([inset + r, inset + r])
-    cs = cs.offset(r, JoinType.Round, 2.0, segs)
+def g3_blend(turn, n):
+    """Unit-arc-length curve that turns `turn` radians with curvature k(s) ~ sin^2(pi s): zero
+    curvature and zero curvature change at both ends (G3 to the flats). Starts at the origin
+    heading +x, turns left. Returns (points, tangent length)."""
+    m = 4000
+    t = np.linspace(0.0, 1.0, m)
+    th = turn * (t - np.sin(2 * np.pi * t) / (2 * np.pi))
+    dt = 1.0 / (m - 1)
+    x = np.concatenate([[0.0], np.cumsum((np.cos(th[1:]) + np.cos(th[:-1])) * 0.5 * dt)])
+    y = np.concatenate([[0.0], np.cumsum((np.sin(th[1:]) + np.sin(th[:-1])) * 0.5 * dt)])
+    idx = np.linspace(0, m - 1, n).round().astype(int)
+    tangent = x[-1] - y[-1] * math.cos(turn) / math.sin(turn)   # start point to the virtual corner
+    return np.stack([x[idx], y[idx]], axis=1), tangent
+
+
+_QUARTER = {}
+
+
+def cc_rect_pts(x0, y0, x1, y1, e, n=CORNER_N):
+    """Rectangle with continuous-curvature (G3) corners of tangent length e, as polygon points
+    (counter-clockwise)."""
+    if n not in _QUARTER:
+        _QUARTER[n] = g3_blend(math.pi / 2, n)
+    unit, tl = _QUARTER[n]
+    c = unit * (e / tl)
+    pts = []
+    for vx, vy, ux, uy in ((x1, y0, 1, 0), (x1, y1, 0, 1), (x0, y1, -1, 0), (x0, y0, 0, -1)):
+        vxp, vyp = -uy, ux                       # outgoing direction (u turned 90 deg left)
+        sx, sy = vx - e * ux, vy - e * uy        # where the corner starts on the incoming edge
+        for a, b in c:
+            pts.append((sx + a * ux + b * vxp, sy + a * uy + b * vyp))
+    return pts
+
+
+def cc_rect(x0, y0, x1, y1, e, n=CORNER_N):
+    return CrossSection([cc_rect_pts(x0, y0, x1, y1, e, n)])
+
+
+def rr(inset, depth, z0, z1, n=CORNER_N, de=0.0):
+    """The plan outline (W x depth, continuous corners) inset by `inset`, extruded z0..z1.
+    Cutters that meet the walls use a different point count and a nudged corner size, so their
+    edges never land exactly on the walls' edges (that would leave zero-length mesh edges)."""
+    cs = cc_rect(0, 0, W, depth, CORNER_E + de, n)
+    if inset > 0:
+        cs = cs.offset(-inset, JoinType.Round, 2.0, SEG)
     return Manifold.extrude(cs, z1 - z0).translate([0, 0, z0])
 
 
+def profile():
+    """(z, inset) samples of the side profile, bed to top: a short 45-degree chamfer at the bed,
+    a G3 blend up into the vertical side, the side, and a G3 quarter-turn into the top face."""
+    pts45, t45 = g3_blend(math.pi / 4, 14)
+    pts90, t90 = g3_blend(math.pi / 2, 18)
+    zs, ds = [0.0], [BACK_V]                     # 45-degree chamfer meets the bed
+    k = BACK_E / t45
+    zb = BACK_V + BACK_E                         # blend starts here on the side (going down)
+    for a, b in pts45[::-1]:                     # local: a = down along the side, b = inward
+        zs.append(zb - a * k)
+        ds.append(b * k)
+    k = TOP_E / t90
+    zt = TOP - TOP_E
+    for a, b in pts90:                           # local: a = up along the side, b = inward
+        zs.append(zt + a * k)
+        ds.append(b * k)
+    return zs, ds
+
+
 def body(depth):
-    """Outer solid: flat sides, R_TOP round on the front edge, 45-degree-limited R_BACK round on
-    the back edge."""
-    zs, ds = [], []
-    s45 = math.sqrt(0.5)
-    z45 = R_BACK * (1 - s45)
-    zs += [0.0, z45]
-    ds += [2 * z45, z45]                                   # 45-degree start at the bed
-    for i in range(1, 9):                                  # circle from 45 deg up to vertical
-        a = math.radians(45 - 45 * i / 8)                  # angle below horizontal of the radius
-        zs.append(R_BACK - R_BACK * math.sin(a))
-        ds.append(R_BACK - R_BACK * math.cos(a))
-    for i in range(0, 9):                                  # front round
-        a = math.radians(90 * i / 8)
-        zs.append(TOP - R_TOP + R_TOP * math.sin(a))
-        ds.append(R_TOP - R_TOP * math.cos(a))
-    # the profile and the plan outline are both convex, so one hull of all the slices is exact
+    """Outer solid: continuous-curvature plan corners and edge blends. The profile and the plan
+    outline are both convex, so one hull of all the slices is exact."""
+    zs, ds = profile()
     return Manifold.batch_hull([rr(d, depth, z, z + 0.001) for z, d in zip(zs, ds)])
 
 
@@ -143,13 +192,8 @@ def trapezoid(u_face, depth, zc, half_base, half_top, side):
 def note_logo(cx, cy, size, mirror):
     """Apple-Music-style mark: a rounded-square outline with a beamed pair of eighth notes."""
     st = 0.85
-    rad = size * 0.24
-
-    def rrect(w, h, r):
-        return (CrossSection.square([w - 2 * r, h - 2 * r]).translate([-(w - 2 * r) / 2, -(h - 2 * r) / 2])
-                .offset(r, JoinType.Round, 2.0, SEG))
-
-    frame = rrect(size, size, rad) - rrect(size - 2 * st, size - 2 * st, rad - st)
+    outer = cc_rect(-size / 2, -size / 2, size / 2, size / 2, size * 0.34)   # app-icon squircle
+    frame = outer - outer.offset(-st, JoinType.Round, 2.0, SEG)
     u = size / 17.0
     head = CrossSection.circle(1.0, SEG).scale([1.45 * u, 1.05 * u]).rotate(-22)
     stem_w, stem_h = 0.95 * u, 7.6 * u
@@ -186,15 +230,18 @@ def build(screw):
     cav = Manifold.batch_hull([rr(WALL + 0.5, depth, FLOOR, FLOOR + 0.01), rr(WALL, depth, FLOOR + 0.5, TOP + 1)])
     tray = outer - cav
     inside = rr(WALL, depth, FLOOR - 0.05, ZF)
+    # solids added inside reach 0.5 mm into the wall (never ending exactly on its surface), but
+    # stay inside the outer skin
+    into_wall = rr(WALL - 0.5, depth, FLOOR - 0.05, ZF) ^ outer
 
     # hidden ledge under the faceplate: LEDGE_W wide, LEDGE_T thick at its tip, 45-degree underside
     # (built 0.3 into the wall, so it fuses with it cleanly)
     zl = ZF - LEDGE_T - LEDGE_W - 0.3
-    ledge = rr(WALL - 0.3, depth, zl, ZF, 90, 0.07) - Manifold.batch_hull(
-        [rr(WALL + LEDGE_W, depth, ZF - LEDGE_T, ZF + 0.1, 90, 0.07), rr(WALL - 0.3, depth, zl - 0.01, zl, 90, 0.07)])
+    ledge = rr(WALL - 0.3, depth, zl, ZF, 47, 0.07) - Manifold.batch_hull(
+        [rr(WALL + LEDGE_W, depth, ZF - LEDGE_T, ZF + 0.1, 47, 0.07), rr(WALL - 0.3, depth, zl - 0.01, zl, 47, 0.07)])
 
     # snap groove all round the frame's inner face, at the faceplate's mid-thickness
-    groove = Manifold.batch_hull([rr(WALL - GROOVE_D, depth, zc - 0.3, zc + 0.3, 90, 0.07), rr(WALL + 0.3, depth, zc - 0.9, zc + 0.9, 90, 0.07)])
+    groove = Manifold.batch_hull([rr(WALL - GROOVE_D, depth, zc - 0.3, zc + 0.3, 47, 0.07), rr(WALL + 0.3, depth, zc - 0.9, zc + 0.9, 47, 0.07)])
 
     # USB-C: stadium opening through the north side
     px = DX0 + (P.PORT_X0 + (P.SCREEN_W - P.PORT_FROM_RIGHT)) / 2
@@ -224,7 +271,7 @@ def build(screw):
     # by a hidden U-channel inside a solid block in the stack's free strip
     ly1, ly2 = depth - 7.0 - LANYARD_PITCH, depth - 7.0
     lxc = W - WALL - 2.2                                 # channel centre line (inside the block)
-    block = box(SX1 + 0.3, ly1 - 3.0, FLOOR - 0.05, W, ly2 + 2.4, LANYARD_Z + 4.0) ^ inside
+    block = box(SX1 + 0.3, ly1 - 3.0, FLOOR - 0.05, W, ly2 + 2.4, LANYARD_Z + 4.0) ^ into_wall
     e = LANYARD_D * 0.45   # the legs run past each other so the hidden corners are filled
     chan = (along_x(teardrop_cs(ly1, LANYARD_Z, LANYARD_D), lxc - e, W + 1)
             + along_x(teardrop_cs(ly2, LANYARD_Z, LANYARD_D), lxc - e, W + 1)
@@ -239,11 +286,11 @@ def build(screw):
 
     bosses = []
     if screw:
-        bxs = R + BOSS_D / 2 + 0.3                       # clear of the rounded corners
+        bxs = CORNER_E + 1.0                             # just past where the corner curve starts
         bys = WALL + BOSS_CLR + BOSS_D / 2
         bosses = [(bxs, bys), (W - bxs, bys)]
         for x, y in bosses:
-            tray = tray + (cyl(x, y, PAD_D, FLOOR - 0.05, PAD_TOP) ^ inside)
+            tray = tray + (cyl(x, y, PAD_D, FLOOR - 0.05, PAD_TOP) ^ into_wall)
             tray = tray - cyl(x, y, SCREW_HOLE, -1, PAD_TOP + 1) - cyl(x, y, HEAD_D, -1, HEAD_DEPTH)
             tray = tray - cyl(x, y, BOSS_D + 2 * BOSS_CLR, ZF - LEDGE_T - LEDGE_W - 0.1, ZF + 0.1)   # ledge steps round the post
     logo_x, logo_y = W / 2, sy0 + STACK_L / 2
@@ -252,10 +299,10 @@ def build(screw):
     # ---------------- faceplate (assembled position) ----------------
     fi = WALL + REVEAL
     face = Manifold.batch_hull([rr(fi, depth, ZF, TOP - 0.3), rr(fi + 0.3, depth, TOP - 0.31, TOP)])
-    win = rounded_rect(wx0, wy0, wx1, wy1, WIN_R, ZF - 1, TOP + 1)
-    bevel = Manifold.batch_hull([rounded_rect(wx0, wy0, wx1, wy1, WIN_R, TOP - WIN_BEVEL, TOP - WIN_BEVEL + 0.01),
-                                 rounded_rect(wx0 - WIN_BEVEL, wy0 - WIN_BEVEL, wx1 + WIN_BEVEL, wy1 + WIN_BEVEL,
-                                              WIN_R + WIN_BEVEL, TOP, TOP + 0.01)])
+    wcs = cc_rect(wx0, wy0, wx1, wy1, WIN_E, 24)        # window with continuous corners
+    win = Manifold.extrude(wcs, TOP + 1 - (ZF - 1)).translate([0, 0, ZF - 1])
+    bevel = Manifold.batch_hull([Manifold.extrude(wcs, 0.01).translate([0, 0, TOP - WIN_BEVEL]),
+                                 Manifold.extrude(wcs.offset(WIN_BEVEL, JoinType.Round, 2.0, SEG), 0.01).translate([0, 0, TOP])])
     pocket = rounded_rect(wx0 - S.POCKET_MARGIN_X, wy0 - S.POCKET_MARGIN_Y, wx1 + S.POCKET_MARGIN_X, wy1 + S.POCKET_MARGIN_Y,
                           1.0, ZF - 1, GLASS_TOP + 0.2)
     face = face - win - bevel - pocket
@@ -271,6 +318,10 @@ def build(screw):
     for x, y in bosses:
         post = cyl(x, y, BOSS_D, PAD_TOP + 0.1, ZF + 0.01)
         face = (face + post) - cyl(x, y, INSERT_D, PAD_TOP, PAD_TOP + 0.1 + INSERT_DEPTH)
+
+    # collapse the sub-micron edges left where cutters cross the curved walls (surfaces move
+    # less than 5 microns), so the STL survives any slicer's vertex merging
+    tray, face = tray.simplify(0.005), face.simplify(0.005)
 
     info.update(width=W, length=depth, thickness=TOP, chin=chin, stack_y0=sy0, stack_x0=SX0,
                 button_x=bx, button_y=by, button_top=btn_top, post_top=post_top,
