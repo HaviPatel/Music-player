@@ -1,5 +1,5 @@
 {
-  "comment": "What the Music Link app's Library offers. firmware/scripts/build_library.py builds every item for its board and writes the published list (GitHub release 'library').",
+  "comment": "What the Music Link app's Library offers: programs (built for a board) and shows (rendered by their script). firmware/scripts/build_library.py builds every item and writes the published list (GitHub release 'library').",
   "boards": {
     "pocket-c3": {
       "name": "Pocket: ESP32-C3 SuperMini + 2.0\" ST7789",
@@ -17,6 +17,15 @@
       "sketch": "examples/NowPlayingC3",
       "board": "pocket-c3",
       "preview": "previews/nowplaying-c3.png"
+    },
+    {
+      "id": "xm5",
+      "kind": "show",
+      "name": "XM5",
+      "summary": "Matte black over-ear headphones turning slowly on black. Plays as the screensaver when the music stops.",
+      "version": "1.0.0",
+      "render": "shows/xm5/render.py",
+      "frameMs": 90
     }
   ]
 }

@@ -38,6 +38,9 @@ pause, next, previous and seek.
   joins its own hotspot and sends the program over Wi-Fi. A new program that doesn't start properly
   three times sends the display back to the updater, so nothing needs a USB cable
   ([`docs/PROTOCOL.md`](docs/PROTOCOL.md) §10, [`firmware/README.md`](firmware/README.md)).
+* The Library also has **screensavers** (shows): animations the display keeps in its spare flash
+  and plays by itself once the music has stopped for a minute. They go over Bluetooth while the
+  music keeps playing (§11). The first one is **XM5**: black over-ear headphones turning on black.
 
 ---
 

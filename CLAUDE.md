@@ -133,9 +133,22 @@ as the release `library` with a list file (the repo is public, so the app needs 
   1.2.1 from the Library works end to end. Open question for the user: a BOOT press to approve a new
   phone's first install (UPDATE_MODE is unauthenticated over BLE).
 
-Next: shows, over BLE into the default scheme's spare ~1.4 MB storage partition, played by
-NowPlayingC3; the first is the XM5 animation. Canvas mode (live BLE streaming) comes later. An AI
-bot inside the app was parked in favour of this.
+**Shows: built** (PROTOCOL.md §11, v1.3): screensaver animations.
+- `.show` = 32-byte header + frame table + baseline JPEGs (`tools/showfile.py`). Library items of
+  kind `show` (`firmware/library/shows/<id>/render.py`, `frameMs`); build_library.py renders, packs,
+  makes an animated WebP preview; CI installs numpy + Pillow in a venv for it.
+- Device: `MusicLinkShows.{h,cpp}` (portable ShowStore: raw "spiffs" partition, A/B directory,
+  pinning, read-back verify), MusicLink `cfg.shows`, NowPlayingApp `enableShows()`: after the delay
+  (60 s) without music, full screen for up to 10 min, then the usual dimming. NowPlayingC3 1.3.0.
+- App: `core/protocol/Shows.kt` (frames, ShowTransfer with the 4 KB window), LinkEngine
+  `installShow()` / `deleteShow()` / `setScreensaver()` / `shows`, LibraryManager installs shows over
+  BLE, Library page "Screensavers" section (animated preview, Use as Screensaver, Remove, delay).
+- XM5 (user's choices): matte black, no logo, own SDF model (`shows/xm5/render.py`). The user linked
+  a Sketchfab WH-1000XM5 model (sketchfab.com/3d-models/…5d0f643f7c7749fe808fc56d376b17aa) but
+  declined giving a Sketchfab token; a personal "Music Link" cloud environment allowing
+  api.sketchfab.com and sketchfab-prod-media.s3.amazonaws.com exists for a later session.
+
+Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
 - Plain, casual, jargon-free explanations with concrete analogies; no safety lectures.

@@ -1,7 +1,8 @@
 # The Library
 
-What the Music Link app's **Library** tab installs on a display (PROTOCOL.md §10). On every push to
-the default branch, GitHub Actions builds every item here and publishes the result as the release
+What the Music Link app's **Library** tab installs on a display: **programs** (PROTOCOL.md §10,
+over the display's Wi-Fi) and **shows**, screensaver animations (§11, over Bluetooth). On every push
+to the default branch, GitHub Actions builds every item here and publishes the result as the release
 **library**:
 
 ```
@@ -14,11 +15,18 @@ the boards' pins only, never Wi-Fi details.
 
 ## Files
 
-- `library.json`: the source list, with **boards** (FQBN + pin header) and **items** (a sketch
-  built for one board).
+- `library.json`: the source list, with **boards** (FQBN + pin header) and **items**: a program
+  (`"kind": "program"`, a sketch built for one board) or a show (`"kind": "show"`, a render script
+  and how long each frame shows, `frameMs`).
 - `boards/<board>.h`: the board's pins. The build puts it in front of the sketch's `config.h`;
   everything else keeps `config.h`'s default.
-- `previews/`: a picture of each item on the screen (240 × 320 at 2×, PNG), shown on its card.
+- `previews/`: a picture of each program on the screen (240 × 320 at 2×, PNG), shown on its card.
+- `shows/<id>/render.py`: a show's frames. `render.py OUT_DIR` writes `frame_000.jpg`, … (baseline
+  JPEG, all the same size, up to 320 × 320); the build packs them into `<id>-<commit>.show` and an
+  animated WebP preview the app plays on the card. Needs numpy and Pillow
+  (`python3 -m pip install numpy pillow`); `--shows-only` builds just the shows, no arduino-cli.
+- `shows/xm5/`: **XM5**, matte black over-ear headphones in the WH-1000XM5 shape (my own model, no
+  logo) turning on black: 48 frames of 240 × 240, 90 ms each, about 150 KB.
 
 ## Building it yourself
 
@@ -35,7 +43,8 @@ python3 firmware/scripts/build_library.py --out library-out
 | `version` | must also appear in the sketch (e.g. `NOWPLAYING_C3_VERSION "1.2.0"`); the build checks |
 | `build` | `<id>@<version>+<commit>`: the program reports it in INFO, so the app knows what's installed |
 | `file`, `size`, `md5`, `sha256` | the program image; the app checks the download, the device the MD5 |
-| `preview` | the picture's file name |
+| `preview` | the picture's file name (a show's: its animated WebP) |
+| `width`, `height`, `frames`, `frameMs` | shows only: what the file holds (the app reads the file itself) |
 
 ## Adding an item
 
@@ -47,3 +56,11 @@ python3 firmware/scripts/build_library.py --out library-out
    Without those the phone can't install the next program.
 2. Add it to `library.json` with a preview picture, and push. The app shows it after **Check for
    Updates**.
+
+## Adding a show
+
+1. Write `shows/<id>/render.py` (any way of making frames: the XM5 one ray-marches a model with
+   numpy). Keep the whole file under the display's 1.4 MB; 100–300 KB plays smoothly.
+2. Add `{"id": "<id>", "kind": "show", "name": …, "summary": …, "version": "1.0.0",
+   "render": "shows/<id>/render.py", "frameMs": 90}` to `library.json` and push. Bump `version`
+   when the frames change: the app then offers **Update**.

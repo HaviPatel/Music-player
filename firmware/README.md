@@ -405,6 +405,23 @@ BOOT, or going to update mode, counts as running properly.
 
 The BOOT way (hold BOOT while off, upload from the IDE) keeps working too.
 
+### Screensavers (shows, v1.3)
+
+NowPlayingC3 1.3 keeps **shows** from the Library (`app.enableShows()`, PROTOCOL.md §11): short
+animations stored in the default partition scheme's spare 1.4 MB **spiffs** partition (used as raw
+storage, so no SPIFFS/LittleFS in the same sketch; uploading a new program leaves them alone). Tap
+**Install** on a screensaver in the Library: it goes over Bluetooth in a few seconds, no Wi-Fi.
+The first one installed becomes the screensaver.
+
+It starts once the music has been paused (or nothing has played, or no phone is connected) for the
+delay picked in the Library (1 minute by default), full screen at normal brightness. Music, a button,
+a new song or the phone's display settings bring Now Playing back. After 10 minutes it stops and the
+screen dims as before. While a show is arriving the screensaver waits.
+
+A show is a `.show` file: a 32-byte header, a frame table and baseline JPEG frames
+(`tools/showfile.py` packs and checks them). `firmware/tools/ui-preview` renders one through the real
+drawing code: `render_c3 240 320 out/p some.show show`.
+
 If the Library says...
 - *"can't install from the phone yet"*: the board runs a NowPlayingC3 from before 1.2 (step 2).
 - *"no updater"* or *"an older updater"*: step 1.
@@ -558,6 +575,11 @@ void loop() {
   `onLyricsCleared()` fire from `loop()`; read with `lyricsLineAt(positionMs)` (current line,
   binary search, seek-safe) and `lyricsLine(i, buf, cap)`. A `TRACK` for another track,
   `SESSION_CLEAR` and disconnects clear them.
+* **v1.3 shows** (§11): `cfg.shows = true` keeps shows in the `spiffs` partition (INFO bit 5;
+  the library answers the phone itself). `screensaver(id, delaySec)` says which one and when;
+  `showOpen(id, size)` maps the whole `.show` file (zero-copy, valid until `showClose()`), read it
+  with `musiclink::parseShowHeader()` / `showFrame()`; `onShowsChanged()` fires after an install,
+  a delete or a screensaver change. NowPlayingApp does all of this with `app.enableShows()`.
 * `src/MusicLinkProtocol.h` (namespace `musiclink`) is the portable protocol layer
   (CRC-32, packetizer/reassembler, frame codecs, artwork state machine) if you want to build
   something else on top of it.

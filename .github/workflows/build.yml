@@ -189,11 +189,15 @@ jobs:
           MUSICLINK_CHECK_PRESETS: ${{ matrix.presets }}
         run: bash firmware/scripts/ci-build.sh
 
-      # The Music Link app's Library: the programs it can install, built for their boards
-      # (firmware/library), plus the list file the app reads. Published by the job below.
+      # The Music Link app's Library: the programs it can install, built for their boards, and the
+      # shows (screensavers) rendered by their scripts (firmware/library), plus the list file the
+      # app reads. Published by the job below. The show renderers need numpy and Pillow.
       - name: Build the Library
         if: matrix.target == 'esp32c3'
-        run: python3 firmware/scripts/build_library.py --out library-out
+        run: |
+          python3 -m venv "$RUNNER_TEMP/library-venv"
+          "$RUNNER_TEMP/library-venv/bin/pip" install --quiet numpy==2.4.6 pillow==13.0.0
+          "$RUNNER_TEMP/library-venv/bin/python" firmware/scripts/build_library.py --out library-out
 
       - name: Upload the Library
         if: matrix.target == 'esp32c3'
