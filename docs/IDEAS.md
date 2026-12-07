@@ -14,7 +14,7 @@ nothing is stored on the C3. It can show:
 - animations: frames sent one after another, roughly 5–10 a second for the full screen, faster
   when only a small part moves.
 
-The display bot below is built on top of this.
+It comes after the library below: it is for live things the phone makes on the spot.
 
 ## 2. Library: Claude makes it, the app installs it (the chosen plan)
 
