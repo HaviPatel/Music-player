@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,18 +103,24 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
 
     // Android 13+: "nearby Wi-Fi devices" sits with the Bluetooth permission the app already has,
     // so asking normally grants it without a dialog. The install goes ahead either way.
-    var pending by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    // (saveable: Android may recreate the activity while its permission question is open)
+    var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingOverWifi by rememberSaveable { mutableStateOf(false) }
+    // how the last install went (Try Again repeats it)
+    var lastOverWifi by rememberSaveable { mutableStateOf(false) }
     val nearbyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pending?.let { (id, overWifi) -> musicLink.installFromLibrary(id, overWifi) }
-        pending = null
+        pendingId?.let { id -> musicLink.installFromLibrary(id, pendingOverWifi) }
+        pendingId = null
     }
     fun startInstall(itemId: String, overWifi: Boolean = false) {
         haptics.tap()
+        lastOverWifi = overWifi
         val needsAsking = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) !=
             PackageManager.PERMISSION_GRANTED
         if (needsAsking) {
-            pending = itemId to overWifi
+            pendingId = itemId
+            pendingOverWifi = overWifi
             nearbyLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
         } else {
             musicLink.installFromLibrary(itemId, overWifi)
@@ -207,9 +214,17 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
     val failed = (install as? InstallState.Failed)?.takeIf { it.problem != InstallProblem.CANCELLED }
     val failedItem = failed?.let { f -> library.items.firstOrNull { it.id == f.itemId } }
     val device = settings.savedDevice
-    val offerWifi = failed != null &&
-        failed.problem in setOf(InstallProblem.DIDNT_COME_BACK, InstallProblem.UPDATER_UNREACHABLE) &&
-        device != null && musicLink.knowsUpdateHotspot(device)
+    // Failures after the hand-over: the display waits in its updater (on its own Wi-Fi), where
+    // Bluetooth can't reach it, so a retry has to go over its Wi-Fi.
+    val inUpdater = failed != null && failed.problem in setOf(
+        InstallProblem.WIFI_NOT_JOINED,
+        InstallProblem.UPDATER_UNREACHABLE,
+        InstallProblem.UPLOAD_FAILED,
+        InstallProblem.REJECTED,
+    )
+    val knowsHotspot = device != null && musicLink.knowsUpdateHotspot(device)
+    val offerWifi = failed != null && !lastOverWifi && knowsHotspot &&
+        (inUpdater || failed.problem == InstallProblem.DIDNT_COME_BACK)
     val actions = buildList {
         add(AlertAction(stringResource(R.string.common_cancel), AlertActionStyle.Cancel, musicLink::dismissInstall))
         if (failed?.problem == InstallProblem.WIFI_OFF) {
@@ -233,11 +248,13 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
                 },
             )
         }
-        if (failedItem != null && failed?.problem?.retryable() == true) {
+        // (not when only the Wi-Fi way can work: a Bluetooth retry would just say "not connected")
+        if (failedItem != null && failed?.problem?.retryable() == true && !(inUpdater && offerWifi)) {
+            val overWifi = lastOverWifi
             add(
                 AlertAction(stringResource(R.string.library_try_again)) {
                     musicLink.dismissInstall()
-                    startInstall(failedItem.id)
+                    startInstall(failedItem.id, overWifi)
                 },
             )
         }

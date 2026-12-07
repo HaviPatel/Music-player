@@ -148,30 +148,34 @@ fun Scrubber(
                         }
                     }
                 }
-                .pointerInput(canSeek, duration) {
+                // keyed on the track too: a drag started on one song never seeks the next one
+                .pointerInput(canSeek, duration, nowPlaying.title, nowPlaying.artist, nowPlaying.album) {
                     if (!canSeek) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var value = latestFraction
                         var moved = false
                         dragFraction = value
-                        val completed = drag(down.id) { change ->
-                            val dx = change.positionChange().x
-                            if (dx != 0f) {
-                                moved = true
-                                val next = (value + dx / size.width).coerceIn(0f, 1f)
-                                if (next != value && (next == 0f || next == 1f)) haptics.tick()
-                                value = next
-                                dragFraction = next
+                        val completed = try {
+                            drag(down.id) { change ->
+                                val dx = change.positionChange().x
+                                if (dx != 0f) {
+                                    moved = true
+                                    val next = (value + dx / size.width).coerceIn(0f, 1f)
+                                    if (next != value && (next == 0f || next == 1f)) haptics.tick()
+                                    value = next
+                                    dragFraction = next
+                                }
+                                change.consume()
                             }
-                            change.consume()
+                        } finally {
+                            dragFraction = null  // a cancelled drag (track change) must not stick
                         }
                         if (completed && moved) {
                             val target = (value * duration).toLong()
                             pendingSeek = PendingSeek(target, SystemClock.elapsedRealtime())
                             latestOnSeek(target)
                         }
-                        dragFraction = null
                     }
                 },
         ) {

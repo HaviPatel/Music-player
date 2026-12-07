@@ -137,6 +137,7 @@
     <string name="app_update_allow">Allow Installs</string>
     <string name="app_update_install">Install</string>
     <string name="app_update_continue">Continue</string>
+    <string name="common_back">Back</string>
     <string name="app_update_check">Check for Updates</string>
     <string name="app_update_checking">Checking…</string>
     <string name="app_update_up_to_date">Up to date (checked %1$s)</string>

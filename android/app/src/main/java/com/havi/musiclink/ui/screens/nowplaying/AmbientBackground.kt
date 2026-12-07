@@ -153,6 +153,8 @@ private fun AmbientArtwork(image: ImageBitmap, palette: AmbientPalette?, animate
         var previous = withFrameNanos { it }
         while (true) {
             delay(SwirlFrameMillis)
+            // switched to "Remove animations" while playing: stop here too
+            if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
             val now = withFrameNanos { it }
             phase += (now - previous) / 1_000_000_000f / SwirlPeriodSeconds
             previous = now

@@ -202,7 +202,7 @@ fun DisplayScreen(
                         value = shown.brightness.toFloat(),
                         onValueChange = { value ->
                             val brightness = value.roundToInt().coerceIn(0, 255)
-                            if (brightness != shown.brightness) update { it.copy(brightness = brightness) }
+                            update { it.copy(brightness = brightness) }  // (unchanged values are skipped there)
                         },
                         valueRange = 0f..255f,
                         contentDescription = stringResource(R.string.display_brightness_header),
@@ -319,8 +319,9 @@ private fun TuningSlider(
         IOSSlider(
             value = value,
             onValueChange = { raw ->
-                val rounded = (raw * 100f).roundToInt() / 100f
-                if (rounded != value) onValueChange(rounded)
+                // every value goes on: the link skips unchanged ones against the current setting
+                // (comparing with `value` here would drop a report made before the redraw)
+                onValueChange((raw * 100f).roundToInt() / 100f)
             },
             valueRange = valueRange,
             contentDescription = title,

@@ -94,7 +94,17 @@ internal class LinkEngine(
      */
     fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) {
         if (_display.value == null) return
-        _display.update { current -> current?.let { DisplayCodec.clamp(transform(it)) } }
+        // Compared with the current value here, not with what a screen last drew: a slider can
+        // report 129 then 128 before it redraws, and the 128 must still go out.
+        var changed = false
+        _display.update { current ->
+            current?.let {
+                val next = DisplayCodec.clamp(transform(it))
+                changed = next != it
+                next
+            }
+        }
+        if (!changed) return
         displayEditCount.incrementAndGet()
         displayEdits.trySend(Unit)
     }

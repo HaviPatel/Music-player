@@ -122,11 +122,16 @@ fun IOSSlider(
                     val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
                     if (start != null) {
                         report(fractionAt(start.position.x))
-                        horizontalDrag(start.id) { change ->
-                            report(fractionAt(change.position.x))
-                            change.consume()
+                        try {
+                            horizontalDrag(start.id) { change ->
+                                report(fractionAt(change.position.x))
+                                change.consume()
+                            }
+                        } finally {
+                            // also when the gesture is cancelled (enabled/range changed mid-drag),
+                            // or the knob would stay where the finger was
+                            dragFraction = null
                         }
-                        dragFraction = null
                         latestOnFinished()
                     }
                 }
