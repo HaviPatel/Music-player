@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS everywhere, except the display's own updater: C3Updater speaks plain HTTP on its hotspot at
+     192.168.4.1 (PROTOCOL.md §10.3). It's only reachable over that local Wi-Fi, which the app joins
+     for an install (the hotspot itself is WPA2 with the phone's secret). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.4.1</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window and splash backgrounds follow iOS systemBackground. -->
+    <color name="window_background">#FFFFFFFF</color>
+    <color name="splash_background">#FFFFFFFF</color>
+    <!-- Apple Music accent, used by any remaining platform widgets. -->
+    <color name="accent">#FFFA2D48</color>
+</resources>

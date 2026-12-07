@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget music-note glyph (player mark and empty-cover placeholder). Tinted in layouts/code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M18,3.5v11.2a3,3 0,1 1,-2 -2.8V7.3l-7,1.6v7.8a3,3 0,1 1,-2 -2.8V6.6c0,-0.6 0.4,-1.1 1,-1.2l8.8,-2c0.6,-0.1 1.2,0.3 1.2,1z" />
+</vector>

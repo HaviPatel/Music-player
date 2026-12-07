@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings owned by the core layer (foreground-service notification). -->
+<resources>
+    <string name="core_channel_connection_name">ESP32 connection</string>
+    <string name="core_channel_connection_description">Shown while Music Link keeps your ESP32 in sync with what is playing.</string>
+
+    <string name="core_notification_connected">Connected to %1$s</string>
+    <string name="core_notification_connecting">Connecting to %1$s…</string>
+    <string name="core_notification_reconnecting">Reconnecting to %1$s…</string>
+    <string name="core_notification_disconnected">Disconnected from %1$s</string>
+    <string name="core_notification_bluetooth_off">Bluetooth is off</string>
+    <string name="core_notification_track">%1$s · %2$s</string>
+    <string name="core_notification_nothing_playing">Nothing playing</string>
+    <string name="core_notification_action_disconnect">Disconnect</string>
+
+    <!-- Lyrics status beside the Lyrics switch (Settings) when Hindi/Urdu lyrics were converted. -->
+    <string name="core_lyrics_romanized">Romanized</string>
+</resources>

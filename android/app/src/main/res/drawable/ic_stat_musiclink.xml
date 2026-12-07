@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon: a music note sending radio waves. Must stay white-only (alpha is the shape). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Note stem and flag -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10,3h6v3h-4v11h-2z" />
+
+    <!-- Note head -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,13.5a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7z" />
+
+    <!-- Radio waves -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6"
+        android:pathData="M18.6,7.1a2.5,2.5 0,0 1,0 3.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6"
+        android:pathData="M20.2,5.2a5,5 0,0 1,0 7.6" />
+</vector>
