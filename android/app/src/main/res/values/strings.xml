@@ -322,5 +322,6 @@
     <string name="library_problem_didnt_come_back">The program was sent, but the display didn’t come back on Bluetooth. If its screen says “Didn’t start”, install again over its Wi-Fi (or pick another program).</string>
     <string name="library_problem_wrong_build">The display restarted, but it’s running something else. Try again.</string>
     <string name="library_problem_cancelled">Cancelled.</string>
+    <string name="library_problem_internal">Something went wrong in the app. The display kept its old program; try again.</string>
     <string name="library_problem_detail">%1$s (%2$s)</string>
 </resources>

@@ -224,6 +224,9 @@ internal class LibraryManager(
             log.i(TAG, "Install of ${item.id} cancelled")
             _install.value = InstallState.Failed(item.id, InstallProblem.CANCELLED)
             throw e
+        } catch (e: Exception) { // never leave the page showing a step that will never end
+            log.e(TAG, "Install of ${item.id} failed unexpectedly", e)
+            _install.value = InstallState.Failed(item.id, InstallProblem.INTERNAL, e.message ?: e.javaClass.simpleName)
         } finally {
             updater = null
             download = null

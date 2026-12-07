@@ -78,6 +78,9 @@ enum class InstallProblem {
     DIDNT_COME_BACK,
     WRONG_BUILD,
     CANCELLED,
+
+    /** Something this app didn't expect (the detail says what). */
+    INTERNAL,
 }
 
 sealed interface InstallState {

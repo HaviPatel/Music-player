@@ -490,6 +490,7 @@ private fun problemText(failed: InstallState.Failed): String {
             InstallProblem.DIDNT_COME_BACK -> R.string.library_problem_didnt_come_back
             InstallProblem.WRONG_BUILD -> R.string.library_problem_wrong_build
             InstallProblem.CANCELLED -> R.string.library_problem_cancelled
+            InstallProblem.INTERNAL -> R.string.library_problem_internal
         },
     )
     val detail = failed.detail?.takeIf { it.isNotBlank() } ?: return text

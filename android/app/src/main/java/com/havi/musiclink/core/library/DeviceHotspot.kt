@@ -56,7 +56,11 @@ internal class DeviceHotspot(context: Context) {
                 lost = true
             }
         }
-        connectivity.requestNetwork(request, callback, Handler(Looper.getMainLooper()), timeoutMs)
+        try {
+            connectivity.requestNetwork(request, callback, Handler(Looper.getMainLooper()), timeoutMs)
+        } catch (e: RuntimeException) { // SecurityException without the permission, or too many requests
+            return null
+        }
         try {
             val network = available.await() ?: return null
             return block(network)
