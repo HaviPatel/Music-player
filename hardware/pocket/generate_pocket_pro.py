@@ -8,13 +8,17 @@
 Design:
   * body: R5 corners, flat sides, a 1 mm round on the front edge and a soft 3 mm round on the
     back edge (kept to 45 degrees near the bed, so it prints without supports);
-  * faceplate: sits FLUSH inside a 1.5 mm frame, on a hidden ledge, with a 0.12 mm reveal line.
-    Small ridges on its edge click into a groove in the frame. The window has a 0.5 mm bevel and
-    rounded corners. A pin hole in the back pushes it out (like a SIM tray);
-  * lanyard: two 2.2 mm holes side by side on the right side near the top corner, joined by a
-    hidden U-channel inside a solid block (the stack leaves a free strip there);
+  * faceplate: the laptop type, a full plate over the top (the screen's glass sits in a pocket
+    underneath, the screen board stays below) with a 1.2 mm lip that plugs down inside the body.
+    45-degree ridges on all four sides of the lip click into a groove in the walls. A small
+    V-seam at the parting line hides print tolerances. The window has a 0.5 mm bevel. A pin
+    hole in the back pushes the faceplate out (like a SIM tray);
+  * lanyard: two 3.5 mm holes side by side on the right side near the top corner (a lanyard
+    string threads in one and out the other), joined by a hidden U-channel in a solid block
+    (the stack leaves a free strip there);
   * BOOT: a pill-shaped flexing tab (rounded end) with a finger dimple and a small power mark,
-    1 mm further from the charging port than v1/v2 measured;
+    1 mm further from the charging port and 1.5 mm further west than v1/v2 measured (room for
+    the battery);
   * back: an Apple-Music-style note mark, centred and read from behind; the Screw build adds
     two flush screw heads in the chin;
   * USB-C: a stadium-shaped opening in the north side.
@@ -59,14 +63,16 @@ CLR_Z = 0.4             # under the battery (foam tape)
 TOP_E = 1.35            # front edge of the frame: quarter-turn blend into the top face
 BACK_E, BACK_V = 2.0, 1.8   # back edge: blend from the side into a 45-degree chamfer whose
                             # corner with the side is BACK_V above the bed (prints unsupported)
-REVEAL = 0.12           # faceplate to frame, each side
-LEDGE_W, LEDGE_T = 1.2, 0.8    # hidden ledge the faceplate rests on (45-degree underside)
-SNAP_H, GROOVE_D = 0.30, 0.30  # faceplate edge ridges / frame groove
+LIP_T, LIP_D, LIP_CLEAR = 1.2, 2.0, 0.15   # faceplate lip that plugs inside the walls
+RIDGE, GROOVE = 0.35, 0.35  # 45-degree ridges on the lip / groove in the walls (0.2 mm click)
+SEAM = 0.3              # small 45-degree chamfer on both sides of the parting line (a V-seam)
 WIN_E, WIN_BEVEL = 1.8, 0.5
 BTN_SHIFT = -1.0        # BOOT tab 1 mm further from the charging port than measured for v1/v2
+BTN_SHIFT_X = -1.5      # ... and 1.5 mm west (left, charging port at the top): room for the battery
 SLIT = 0.45             # pill tab outline
 DISH_D, DISH_DEPTH = 6.0, 0.3
-LANYARD_D, LANYARD_PITCH, LANYARD_Z = 2.2, 5.0, 8.0
+LANYARD_D, LANYARD_PITCH, LANYARD_Z = 3.5, 6.0, 8.0
+LANYARD_FROM_TOP = 8.5  # upper hole's centre from the north end
 PIN_D = 1.6             # faceplate release pin hole
 LOGO_SIZE, LOGO_DEPTH = 16.0, 0.4
 # Screw build
@@ -139,7 +145,8 @@ def rr(inset, depth, z0, z1, n=CORNER_N, de=0.0):
 
 def profile():
     """(z, inset) samples of the side profile, bed to top: a short 45-degree chamfer at the bed,
-    a G3 blend up into the vertical side, the side, and a G3 quarter-turn into the top face."""
+    a G3 blend up into the vertical side, the side, and a G3 quarter-turn into the top face.
+    (The parting line's V-seam is added by tray_outer / face_outer.)"""
     pts45, t45 = g3_blend(math.pi / 4, 14)
     pts90, t90 = g3_blend(math.pi / 2, 18)
     zs, ds = [0.0], [BACK_V]                     # 45-degree chamfer meets the bed
@@ -156,11 +163,23 @@ def profile():
     return zs, ds
 
 
-def body(depth):
-    """Outer solid: continuous-curvature plan corners and edge blends. The profile and the plan
-    outline are both convex, so one hull of all the slices is exact."""
+def _hull(depth, samples):
+    # the profile and the plan outline are both convex, so one hull of the slices is exact
+    return Manifold.batch_hull([rr(d, depth, z, z + 0.001) for z, d in samples])
+
+
+def tray_outer(depth):
+    """Body below the parting line (ZF): back blend, side, and the lower half of the V-seam."""
     zs, ds = profile()
-    return Manifold.batch_hull([rr(d, depth, z, z + 0.001) for z, d in zip(zs, ds)])
+    lower = [(z, d) for z, d in zip(zs, ds) if z < ZF - SEAM]
+    return _hull(depth, lower + [(ZF - SEAM, 0.0), (ZF - 0.001, SEAM)])
+
+
+def face_outer(depth):
+    """Faceplate above the parting line: the upper half of the V-seam, side, and front blend."""
+    zs, ds = profile()
+    upper = [(z, d) for z, d in zip(zs, ds) if z > ZF + SEAM]
+    return _hull(depth, [(ZF, SEAM), (ZF + SEAM, 0.0)] + upper)
 
 
 def along_y(cs, y0, y1):
@@ -222,10 +241,10 @@ def build(screw):
     wx0 = DX0 + PIC_OFF
     wx1 = wx0 + S.ACTIVE_W
     wy0, wy1 = wcy - S.ACTIVE_H / 2, wcy + S.ACTIVE_H / 2
-    zc = ZF + FACE_T / 2                                 # snap ridge / groove height
+    zc = ZF - LIP_D / 2                                  # snap ridge / groove height (mid-lip)
 
     # ---------------- tray ----------------
-    outer = body(depth)
+    outer = tray_outer(depth)
     # cavity with a 45-degree inner chamfer at the floor (keeps the wall thick at the back round)
     cav = Manifold.batch_hull([rr(WALL + 0.5, depth, FLOOR, FLOOR + 0.01), rr(WALL, depth, FLOOR + 0.5, TOP + 1)])
     tray = outer - cav
@@ -234,14 +253,9 @@ def build(screw):
     # stay inside the outer skin
     into_wall = rr(WALL - 0.5, depth, FLOOR - 0.05, ZF) ^ outer
 
-    # hidden ledge under the faceplate: LEDGE_W wide, LEDGE_T thick at its tip, 45-degree underside
-    # (built 0.3 into the wall, so it fuses with it cleanly)
-    zl = ZF - LEDGE_T - LEDGE_W - 0.3
-    ledge = rr(WALL - 0.3, depth, zl, ZF, 47, 0.07) - Manifold.batch_hull(
-        [rr(WALL + LEDGE_W, depth, ZF - LEDGE_T, ZF + 0.1, 47, 0.07), rr(WALL - 0.3, depth, zl - 0.01, zl, 47, 0.07)])
-
-    # snap groove all round the frame's inner face, at the faceplate's mid-thickness
-    groove = Manifold.batch_hull([rr(WALL - GROOVE_D, depth, zc - 0.3, zc + 0.3, 47, 0.07), rr(WALL + 0.3, depth, zc - 0.9, zc + 0.9, 47, 0.07)])
+    # snap groove all round the walls' inner face, at mid-lip: 45-degree flanks
+    groove = Manifold.batch_hull([rr(WALL - GROOVE, depth, zc - 0.35, zc + 0.35, 47, 0.07),
+                                  rr(WALL + 0.35, depth, zc - 1.05, zc + 1.05, 47, 0.07)])
 
     # USB-C: stadium opening through the north side
     px = DX0 + (P.PORT_X0 + (P.SCREEN_W - P.PORT_FROM_RIGHT)) / 2
@@ -252,7 +266,7 @@ def build(screw):
         np.array([[1, 0, 0, px], [0, 0, 1, depth - WALL - 1], [0, 1, 0, pz]], dtype=float))
 
     # BOOT: pill-shaped tab (hinged at its south end, round north end), post up to the button
-    bx = DX0 + P.BTN_FROM_LEFT
+    bx = DX0 + P.BTN_FROM_LEFT + BTN_SHIFT_X
     by = sy0 + P.BTN_FROM_SOUTH + BTN_SHIFT
     btn_top = GLASS_TOP - P.BTN_BELOW_GLASS
     hw = P.TONGUE_W / 2
@@ -269,19 +283,26 @@ def build(screw):
 
     # lanyard: two holes side by side on the right side, near the top (north-east) corner, joined
     # by a hidden U-channel inside a solid block in the stack's free strip
-    ly1, ly2 = depth - 7.0 - LANYARD_PITCH, depth - 7.0
-    lxc = W - WALL - 2.2                                 # channel centre line (inside the block)
-    block = box(SX1 + 0.3, ly1 - 3.0, FLOOR - 0.05, W, ly2 + 2.4, LANYARD_Z + 4.0) ^ into_wall
+    ly2 = depth - LANYARD_FROM_TOP
+    ly1 = ly2 - LANYARD_PITCH
+    lxc = W - 3.5                                        # channel centre line (inside the block)
+    block = box(SX1 + 0.3, ly1 - 3.2, FLOOR - 0.05, W, ly2 + 3.0, LANYARD_Z + 4.0) ^ into_wall
     e = LANYARD_D * 0.45   # the legs run past each other so the hidden corners are filled
-    chan = (along_x(teardrop_cs(ly1, LANYARD_Z, LANYARD_D), lxc - e, W + 1)
-            + along_x(teardrop_cs(ly2, LANYARD_Z, LANYARD_D), lxc - e, W + 1)
+    # hidden channel: teardrop section (prints without support); the last 1.5 mm to the outside
+    # is perfectly round (0.1 mm wider, so the two surfaces never coincide), so the side shows
+    # two clean circles (a 3.6 mm round top bridges fine)
+    xr = W - 1.5
+    chan = (along_x(teardrop_cs(ly1, LANYARD_Z, LANYARD_D), lxc - e, xr + 0.2)
+            + along_x(teardrop_cs(ly2, LANYARD_Z, LANYARD_D), lxc - e, xr + 0.2)
+            + along_x(CrossSection.circle(LANYARD_D / 2 + 0.05, 61).translate([ly1, LANYARD_Z]), xr, W + 1)
+            + along_x(CrossSection.circle(LANYARD_D / 2 + 0.05, 61).translate([ly2, LANYARD_Z]), xr, W + 1)
             + along_y(teardrop_cs(lxc, LANYARD_Z, LANYARD_D), ly1 - e, ly2 + e))
 
     # release pin hole: under the faceplate's right edge, in the free strip
-    pin_x = (SX1 + W - WALL - LEDGE_W) / 2
+    pin_x = (SX1 + W - WALL - LIP_CLEAR - LIP_T) / 2
     pin_y = sy0 + 10.0
 
-    tray = tray + ledge - groove + btn_post + block
+    tray = tray - groove + btn_post + block
     tray = tray - usb - slit - dish - mark - chan - cyl(pin_x, pin_y, PIN_D, -1, FLOOR + 1)
 
     bosses = []
@@ -292,13 +313,11 @@ def build(screw):
         for x, y in bosses:
             tray = tray + (cyl(x, y, PAD_D, FLOOR - 0.05, PAD_TOP) ^ into_wall)
             tray = tray - cyl(x, y, SCREW_HOLE, -1, PAD_TOP + 1) - cyl(x, y, HEAD_D, -1, HEAD_DEPTH)
-            tray = tray - cyl(x, y, BOSS_D + 2 * BOSS_CLR, ZF - LEDGE_T - LEDGE_W - 0.1, ZF + 0.1)   # ledge steps round the post
     logo_x, logo_y = W / 2, sy0 + STACK_L / 2
     tray = tray - Manifold.extrude(note_logo(logo_x, logo_y, LOGO_SIZE, True), LOGO_DEPTH + 0.01).translate([0, 0, -0.01])
 
     # ---------------- faceplate (assembled position) ----------------
-    fi = WALL + REVEAL
-    face = Manifold.batch_hull([rr(fi, depth, ZF, TOP - 0.3), rr(fi + 0.3, depth, TOP - 0.31, TOP)])
+    face = face_outer(depth)
     wcs = cc_rect(wx0, wy0, wx1, wy1, WIN_E, 24)        # window with continuous corners
     win = Manifold.extrude(wcs, TOP + 1 - (ZF - 1)).translate([0, 0, ZF - 1])
     bevel = Manifold.batch_hull([Manifold.extrude(wcs, 0.01).translate([0, 0, TOP - WIN_BEVEL]),
@@ -306,15 +325,16 @@ def build(screw):
     pocket = rounded_rect(wx0 - S.POCKET_MARGIN_X, wy0 - S.POCKET_MARGIN_Y, wx1 + S.POCKET_MARGIN_X, wy1 + S.POCKET_MARGIN_Y,
                           1.0, ZF - 1, GLASS_TOP + 0.2)
     face = face - win - bevel - pocket
-    # click ridges on the faceplate's edge (long sides 26 mm, short sides 14 mm, centred)
+    # the lip that plugs down inside the walls, with 45-degree click ridges on all four sides
+    # (short sides 16 mm, long sides 30 mm, centred)
+    li = WALL + LIP_CLEAR
+    lip = rr(li, depth, ZF - LIP_D, ZF + 0.01) - rr(li + LIP_T, depth, ZF - LIP_D - 1, ZF + 1)
     ridges = []
-    for side, u in ((-1, fi), (+1, W - fi)):
-        cs = trapezoid(u, REVEAL + SNAP_H - 0.12, zc, 0.45, 0.15, side)
-        ridges.append(along_y(cs, depth / 2 - 7, depth / 2 + 7))
-    for side, v in ((-1, fi), (+1, depth - fi)):
-        cs = trapezoid(v, REVEAL + SNAP_H - 0.12, zc, 0.45, 0.15, side)
-        ridges.append(along_x(cs, W / 2 - 13, W / 2 + 13))   # along_x: (u, v) -> (y, z)
-    face = face + Manifold.batch_boolean(ridges, OpType.Add)
+    for side, u in ((-1, li), (+1, W - li)):
+        ridges.append(along_y(trapezoid(u, RIDGE, zc, 0.5, 0.15, side), depth / 2 - 8, depth / 2 + 8))
+    for side, v in ((-1, li), (+1, depth - li)):
+        ridges.append(along_x(trapezoid(v, RIDGE, zc, 0.5, 0.15, side), W / 2 - 15, W / 2 + 15))
+    face = face + lip + Manifold.batch_boolean(ridges, OpType.Add)
     for x, y in bosses:
         post = cyl(x, y, BOSS_D, PAD_TOP + 0.1, ZF + 0.01)
         face = (face + post) - cyl(x, y, INSERT_D, PAD_TOP, PAD_TOP + 0.1 + INSERT_DEPTH)

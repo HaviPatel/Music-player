@@ -27,11 +27,14 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
     `cc_rect`/`profile`): plan corners with tangent length 7.6, front edge 1.35, back edge into a
     45° bed chamfer, window and logo squircle. Parts get `simplify(0.005)`, and solids added
     inside reach 0.5 mm into the wall, so meshes stay watertight after vertex merging.
-  - Faceplate: flush inside a 1.5 mm frame on a hidden ledge, 0.12 reveal, edge ridges clicking
-    into a frame groove, and a release pin hole in the back.
-  - Lanyard: two side-by-side 2.2 mm holes on the right side near the NE corner, joined by a
-    hidden teardrop U-channel.
-  - BOOT: a pill tab with a dimple, 1 mm further from the charging port (`BTN_SHIFT`).
+  - Faceplate: the laptop type (the user's choice): a full plate (outer outline split at ZF with a
+    0.3 V-seam), the glass pocket underneath (the screen board stays below), and a 1.2 × 2.0 lip
+    with 45° ridges on all 4 sides clicking 0.2 mm into a groove in the 1.5 walls. Release pin
+    hole in the back.
+  - Lanyard: two side-by-side 3.5 mm holes (round outer 1.5 mm, 3.6) on the right side, 8.5 from
+    the north end, 6 apart, joined by a hidden teardrop U-channel.
+  - BOOT: a pill tab with a dimple, 1 mm further from the charging port (`BTN_SHIFT`) and 1.5 mm
+    west (`BTN_SHIFT_X`, room for the battery).
   - Back: centred note mark. Pro Screw adds 2 M3 screws from the back into brass inserts in
     faceplate posts.
   - Cutters that meet the walls use other segment counts and nudged radii, so the mesh has no

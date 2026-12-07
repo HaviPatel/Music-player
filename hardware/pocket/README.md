@@ -24,16 +24,20 @@ One design language, two builds:
   - Front edge: a 1.35 mm quarter turn into the top face.
   - Back edge: a G3 blend into a short 45° chamfer at the bed, so it still prints without supports.
 - **Body.** Flat sides, soft corners, a rounded back that sits nicely in the hand.
-- **Faceplate.** It sits **flush inside a 1.5 mm frame**, like a phone's glass, resting on a
-  hidden ledge with a 0.12 mm hairline reveal all round.
-  - Ridges on its edge click into a groove in the frame.
-  - The window has rounded corners and a 0.5 mm bevel.
+- **Faceplate.** It's the laptop type: a full plate over the top, with a small V-seam where it meets
+  the body.
+  - The screen's **glass sits in a pocket** underneath it; the screen board stays below.
+  - A **1.2 mm lip** plugs down inside the body. 45° ridges on **all four sides** of the lip click
+    0.2 mm past a groove in the 1.5 mm walls, so it locks in firmly.
+  - The window has a 0.5 mm bevel.
   - A **pin hole in the back** pushes it out, like a SIM tray: a paperclip in the hole next to the
     right edge.
-- **Lanyard loop.** Two 2.2 mm holes side by side on the right side, near the top corner. A hidden
-  U-channel inside a solid block joins them: thread a cord in one hole and out the other.
-- **BOOT.** A pill-shaped flexing tab with a finger dimple and a small ⏻. It's 1 mm further from the
-  charging port than v1/v2.
+- **Lanyard loop.** Two **3.5 mm** holes side by side on the right side, near the top corner, 6 mm
+  apart. They're perfectly round on the outside, and a hidden U-channel inside a solid block joins
+  them: thread a lanyard string in one hole and out the other.
+- **BOOT.** A pill-shaped flexing tab with a finger dimple and a small ⏻. The post is 1 mm further
+  from the charging port and **1.5 mm further west** than v1/v2 measured, to leave room for the
+  battery.
 - **Back.** An Apple Music style note mark, centred. The Screw build adds two screw heads that sit
   flush in recesses in the chin.
 - **USB-C.** A stadium-shaped opening on the north side.
@@ -52,9 +56,10 @@ One design language, two builds:
 1. Screw build only: melt the two brass inserts into the tips of the faceplate's posts with the
    iron at about 210–220 °C, pressed straight down until flush.
 2. Put the stack in, charging port to the north, with a strip of foam tape under the battery.
-3. Press the faceplate into the frame until it clicks flush.
+3. Press the faceplate on until the lip clicks in all round.
 4. Screw build only: drive the two M3×5 screws in from the back. Snug is enough.
-5. Thread the lanyard: push the cord into one side hole until it comes out of the other.
+5. Thread the lanyard: push the string into one side hole until it comes out of the other
+   (a stiff end, or a loop of thin wire, helps it round the hidden bend).
 
 ![How Pocket Pro Screw goes together](MusicLink_Pocket_Pro_Screw_exploded.png)
 
