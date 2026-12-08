@@ -20,8 +20,8 @@ class LinkScheduler(
     private val playbackFrame: () -> ByteArray?,
 ) {
     enum class Kind {
-        HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, SHOW_CONTROL, ART_CLEAR, ART_BEGIN, ART_CHUNK,
-        ART_END, LYRICS, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
+        HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, SET_DISPLAY, SHOW_CONTROL, ART_CLEAR, ART_BEGIN,
+        ART_CHUNK, ART_END, LYRICS, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
     }
 
     class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null, val show: ShowTransfer? = null)
@@ -31,6 +31,7 @@ class LinkScheduler(
     private var sessionClear: ByteArray? = null
     private var track: ByteArray? = null
     private var playbackPending = false
+    private var tempo: ByteArray? = null
     private var artClear: ByteArray? = null
     private var transfer: ArtTransfer? = null
     private var setDisplay: ByteArray? = null
@@ -46,6 +47,7 @@ class LinkScheduler(
 
     val isIdle: Boolean
         get() = hello == null && updateMode == null && sessionClear == null && track == null && !playbackPending &&
+            tempo == null &&
             artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && showControl.isEmpty() &&
             show == null
 
@@ -84,11 +86,17 @@ class LinkScheduler(
         playbackPending = true
     }
 
+    /** §12: the newest TEMPO (right after TRACK/PLAYBACK; a new one replaces an unsent one). */
+    fun queueTempo(frame: ByteArray) {
+        tempo = frame
+    }
+
     /** No player session: everything else pending about the old session is moot. */
     fun queueSessionClear(frame: ByteArray) {
         sessionClear = frame
         track = null
         playbackPending = false
+        tempo = null
         cancelArt()
         cancelLyrics()
     }
@@ -132,6 +140,7 @@ class LinkScheduler(
         sessionClear = null
         track = null
         playbackPending = false
+        tempo = null
         artClear = null
         transfer = null
         setDisplay = null
@@ -160,6 +169,10 @@ class LinkScheduler(
         if (playbackPending) {
             playbackPending = false
             playbackFrame()?.let { return Outgoing(Kind.PLAYBACK, it) }
+        }
+        tempo?.let {
+            tempo = null
+            return Outgoing(Kind.TEMPO, it)
         }
         setDisplay?.let {
             setDisplay = null

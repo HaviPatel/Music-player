@@ -37,6 +37,8 @@ data class DeviceInfo(
     val buildId: String = "",
     /** INFO features bit5 (v1.3 §11): keeps shows (SHOW_*) and plays the screensaver. */
     val supportsShows: Boolean = false,
+    /** INFO features bit6 (v1.4 §12): has the Eyes screen (mode 2) and wants each song's TEMPO. */
+    val supportsEyes: Boolean = false,
 ) {
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0
@@ -45,7 +47,10 @@ data class DeviceInfo(
 /** What the ESP32 screen shows (PROTOCOL.md §9.2 `mode`). */
 enum class DisplayMode(val wire: Int) {
     NOW_PLAYING(0),
-    LYRICS(1);
+    LYRICS(1),
+
+    /** v1.4 §12: eyes that live with the music (only on devices with [DeviceInfo.supportsEyes]). */
+    EYES(2);
 
     companion object {
         fun fromWire(value: Int): DisplayMode = entries.firstOrNull { it.wire == value } ?: NOW_PLAYING

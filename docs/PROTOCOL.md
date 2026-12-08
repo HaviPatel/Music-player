@@ -281,7 +281,7 @@ power-off. The app shows them and edits them.
 | `gamma` | u16 | × 1000, 500–2000 |
 | `saturation` | u16 | × 1000, 0–2000 |
 | `rotation` | u8 | 0 portrait, 1 landscape, 2 portrait flipped, 3 landscape flipped |
-| `mode` | u8 | 0 NOW_PLAYING (cover + title + artist), 1 LYRICS (full-screen lyrics only) |
+| `mode` | u8 | 0 NOW_PLAYING (cover + title + artist), 1 LYRICS (full-screen lyrics only), 2 EYES (v1.4 §12, only with INFO bit6; others clamp to 0..1) |
 | `flags` | u8 | bit0 LANDSCAPE_LYRICS (show lyrics beside the cover in landscape now-playing), bit1 SHOW_PROGRESS |
 
 * The device clamps out-of-range values and applies the settings immediately (layout change if
@@ -480,3 +480,28 @@ the `show_*` / `shows*` frames, `info_example_v13`.
 | `showId` | 1–31 characters, `a–z 0–9 -` |
 | shows on a device | up to 8 (the store's size limits it first: 1.4 MB on the C3) |
 | WINDOW (unacknowledged bytes) | 4096 |
+
+## 12. Eyes and tempo (v1.4, backward compatible)
+
+`protocolVersion` stays **1**. The display can show a face instead of the cover: two eyes that
+react to the music (bobbing on the beat while it plays, surprised by a new song, bored and then
+sleepy when it stays paused). For the beat it needs each song's tempo, which the phone looks up.
+
+### 12.1 INFO additions
+* `features` bit6 = **eyes**: the device takes `mode` 2 (EYES) in `SET_DISPLAY` (§9.2) and the
+  `TEMPO` frame below.
+
+### 12.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x12` | phone → ESP32 | **TEMPO** | `trackId u32`, `bpm u16` (beats per minute × 100, 0 = unknown) |
+
+* The phone sends `TEMPO` once it knows the current track's tempo (after `TRACK`/`PLAYBACK`), and
+  again in every full sync. `bpm` 0 says it looked and found none.
+* The device keeps the tempo of the track it names. The beat is counted from the song's start:
+  `beats = positionMs × bpm / 6 000 000`, with the live position of §3.1, so it stays in time
+  through pauses and seeks.
+* Only sent to devices with INFO bit6.
+
+Golden vectors: `tempo`, `tempo_unknown`, `set_display_eyes`, `info_example_v14`.

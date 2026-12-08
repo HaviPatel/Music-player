@@ -38,6 +38,7 @@ internal fun v11Scenarios(root: File, exe: String) {
             val link = V11Link(d, mtu)
             Report.group("v11/display mtu=$mtu (SET_DISPLAY -> DISPLAY_STATE round trip)") { display(link) }
             Report.group("v11/lyrics mtu=$mtu (LyricsFrames -> firmware LyricsStore)") { lyrics(link, d) }
+            Report.group("v14/tempo mtu=$mtu (PhoneFrames.tempo -> firmware parseTempo)") { tempo(link, d) }
         }
     }
     DeviceSim(exe, File(dir, "info").apply { mkdirs() }, 23, 1, 32_768).use { d ->
@@ -98,7 +99,7 @@ private fun display(l: V11Link) {
     // Out-of-range bytes straight on the wire: the firmware clamps (§9.2), the phone sees the result.
     val raw = FrameBuilder(FrameType.SET_DISPLAY).u8(200).u16(100).u16(999).u16(5000).u16(3000).u8(7).u8(9).u8(0xFF).build()
     val clamped = DisplaySettings(brightness = 200, contrast = 0.5f, blackLevel = 0.3f, gamma = 2f, saturation = 2f,
-        rotation = 3, mode = DisplayMode.LYRICS, landscapeLyrics = true, showProgress = true)
+        rotation = 3, mode = DisplayMode.EYES, landscapeLyrics = true, showProgress = true)  // (v1.4: modes go up to 2)
     Report.eq("raw out-of-range SET_DISPLAY is clamped by the firmware", listOf(clamped), displayStates(l.send(raw)))
     // Trailing bytes are ignored, a short frame is dropped (no reply).
     Report.eq("SET_DISPLAY with trailing bytes", listOf(DisplayCodec.clamp(cases[1])),
@@ -220,4 +221,28 @@ private fun info(d: DeviceSim) {
             Report.eq("Kotlin INFO encoding == firmware ($features, $maxLyrics)", hex(bytes), hex(k))
         }
     }
+}
+
+/** §12: what the phone's TEMPO frame says is what the firmware reads; a frame cut short is dropped. */
+private fun tempo(l: V11Link, d: DeviceSim) {
+    l.reset()
+    l.send(PhoneFrames.hello())
+    fun device(): Triple<Long, Int, Int> = d.call("TEMPO").first { it.startsWith("M ") }.split(' ').let {
+        Triple(it[1].toLong(16), it[2].toInt(), it[3].toInt())
+    }
+    val before = device().third
+    val cases = listOf(
+        0x51319466L to 118.0, 0xFFFFFFFFL to 171.0, 1L to 0.0, 0x80000001L to 92.37, 42L to 655.35, 7L to 1_000.0,
+        9L to Double.NaN, 10L to -3.0, 11L to 39.999,
+    )
+    for ((i, c) in cases.withIndex()) {
+        val (trackId, bpm) = c
+        l.send(PhoneFrames.tempo(trackId, bpm))
+        val want = if (bpm.isNaN() || bpm <= 0) 0 else Math.round(bpm * 100).coerceAtMost(0xFFFF).toInt()
+        Report.eq("tempo $trackId @ $bpm BPM", Triple(trackId, want, before + i + 1), device())
+    }
+    // a TEMPO without its bpm (6 bytes) is ignored, the last good one stays
+    val last = device()
+    l.send(PhoneFrames.tempo(99, 120.0).copyOf(6))
+    Report.eq("short TEMPO dropped", last, device())
 }

@@ -198,6 +198,7 @@ class FakeMusicLink(
             supportsUpdateMode = true,
             buildId = "nowplaying-c3@1.1.0+5e1d2c4",
             supportsShows = true,
+            supportsEyes = true,
         )
 
         val SampleLibraryItem = LibraryItem(

@@ -148,14 +148,32 @@ as the release `library` with a list file (the repo is public, so the app needs 
   declined giving a Sketchfab token; a personal "Music Link" cloud environment allowing
   api.sketchfab.com and sketchfab-prod-media.s3.amazonaws.com exists for a later session.
 
-**Eyes (preview only, Dec 8):** the user found the XM5 show choppy (stored JPEG frames, ~11 fps) and
-asked for robot eyes in the style of the little desk robots' rounded glowing eyes, with moods and
-emoji, rendered first. `firmware/MusicLink/src/ui/Eyes.h` (portable, header-only, not used by any
-sketch yet): Face (moods, springs, blinks, glances, squash-and-pop shape changes, particles) +
-Canvas (row-by-row nonzero scan conversion, 4 sub-rows, lids/smile clips). Preview:
-`firmware/tools/eyes-preview/render.sh` (60 fps MP4, 50 fps GIF, mood sheet). Mood triggers and the
-phone-gyro idea are in docs/IDEAS.md §3. On the device later: stream only the changed box (DMA),
-fixed-point and fewer contour points if the C3 (no FPU) needs it.
+**Eyes: built (PROTOCOL.md §12, v1.4, Dec 8)** — the user found the XM5 show choppy (stored JPEG
+frames, ~11 fps) and asked for robot eyes in the style of the little desk robots' rounded glowing
+eyes, with moods and emoji; then "the music reactions, super smooth and highly accurate".
+- `firmware/MusicLink/src/ui/Eyes.h` (portable, header-only): Face (15 moods incl. Groove and
+  Bored, springs, blinks, glances, squash-and-pop shape changes, particles) + an integer Canvas
+  (Q4 points, Q12 scan, 4 sub-rows, nonzero winding, lids/smile clips, glow outlines, FNV
+  signature) + MusicDirector (playing → Groove on the beat; new track → Surprised 0.75 s then
+  Happy; paused → Neutral, Bored after 60 s, Sleepy after 180 s). Big tables live on the heap
+  (`prepareShapes()`), so static RAM stays ~37.6 KB.
+- Beat lock: beats = positionMs × bpm / 60000 from song position 0 (assumes beat 0 at the start,
+  so some songs sit off-beat); squash on landing; every other beat above 135 BPM; unknown tempo →
+  a sway, never a fake beat.
+- `src/ui/EyesScreen.h`: skips unchanged frames, sends only this + last frame's merged boxes in
+  bands (blocking pushImage), borrows NowPlayingUI's cover buffer. Host estimate ~35% of the screen
+  per frame ≈ 16 ms at 27 MHz (40 MHz would help); not yet measured on the board — Serial `[eyes]`
+  stats every 10 s.
+- NowPlayingApp `enableEyes()`, display mode 2 (Serial `m 2`, app Display tab ▸ Eyes, shown only
+  when INFO bit 6 is set); the screensaver doesn't run while the eyes are up; backlight dims only
+  when Sleepy. NowPlayingC3 1.4.0 (flash 93%).
+- Protocol: INFO bit 6 = eyes, SET_DISPLAY mode 2, TEMPO 0x12 (trackId u32 + bpm×100 u16, 0 =
+  unknown), sent once per track right after PLAYBACK and again on a full sync.
+- App: `core/tempo/` (Deezer.kt pure + TempoService: only while an eyes display is connected,
+  1.2 s debounce, memory + disk cache, unknown re-asked after 7 days, Deezer error answers not
+  cached), LinkEngine `tempo` flow, ScreenMockup eyes face.
+- Preview: `firmware/tools/eyes-preview/render.sh` (tour, music with a simulated phone, mood sheet).
+  Mood triggers and the phone-gyro idea are in docs/IDEAS.md §3.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

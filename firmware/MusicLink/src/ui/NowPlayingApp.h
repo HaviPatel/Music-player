@@ -23,6 +23,7 @@
 
 #include <functional>
 
+#include "EyesScreen.h"
 #include "NowPlayingUI.h"
 
 namespace nptui {
@@ -220,7 +221,7 @@ class NowPlayingApp {
 
   NowPlayingApp(UI& ui, MusicLink& link, const nptui::AppConfig& cfg)
       : ui_(ui), link_(link), cfg_(cfg), settings_(cfg.defaults), lyricsSource_(link), boot_(cfg.bootPin),
-        prev_(cfg.prevPin), play_(cfg.playPin), next_(cfg.nextPin) {}
+        prev_(cfg.prevPin), play_(cfg.playPin), next_(cfg.nextPin), eyes_(ui.gfx()) {}
 
   void setPanelHook(PanelHook hook) { panelHook_ = std::move(hook); }
   const Settings& settings() const { return settings_; }
@@ -260,6 +261,12 @@ class NowPlayingApp {
   // Call before begin().
   void enableShows() { showsWanted_ = true; }
 
+  // v1.4: the "Eyes" display mode (mode 2, from the app's Display tab or Serial "m 2"): two eyes
+  // that live with the music: bobbing on the beat while it plays (the phone sends each song's
+  // tempo), surprised by a new song, calm when it stops, bored after a minute, asleep after three.
+  // Call before begin().
+  void enableEyes() { eyesWanted_ = true; }
+
   // Settings saved with "save" (unless config.h changed since). Call first in setup().
   void loadSettings() {
     Preferences prefs;
@@ -276,7 +283,7 @@ class NowPlayingApp {
     settings_ = s.saved;
     if (settings_.panel >= cfg_.panelPresets) settings_.panel = cfg_.defaults.panel;
     settings_.rotation &= 3;
-    settings_.mode = settings_.mode > 1 ? 1 : settings_.mode;
+    settings_.mode = settings_.mode > 2 ? 0 : settings_.mode;  // (2 = eyes: checked in begin())
     settings_.flags &= 3;
     Serial.println("tuning: using the values saved with 'save' (type 'reset' for config.h)");
   }
@@ -296,8 +303,9 @@ class NowPlayingApp {
   // UI buffers (before BLE: they want big contiguous blocks), MusicLink, the waiting screen.
   bool begin() {
     const uint16_t artSize = ui_.begin();  // the phone scales the cover to this
+    if (settings_.mode == 2 && !eyesWanted_) settings_.mode = 0;
     ui_.setTone(settings_.tone, false);
-    ui_.setView(settings_.rotation, settings_.mode, settings_.flags);
+    ui_.setView(settings_.rotation, uiMode(settings_.mode), settings_.flags);
     ui_.setLyricsSource(&lyricsSource_);
     if (powerOffMs_ > 0 && esp_reset_reason() == ESP_RST_BROWNOUT) {
       // Restarted because the supply sagged: a nearly empty battery (without a booster the
@@ -371,7 +379,13 @@ class NowPlayingApp {
     if (updateHandler_) {
       link_.onUpdateRequest([this](const char* secret) {
         wake(false);
+        const bool hadEyes = eyes_.running();
+        if (hadEyes) {  // the update screen must stay on (the eyes would draw over it)
+          eyes_.stop();
+          ui_.returnCoverBuffer();
+        }
         updateHandler_(secret);
+        if (hadEyes) syncEyes(true);  // still here: no update after all
       });
     }
     link_.onShowsChanged([this]() { showsChanged(); });
@@ -390,6 +404,7 @@ class NowPlayingApp {
     lc.buildId = buildId_;
     lc.updateMode = static_cast<bool>(updateHandler_);
     lc.shows = showsWanted_;
+    lc.eyes = eyesWanted_;
     const bool ok = link_.begin(lc);
     bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
@@ -407,6 +422,7 @@ class NowPlayingApp {
     ui_.setDeviceName(link_.deviceName());
     ui_.showWaiting();
     activity();
+    syncEyes(false);
     Serial.printf("cover %ux%u, advertising as \"%s\"\n", artSize, artSize, link_.deviceName());
     nptui::printMemory("ready");
     Serial.println("type \"help\" for live colour / brightness tuning");
@@ -446,6 +462,10 @@ class NowPlayingApp {
     if (saveDue_ && millis() - changedAt_ >= kSaveDelayMs) {  // debounced: slider drags write once
       saveDue_ = false;
       saveSettings(false);
+    }
+    if (eyes_.running()) {
+      eyesFrame();
+      return;
     }
     ui_.update(link_.positionMs(), link_.durationMs());
     if (!ui_.animating()) delay(2);
@@ -582,6 +602,7 @@ class NowPlayingApp {
   }
 
   void updateScreensaver() {
+    if (eyes_.running()) return;  // the eyes have their own idle life
     const uint32_t now = millis();
     // stopped music: paused, connected with nothing playing, or no phone
     const bool quiet = (ui_.idle() || ui_.paused()) && !ui_.testPattern() && !link_.showReceiving();
@@ -622,6 +643,70 @@ class NowPlayingApp {
     if (musiclink::showFrame(showData_, showSize_, static_cast<uint16_t>(idx), jpeg, n)) ui_.drawShowFrame(jpeg, n);
   }
 
+  // ---- v1.4 eyes ----
+  static uint8_t uiMode(uint8_t mode) { return mode == 2 ? 0 : mode; }  // under the eyes: now playing
+
+  // Starts or stops the eyes to match the settings; restart = the screen turned (new size).
+  void syncEyes(bool restart) {
+    const bool want = eyesWanted_ && settings_.mode == 2 && !ui_.testPattern();
+    if (want == eyes_.running() && !(want && restart)) return;
+    if (eyes_.running()) {
+      eyes_.stop();
+      ui_.returnCoverBuffer();
+      if (!want) {
+        ui_.endShow(true);
+        Serial.println("[eyes] off");
+        return;
+      }
+    }
+    closeShow(false);  // (a screensaver show, if one was playing)
+    ui_.beginShow();   // the UI keeps taking the music's state but draws nothing
+    size_t bytes = 0;
+    void* scratch = ui_.lendCoverBuffer(bytes);
+    if (!eyes_.start(scratch, bytes, static_cast<uint32_t>(ESP.getEfuseMac()) ^ micros())) {
+      Serial.println("[eyes] not enough memory: back to now playing");
+      ui_.returnCoverBuffer();
+      settings_.mode = 0;
+      ui_.endShow(true);
+      settingsChanged();
+      return;
+    }
+    Serial.printf("[eyes] on (%s, %u bytes)\n", scratch != nullptr && bytes >= eyes_.bytes() ? "in the cover buffer" : "allocated",
+                  static_cast<unsigned>(eyes_.bytes()));
+    eyesLog_ = millis();
+  }
+
+  // One eyes frame (about 60 a second): the music decides the mood.
+  void eyesFrame() {
+    const uint32_t nowUs = micros();
+    if (nowUs - eyesLastUs_ < kEyesFrameUs) {
+      delay(1);
+      return;
+    }
+    eyesLastUs_ = nowUs;
+    eyes::MusicState m;
+    m.hasTrack = link_.hasTrack();
+    m.trackId = link_.track().id;
+    m.playing = ui_.playing();  // (what the screen shows: includes the button's instant feedback)
+    m.positionMs = link_.positionMs();
+    m.bpmX100 = link_.tempoX100();
+    eyes_.director().update(eyes_.face(), m, millis() / 1000.0f);
+    eyes_.frame(nowUs);
+    if (millis() - eyesLog_ >= 10000) {  // every 10 s: how smooth it is
+      const auto& s = eyes_.stats();
+      const uint32_t sent = s.frames - s.skipped;
+      const float secs = (millis() - eyesLog_) / 1000.0f;
+      Serial.printf("[eyes] %s: %.0f frames/s, %lu of %lu unchanged; a sent frame: %.1f ms draw + %.1f ms send, "
+                    "%lu px; worst %.1f ms; tempo %.1f BPM\n",
+                    eyes::moodName(eyes_.face().mood()), s.frames / secs, static_cast<unsigned long>(s.skipped),
+                    static_cast<unsigned long>(s.frames), sent ? s.drawUs / 1000.0f / sent : 0.0f,
+                    sent ? s.sendUs / 1000.0f / sent : 0.0f, static_cast<unsigned long>(sent ? s.pixels / sent : 0),
+                    s.worstUs / 1000.0f, m.bpmX100 / 100.0f);
+      eyes_.resetStats();
+      eyesLog_ = millis();
+    }
+  }
+
   // ---- backlight: settings.backlight while something happens, dimmed after a quiet while,
   // changes fade smoothly ----
   void activity() { lastActivity_ = millis(); }
@@ -641,8 +726,9 @@ class NowPlayingApp {
     const bool quiet = ui_.idle() || ui_.paused();
     // a screensaver still to come (or playing) keeps the backlight up; it dims after it
     const bool screensaverDue = ssId_[0] != '\0' && !ssDone_;
-    const bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() && !screensaverDue &&
-                     millis() - lastActivity_ >= cfg_.dimAfterS * 1000u;
+    bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() && !screensaverDue &&
+               millis() - lastActivity_ >= cfg_.dimAfterS * 1000u;
+    if (eyes_.running()) dim = cfg_.dimAfterS > 0 && eyes_.face().mood() == eyes::Mood::Sleepy;  // asleep: dim
     const int target = dim ? cfg_.backlightDim : settings_.backlight;
     if (target == backlightNow_ || millis() - lastFadeStep_ < 10) return;
     lastFadeStep_ = millis();
@@ -701,7 +787,7 @@ class NowPlayingApp {
   void printHelp() const {
     Serial.println("commands:");
     Serial.println("  b <0-255>   brightness           r <0-3>  rotation (0 portrait, 1 landscape, 2/3 flipped)");
-    Serial.println("  m <0|1>     mode (0 now playing, 1 lyrics)   f <0-3>  flags (1 lyrics in landscape, 2 progress)");
+    Serial.println("  m <0|1|2>   mode (0 now playing, 1 lyrics, 2 eyes)   f <0-3>  flags (1 lyrics in landscape, 2 progress)");
     if (cfg_.panelPresets > 0) Serial.printf("  p <0-%u>     panel preset (%s)\n", static_cast<unsigned>(cfg_.panelPresets - 1), cfg_.panelHelp);
     Serial.println("  c <x>       contrast 0.5..2      k <x>  black level 0..0.3");
     Serial.println("  g <x>       gamma 0.5..2         s <x>  saturation 0..2");
@@ -737,12 +823,13 @@ class NowPlayingApp {
     const bool viewChanged = next.rotation != prev.rotation || next.mode != prev.mode || next.flags != prev.flags;
     const bool test = ui_.testPattern();
     if (toneChanged) ui_.setTone(next.tone, !viewChanged && !test);
-    if (viewChanged) ui_.setView(next.rotation, next.mode, next.flags);  // redraws
+    if (viewChanged) ui_.setView(next.rotation, uiMode(next.mode), next.flags);  // redraws (unless the eyes are up)
     if (test && (toneChanged || next.backlight != prev.backlight)) {
       char buf[64];
       caption(buf, sizeof buf);
       ui_.showTestPattern(true, buf);
     }
+    if (viewChanged) syncEyes(next.rotation != prev.rotation);  // into / out of the eyes, or turned
     settingsChanged();
   }
 
@@ -770,7 +857,7 @@ class NowPlayingApp {
       next.rotation = static_cast<uint8_t>(clampf(v, 0, 3));
       applySettings(next);
     } else if (strcmp(line, "m") == 0 && hasArg) {
-      next.mode = static_cast<uint8_t>(clampf(v, 0, 1));
+      next.mode = static_cast<uint8_t>(clampf(v, 0, eyesWanted_ ? 2 : 1));
       applySettings(next);
     } else if (strcmp(line, "f") == 0 && hasArg) {
       next.flags = static_cast<uint8_t>(clampf(v, 0, 3));
@@ -800,6 +887,7 @@ class NowPlayingApp {
       char buf[64];
       caption(buf, sizeof buf);
       ui_.showTestPattern(!ui_.testPattern(), buf);
+      syncEyes(false);  // the pattern takes the screen from the eyes (and gives it back)
     } else if (strcmp(line, "save") == 0) {
       if (!saveSettings(false)) return;  // (it said why; the settings stay unsaved)
       saveDue_ = false;
@@ -871,6 +959,11 @@ class NowPlayingApp {
   size_t lineLen_ = 0;
   // v1.3 screensaver
   bool showsWanted_ = false;
+  // v1.4 eyes
+  static constexpr uint32_t kEyesFrameUs = 16000;  // at most ~60 frames a second
+  bool eyesWanted_ = false;
+  eyes::EyesScreen<typename UI::GfxType> eyes_;
+  uint32_t eyesLastUs_ = 0, eyesLog_ = 0;
   char ssId_[musiclink::kMaxShowIdBytes + 1] = {};  // "" = none
   uint16_t ssDelayS_ = 60;
   bool ssDone_ = false;     // it ran its 10 minutes (or failed) in this quiet stretch

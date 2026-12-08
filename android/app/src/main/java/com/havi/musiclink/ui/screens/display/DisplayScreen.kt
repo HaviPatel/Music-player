@@ -123,10 +123,13 @@ fun DisplayScreen(
                     shown.mode == DisplayMode.LYRICS && !settings.sendLyrics ->
                         stringResource(R.string.display_mode_footer_lyrics_off)
                     shown.mode == DisplayMode.LYRICS -> stringResource(R.string.display_mode_footer_lyrics)
+                    shown.mode == DisplayMode.EYES -> stringResource(R.string.display_mode_footer_eyes)
                     else -> stringResource(R.string.display_mode_footer_now_playing)
                 },
             ) {
-                val modes = DisplayMode.entries
+                // Eyes only for firmware that has them (INFO bit 6), or when the device already shows them.
+                val eyesOffered = connected?.info?.supportsEyes == true || shown.mode == DisplayMode.EYES
+                val modes = DisplayMode.entries.filter { it != DisplayMode.EYES || eyesOffered }
                 Box(
                     Modifier
                         .layoutId(SeparatorInset(16.dp))
@@ -139,6 +142,7 @@ fun DisplayScreen(
                                 when (mode) {
                                     DisplayMode.NOW_PLAYING -> R.string.display_mode_now_playing
                                     DisplayMode.LYRICS -> R.string.display_mode_lyrics
+                                    DisplayMode.EYES -> R.string.display_mode_eyes
                                 },
                             )
                         },

@@ -66,6 +66,7 @@ struct LyricsSource {
 template <class Gfx, class Sprite>
 class NowPlayingUI {
  public:
+  using GfxType = Gfx;
   explicit NowPlayingUI(Gfx& tft) : tft_(tft), titleSpr_(&tft), bodySpr_(&tft), lyBand_(&tft) {
     const nptui::Tone t = {1.0f, 0.0f, 1.0f, 1.0f};
     tone_ = t;
@@ -169,6 +170,18 @@ class NowPlayingUI {
     copy_ = nullptr;
     copyValid_ = false;
   }
+  // Lends the paused-size cover buffer (copyBytes()) as scratch memory, e.g. to the eyes, while a
+  // show has the screen (beginShow .. endShow: nothing here touches it then). The cover is decoded
+  // again when it is next needed. nullptr if there is none.
+  void* lendCoverBuffer(size_t& bytes) {
+    bytes = 0;
+    if (copy_ == nullptr) return nullptr;
+    copyValid_ = false;
+    bytes = copyBytes();
+    return copy_;
+  }
+  void returnCoverBuffer() { copyValid_ = false; }
+  Gfx& gfx() { return tft_; }
   uint16_t pausedSize() const { return static_cast<uint16_t>(L_.P); }
 
   void setDeviceName(const char* name) { snprintf(deviceName_, sizeof deviceName_, "%s", name); }

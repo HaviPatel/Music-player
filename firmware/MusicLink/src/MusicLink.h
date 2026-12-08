@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.3.0"
+#define MUSICLINK_VERSION "1.4.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 3
+#define MUSICLINK_VERSION_MINOR 4
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -116,6 +116,9 @@ struct MusicLinkConfig {
   // used as raw storage (so no SPIFFS/LittleFS in the same sketch). The phone installs them;
   // the sketch plays them (screensaver(), showOpen()). Sets INFO bit 5 when the partition exists.
   bool shows = false;
+  // v1.4: the sketch has an eyes screen (SET_DISPLAY mode 2) and wants each song's tempo (TEMPO,
+  // §12): sets INFO bit 6. Without it a mode 2 from the phone becomes 0.
+  bool eyes = false;
 };
 
 struct MusicLinkStats {
@@ -204,6 +207,10 @@ class MusicLink {
   const uint8_t* showOpen(const char* id, uint32_t& size);
   void showClose();
   bool showReceiving() const;  // a show is arriving from the phone right now
+
+  // ---- v1.4 tempo (config.eyes) ----
+  // The current track's tempo in beats per minute x100 (11800 = 118 BPM); 0 = not known (yet).
+  uint16_t tempoX100() const;
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and

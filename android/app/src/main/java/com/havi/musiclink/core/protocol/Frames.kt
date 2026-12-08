@@ -36,6 +36,12 @@ object PhoneFrames {
             .u8(actions)
             .build()
 
+    /** §12: the tempo of [trackId] in beats per minute (0 or less = unknown), sent as BPM × 100. */
+    fun tempo(trackId: Long, bpm: Double): ByteArray {
+        val x100 = if (bpm.isNaN() || bpm <= 0) 0 else Math.round(bpm * 100).coerceIn(0L, 0xFFFFL).toInt()
+        return FrameBuilder(FrameType.TEMPO).u32(trackId).u16(x100).build()
+    }
+
     fun artBegin(
         artId: Long,
         trackId: Long,
@@ -210,13 +216,15 @@ object DeviceInfoCodec {
             supportsUpdateMode = features and 0x10 != 0,
             buildId = buildId,
             supportsShows = features and 0x20 != 0,
+            supportsEyes = features and 0x40 != 0,
         )
     }
 
     fun encode(info: DeviceInfo): ByteArray {
         val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0) or
             (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0) or
-            (if (info.supportsUpdateMode) 0x10 else 0) or (if (info.supportsShows) 0x20 else 0)
+            (if (info.supportsUpdateMode) 0x10 else 0) or (if (info.supportsShows) 0x20 else 0) or
+            (if (info.supportsEyes) 0x40 else 0)
         // FrameBuilder always starts with a "type" byte: protocolVersion takes that slot.
         val builder = FrameBuilder(info.protocolVersion)
             .u8(info.artFormat.wire)

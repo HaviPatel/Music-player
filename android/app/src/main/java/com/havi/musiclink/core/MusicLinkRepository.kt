@@ -41,6 +41,7 @@ import com.havi.musiclink.core.model.ScanState
 import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.service.MusicLinkService
 import com.havi.musiclink.core.settings.SettingsStore
+import com.havi.musiclink.core.tempo.TempoService
 import com.havi.musiclink.core.update.AppUpdater
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -79,12 +80,17 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
 
     private val media = MediaSessionMonitor(app, mainScope, log, settingsStore.settings, playerNotifications)
     private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings)
+
+    /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
+    private val eyesConnected = MutableStateFlow(false)
+    private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
         settings = settingsStore.settings,
         artEncoder = ArtEncoder(),
         lyrics = lyricsService.current,
+        tempo = tempoService.current,
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(
@@ -159,6 +165,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         if (initial.notificationAccess) media.start()
 
         mainScope.launch { bluetooth.adapterOn.drop(1).collect { recomputePermissions() } }
+        mainScope.launch {
+            connection.collect { state -> eyesConnected.value = (state as? ConnectionState.Connected)?.info?.supportsEyes == true }
+        }
         mainScope.launch {
             // Remember what each device reports (never pushed back to it: the device wins, §9.2).
             combine(connection, engine.display, ::Pair).collect { (state, live) ->

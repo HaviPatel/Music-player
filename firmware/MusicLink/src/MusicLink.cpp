@@ -275,6 +275,9 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   uint32_t rxUpdateVersion = 0;
   // v1.3 (the store itself locks; these are under stateMutex)
   bool showsDirty = false;           // SHOWS still to send (after HELLO / a change)
+  // v1.4
+  uint32_t rxTempoTrack = 0;
+  uint16_t rxTempoBpm = 0;
   PendingShowStatus pendingShow;     // the newest SHOW_STATUS the stack had no buffer for
   int8_t pendingIdx = -1;    // completed image waiting for loop()
   int8_t loopOwnedIdx = -1;  // image handed to the sketch
@@ -727,6 +730,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     Lock l(stateMutex);
     rxDisplay = ds;
     rxDisplay.clamp();
+    if (!cfg.eyes && rxDisplay.mode > 1) rxDisplay.mode = 0;  // no eyes screen here
     ++rxDisplayVersion;
     pushEventLocked(EvType::DisplaySet);
   }
@@ -738,6 +742,13 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   void onLyricsLines(const LyricsLinesFrame& f) override {
     Lock l(stateMutex);
     if (lyrics.addLines(f)) pushEventLocked(EvType::Lyrics);
+  }
+  void onTempo(uint32_t trackId, uint16_t bpmX100) override {
+    if (!cfg.eyes) return;
+    Lock l(stateMutex);
+    rxTempoTrack = trackId;
+    rxTempoBpm = bpmX100;
+    hostLog("%sTEMPO %lu (x100) for track #%08lx", "", bpmX100, trackId);
   }
   void onLyricsNone(uint32_t trackId) override {
     Lock l(stateMutex);
@@ -915,7 +926,8 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
                                        (config.displaySettings ? kFeatureDisplaySettings : 0) |
                                        (d->lyrics.ready() ? kFeatureLyrics : 0) |
                                        (config.updateMode ? kFeatureUpdateMode : 0) |
-                                       (d->shows != nullptr ? kFeatureShows : 0));
+                                       (d->shows != nullptr ? kFeatureShows : 0) |
+                                       (config.eyes ? kFeatureEyes : 0));
   info.maxLyricsBytes = d->lyrics.ready() ? d->lyrics.maxBytes() : 0;
   info.jpegQuality = config.jpegQuality > 100 ? 100 : config.jpegQuality;
   info.firmwareName = d->fwName;
@@ -1279,6 +1291,13 @@ void MusicLink::showClose() {
 }
 
 bool MusicLink::showReceiving() const { return showsReady() && impl_->shows->installing(); }
+
+// ---- v1.4 tempo ----
+uint16_t MusicLink::tempoX100() const {
+  if (impl_ == nullptr || !impl_->hasTrack) return 0;
+  Lock l(impl_->stateMutex);
+  return impl_->rxTempoTrack == impl_->track.id ? impl_->rxTempoBpm : 0;
+}
 
 bool MusicLink::requestSync() {
   if (impl_ == nullptr) return false;

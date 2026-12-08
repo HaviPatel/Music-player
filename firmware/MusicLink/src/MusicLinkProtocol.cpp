@@ -270,7 +270,7 @@ void DisplaySettings::clamp() {
   gamma = clampTo<uint16_t>(gamma, 500, 2000);
   saturation = clampTo<uint16_t>(saturation, 0, 2000);
   rotation = clampTo<uint8_t>(rotation, 0, 3);
-  mode = clampTo<uint8_t>(mode, 0, 1);
+  mode = clampTo<uint8_t>(mode, 0, 2);  // (2 = eyes: devices without INFO bit6 use 0..1)
   flags &= static_cast<uint8_t>(kDisplayLandscapeLyrics | kDisplayShowProgress);
 }
 
@@ -337,6 +337,13 @@ bool parseLyricsLines(const uint8_t* f, size_t len, LyricsLinesFrame& out) {
 bool parseLyricsNone(const uint8_t* f, size_t len, uint32_t& trackId) {
   if (!isType(f, len, FrameType::LyricsNone) || len < 5) return false;
   trackId = rd32(f + 1);
+  return true;
+}
+
+bool parseTempo(const uint8_t* f, size_t len, uint32_t& trackId, uint16_t& bpmX100) {
+  if (!isType(f, len, FrameType::Tempo) || len < 7) return false;
+  trackId = rd32(f + 1);
+  bpmX100 = rd16(f + 5);
   return true;
 }
 
@@ -917,6 +924,12 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
     case FrameType::LyricsNone: {
       uint32_t tid = 0;
       if ((ok = parseLyricsNone(f, len, tid))) listener_.onLyricsNone(tid);
+      break;
+    }
+    case FrameType::Tempo: {
+      uint32_t tid = 0;
+      uint16_t bpm = 0;
+      if ((ok = parseTempo(f, len, tid, bpm))) listener_.onTempo(tid, bpm);
       break;
     }
     case FrameType::UpdateMode: {

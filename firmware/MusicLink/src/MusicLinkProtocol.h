@@ -51,6 +51,7 @@ enum class FrameType : uint8_t {
   Hello = 0x01,
   Track = 0x10,
   Playback = 0x11,
+  Tempo = 0x12,        // v1.4 §12
   ArtBegin = 0x20,
   ArtChunk = 0x21,
   ArtEnd = 0x22,
@@ -107,6 +108,7 @@ enum FeatureBits : uint8_t {
   kFeatureLyrics = 1u << 3,           // v1.1: LYRICS_* (INFO carries maxLyricsBytes)
   kFeatureUpdateMode = 1u << 4,       // v1.2: UPDATE_MODE / UPDATE_STATUS (§10)
   kFeatureShows = 1u << 5,            // v1.3: SHOW_* / SHOWS (§11)
+  kFeatureEyes = 1u << 6,             // v1.4: SET_DISPLAY mode 2 (eyes) and TEMPO (§12)
 };
 
 const char* toString(PlayState s);
@@ -198,7 +200,7 @@ bool parseSessionClear(const uint8_t* frame, size_t len);
 // ---------------------------------------------------------------------------
 // v1.1 §9.2 display settings
 // ---------------------------------------------------------------------------
-enum class DisplayMode : uint8_t { NowPlaying = 0, Lyrics = 1 };
+enum class DisplayMode : uint8_t { NowPlaying = 0, Lyrics = 1, Eyes = 2 };  // Eyes: v1.4 §12
 enum DisplayFlagBits : uint8_t {
   kDisplayLandscapeLyrics = 1u << 0,  // lyrics beside the cover in landscape now-playing
   kDisplayShowProgress = 1u << 1,
@@ -253,6 +255,8 @@ bool parseLyricsBegin(const uint8_t* frame, size_t len, LyricsBeginFrame& out);
 // Fails unless all `count` lines are present and well-formed.
 bool parseLyricsLines(const uint8_t* frame, size_t len, LyricsLinesFrame& out);
 bool parseLyricsNone(const uint8_t* frame, size_t len, uint32_t& trackId);
+// v1.4 §12: TEMPO (bpm x100, 0 = unknown).
+bool parseTempo(const uint8_t* frame, size_t len, uint32_t& trackId, uint16_t& bpmX100);
 // Iterates the lines of a parsed LYRICS_LINES frame: start with pos = 0. `text` is NOT
 // NUL-terminated (textLen bytes).
 bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen);
@@ -551,6 +555,8 @@ class ReceiverListener {
   virtual void onLyricsBegin(const LyricsBeginFrame&) {}
   virtual void onLyricsLines(const LyricsLinesFrame&) {}
   virtual void onLyricsNone(uint32_t /*trackId*/) {}
+  // v1.4 §12: the tempo of track `trackId` (beats per minute x100, 0 = unknown).
+  virtual void onTempo(uint32_t /*trackId*/, uint16_t /*bpmX100*/) {}
   // v1.2 §10.
   virtual void onUpdateMode(const UpdateModeFrame&) {}
 

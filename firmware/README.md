@@ -422,6 +422,25 @@ A show is a `.show` file: a 32-byte header, a frame table and baseline JPEG fram
 (`tools/showfile.py` packs and checks them). `firmware/tools/ui-preview` renders one through the real
 drawing code: `render_c3 240 320 out/p some.show show`.
 
+### Eyes (v1.4)
+
+NowPlayingC3 1.4 (and NowPlayingTFT) can show **two glowing eyes** instead of Now Playing
+(`app.enableEyes()`, PROTOCOL.md §12). Pick **Eyes** in the app's Display tab (or Serial `m 2`).
+They live with the music:
+- **Playing:** they bob on the beat with a little squash as each beat lands, and music notes float
+  up. The app looks the song's tempo up (Deezer, by title and artist, like the lyrics) and sends it
+  as TEMPO; the beat is worked out from the song position, so a seek or a pause stays in step. Above
+  135 BPM they bob every other beat. Without a known tempo they sway gently instead of faking a beat.
+- **A new song:** surprised for a moment, then happy.
+- **Paused:** calm and looking around; bored after 1 minute; sleepy with Zzz (and the backlight
+  dimmed) after 3 minutes. Pressing play wakes them up happy.
+
+They're drawn fresh every frame by `src/ui/Eyes.h` (whole-number maths, no FPU needed) and
+`src/ui/EyesScreen.h`, which sends only the boxes around what moved (and skips frames where nothing
+did), borrowing the cover buffer while they're up. Serial prints `[eyes]` numbers every 10 s:
+frames per second, how many were skipped and how long drawing and sending took. A sped-up preview
+of the same code: `firmware/tools/eyes-preview/render.sh` (the `music` part).
+
 If the Library says...
 - *"can't install from the phone yet"*: the board runs a NowPlayingC3 from before 1.2 (step 2).
 - *"no updater"* or *"an older updater"*: step 1.

@@ -72,3 +72,6 @@ object LyricsFrames {
         return out
     }
 }
+
+/** §12: the tempo of one track in beats per minute; 0 = looked up, none known. */
+data class TrackTempo(val trackId: Long, val bpm: Double)

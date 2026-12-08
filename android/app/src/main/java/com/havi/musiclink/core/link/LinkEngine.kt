@@ -36,6 +36,7 @@ import com.havi.musiclink.core.protocol.ShowStatusCode
 import com.havi.musiclink.core.protocol.ShowTransfer
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
+import com.havi.musiclink.core.protocol.TrackTempo
 import com.havi.musiclink.core.protocol.UpdateStatusCode
 import com.havi.musiclink.core.protocol.Crc32
 import kotlinx.coroutines.CancellationException
@@ -72,6 +73,8 @@ internal class LinkEngine(
     private val artEncoder: ArtworkEncoder,
     /** Lyrics for the current track once looked up (§9.3); matched to the track by trackId. */
     private val lyrics: StateFlow<TrackLyrics?> = MutableStateFlow(null),
+    /** The current track's tempo once looked up (§12); sent to devices with eyes. */
+    private val tempo: StateFlow<TrackTempo?> = MutableStateFlow(null),
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
@@ -297,6 +300,9 @@ internal class LinkEngine(
         /** What was queued as lyrics for [lastTrackId]: the [TrackLyrics] object, or [LYRICS_OFF]. */
         private var lyricsQueued: Any? = null
 
+        /** The TEMPO queued for [lastTrackId] (§12). */
+        private var tempoQueued: TrackTempo? = null
+
         // SET_DISPLAY echo bookkeeping (each SET_DISPLAY is answered by one DISPLAY_STATE).
         private var displayEditsSent = displayEditCount.get()
         private var displayEchoesAwaited = 0
@@ -334,6 +340,7 @@ internal class LinkEngine(
             scope.launch { transport.phy.collect { phy -> _stats.update { it.copy(phy = phy) } } }
             scope.launch { nowPlaying.collect { apply(it) } }
             scope.launch { lyrics.collect { updateLyrics() } }
+            if (info.supportsEyes) scope.launch { tempo.collect { updateTempo() } }
             scope.launch {
                 // The value the full sync above used is handled; a change since then (even before
                 // this collector started) is not.
@@ -369,6 +376,7 @@ internal class LinkEngine(
             if (forgetDeliveredArt) lastOk = null
             dropArt()
             dropLyrics()
+            tempoQueued = null
             apply(nowPlaying.value)
         }
 
@@ -385,6 +393,7 @@ internal class LinkEngine(
                     clearedTrackId = null
                     dropArt()
                     dropLyrics()
+                    tempoQueued = null
                     scheduler.queueSessionClear(PhoneFrames.sessionClear())
                     wake()
                 }
@@ -396,6 +405,7 @@ internal class LinkEngine(
                 // The previous track's artwork must not finish arriving under the new title.
                 dropArt()
                 dropLyrics() // the device clears its lyrics on a new TRACK (§9.3)
+                tempoQueued = null
                 lastTrackId = trackId
             }
             val trackFrame = PhoneFrames.track(trackId, np.durationMs, np.title, np.artist, np.album, np.appLabel)
@@ -410,6 +420,19 @@ internal class LinkEngine(
             }
             updateArt()
             updateLyrics()
+            updateTempo()
+            wake()
+        }
+
+        /** §12: the current track's TEMPO, once per track (and again after a full sync). */
+        private fun updateTempo() {
+            if (!info.supportsEyes || sessionCleared) return
+            val trackId = lastTrackId ?: return
+            val found = tempo.value?.takeIf { it.trackId == trackId } ?: return
+            if (tempoQueued == found) return
+            tempoQueued = found
+            scheduler.queueTempo(PhoneFrames.tempo(found.trackId, found.bpm))
+            log.d(TAG, if (found.bpm > 0) "Tempo ${"%.1f".format(found.bpm)} BPM" else "Tempo unknown")
             wake()
         }
 

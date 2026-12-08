@@ -72,6 +72,7 @@ def lyrics_lines(tid, first, lines):
     return out
 
 def lyrics_none(tid): return u8(0x52) + u32(tid)
+def tempo(tid, bpm_x100): return u8(0x12) + u32(tid) + u16(bpm_x100)
 
 # v1.2 (§10): installs from the phone
 def update_mode(secret): return u8(0x60) + string(secret)
@@ -156,6 +157,9 @@ def main():
                                               (17250, "Café ☕ 日本")]),
         "lyrics_lines_unsynced": lyrics_lines(tid, 0, [(0xFFFFFFFF, "Plain line")]),
         "lyrics_none": lyrics_none(tid),
+        "tempo": tempo(tid, 11800),
+        "tempo_unknown": tempo(tid, 0),
+        "set_display_eyes": display(170, 1100, 30, 1050, 1100, 0, 2, 0b10, 0x40),
         # v1.2 additions (PROTOCOL.md §10)
         "update_mode": update_mode("Zt8sQ2mN4vXc7LpA"),
         "update_status_ready": update_status(0, "MusicLink-1A2B"),
@@ -203,6 +207,8 @@ def main():
                                          + string("nowplaying-c3@1.2.0+3f2a1b0")),
         "info_example_v13": hx(info(1, 1, 220, 220, 24576, 0b111111, 0, "MusicLink C3 1.3") + u16(8192)
                                + string("nowplaying-c3@1.3.0+3f2a1b0")),
+        "info_example_v14": hx(info(1, 1, 220, 220, 24576, 0b1111111, 0, "MusicLink C3 1.4") + u16(8192)
+                               + string("nowplaying-c3@1.4.0+3f2a1b0")),
         "show_file_hex": hx(show_file),
         "show_file_crc32": f"{crc32(show_file):08x}",
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],

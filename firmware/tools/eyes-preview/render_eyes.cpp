@@ -1,15 +1,18 @@
-// Host preview of the eyes (firmware/MusicLink/src/ui/Eyes.h, the same code the display would run).
+// Host preview of the eyes (firmware/MusicLink/src/ui/Eyes.h): the same code and the same
+// whole-number drawing path (renderSpan565) the display runs.
 //
-//   render_eyes W H FPS tour   > frames.rgb     raw RGB24 frames of the mood tour (for ffmpeg)
+//   render_eyes W H FPS tour   > frames.rgb     raw RGB24 frames: every mood
+//   render_eyes W H FPS music  > frames.rgb     the Eyes mode with music (MusicDirector, simulated)
 //   render_eyes W H FPS sheet  OUTDIR           one still per mood: OUTDIR/NN_mood.ppm
-//   render_eyes W H FPS labels                  the tour's captions: "start end text" per line
+//   render_eyes W H FPS labels tour|music       captions: "start end text" per line
 //
-// It also prints (to stderr) how much of the screen changes per frame, and how long sending that
-// takes over SPI, to show the frame rate the display can keep.
+// Stats go to stderr: how much of the screen is sent per frame (only the boxes that changed) and
+// what that costs over SPI.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -23,7 +26,6 @@ struct Step {
   const char* label;
 };
 
-// The tour: every mood, long enough to see its life (blinks, glances, extras).
 static const Step kTour[] = {
     {Mood::Neutral, 4.5f, "Neutral - looks around and blinks"},
     {Mood::Happy, 3.0f, "Happy"},
@@ -39,33 +41,113 @@ static const Step kTour[] = {
     {Mood::Suspicious, 3.0f, "Suspicious"},
     {Mood::Confused, 2.5f, "Confused"},
     {Mood::Wink, 2.0f, "Wink"},
+    {Mood::Bored, 3.0f, "Bored"},
     {Mood::Neutral, 2.0f, "Neutral"},
 };
 
-static eyes::Canvas g_canvas;  // (big: keep it off the stack)
+// The music scenario: what the phone does, second by second. (Bored/sleepy come after 60 s and
+// 180 s on the display; here after 4 s and 9 s so the video stays short.)
+struct MusicEvent {
+  float at;
+  bool hasTrack, playing;
+  uint32_t track;
+  float bpm;
+  uint32_t positionMs;  // position at `at`
+  const char* label;
+};
+static const MusicEvent kMusic[] = {
+    {0.0f, false, false, 0, 0, 0, "Nothing playing - calm"},
+    {2.5f, true, true, 0x1111, 118, 0, "Song starts (118 BPM) - happy, then grooves on the beat"},
+    {11.0f, true, true, 0x2222, 92, 0, "Next song (92 BPM) - surprised, happy, groove"},
+    {19.0f, true, false, 0x2222, 92, 8000, "Paused - calm"},
+    {23.0f, true, false, 0x2222, 92, 8000, "Still paused - bored (after 1 min)"},
+    {28.0f, true, false, 0x2222, 92, 8000, "Still paused - sleepy (after 3 min)"},
+    {34.0f, true, true, 0x2222, 92, 8000, "Play again - happy hop, groove"},
+    {40.0f, true, true, 0x3333, 0, 0, "A song with no known tempo - sways"},
+    {46.0f, true, true, 0x3333, 0, 6000, ""},
+};
+static const float kMusicEnd = 46.0f;
 
-static void renderFrame(const eyes::Face& face, int w, int h, std::vector<unsigned char>& out, bool scan) {
-  face.draw(g_canvas);
-  std::vector<float> row(3 * w);
-  out.resize(static_cast<size_t>(w) * h * 3);
-  for (int y = 0; y < h; ++y) {
-    g_canvas.renderRow(y, row.data());
-    const float k = scan ? eyes::Face::scanline(y) : 1.0f;
-    for (int x = 0; x < w; ++x) {
-      for (int c = 0; c < 3; ++c) {
-        // through RGB565, like the panel
-        const float v = row[3 * x + c] * k;
-        const int levels = c == 1 ? 63 : 31;
-        const int q = static_cast<int>(v * levels + 0.5f);
-        out[(static_cast<size_t>(y) * w + x) * 3 + c] = static_cast<unsigned char>(q * 255 / levels);
-      }
+static eyes::Canvas g_canvas;
+
+struct Sender {  // what the display would send: this frame's boxes joined with the last frame's
+  std::vector<eyes::Box> prev;
+  double pixels = 0, maxPixels = 0;
+  long frames = 0, skipped = 0;
+  uint32_t lastSig = 0;
+  double renderUs = 0;
+
+  static void merge(std::vector<eyes::Box>& boxes) {
+    for (bool again = true; again;) {
+      again = false;
+      for (size_t i = 0; i < boxes.size() && !again; ++i)
+        for (size_t j = i + 1; j < boxes.size(); ++j) {
+          const eyes::Box &a = boxes[i], &b = boxes[j];
+          if (a.x0 <= b.x1 + 4 && b.x0 <= a.x1 + 4 && a.y0 <= b.y1 + 4 && b.y0 <= a.y1 + 4) {
+            eyes::Box m{std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
+            boxes[i] = m;
+            boxes.erase(boxes.begin() + static_cast<long>(j));
+            again = true;
+            break;
+          }
+        }
     }
   }
-}
+
+  void frame(int w, int h, std::vector<unsigned char>& rgb) {
+    ++frames;
+    const uint32_t sig = g_canvas.signature();
+    std::vector<eyes::Box> cur;
+    for (int i = 0; i < g_canvas.count(); ++i)
+      if (!g_canvas.box(i).empty()) cur.push_back(g_canvas.box(i));
+    if (sig == lastSig && frames > 1) {
+      ++skipped;  // nothing moved: the display sends nothing
+    } else {
+      std::vector<eyes::Box> send = cur;
+      send.insert(send.end(), prev.begin(), prev.end());
+      merge(send);
+      double px = 0;
+      for (const eyes::Box& b : send) px += static_cast<double>(b.x1 - b.x0) * (b.y1 - b.y0);
+      pixels += px;
+      maxPixels = px > maxPixels ? px : maxPixels;
+    }
+    lastSig = sig;
+    prev = cur;
+    // the full picture for the video (through the same RGB565 path)
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<uint16_t> row(w);
+    rgb.assign(static_cast<size_t>(w) * h * 3, 0);
+    for (int y = 0; y < h; ++y) {
+      g_canvas.renderSpan565(y, 0, w, row.data(), eyes::Face::scanline(y));
+      for (int x = 0; x < w; ++x) {
+        const uint16_t c = row[x];
+        unsigned char* p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+        p[0] = static_cast<unsigned char>(((c >> 11) & 31) * 255 / 31);
+        p[1] = static_cast<unsigned char>(((c >> 5) & 63) * 255 / 63);
+        p[2] = static_cast<unsigned char>((c & 31) * 255 / 31);
+      }
+    }
+    renderUs += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+  }
+
+  void report(float fps, int w, int h) const {
+    const long sent = frames - skipped;
+    const double avg = sent ? pixels / sent : 0;
+    auto ms = [](double px, double hz) { return px * 16.0 / hz * 1000.0; };
+    fprintf(stderr,
+            "%ld frames at %.0f fps, %ld unchanged (skipped). Sent per frame: average %.0f px (%.0f%% of the screen), "
+            "largest %.0f px.\nSPI (RGB565): average %.1f ms at 27 MHz / %.1f ms at 40 MHz; largest %.1f / %.1f ms. "
+            "Host: %.0f us to draw a whole frame.\n",
+            frames, fps, skipped, avg, 100.0 * avg / (w * h), maxPixels, ms(avg, 27e6), ms(avg, 40e6), ms(maxPixels, 27e6),
+            ms(maxPixels, 40e6), renderUs / (frames ? frames : 1));
+  }
+};
+
+static void writeFrame(const std::vector<unsigned char>& rgb) { fwrite(rgb.data(), 1, rgb.size(), stdout); }
 
 int main(int argc, char** argv) {
   if (argc < 5) {
-    fprintf(stderr, "usage: %s W H FPS tour|sheet OUTDIR|labels\n", argv[0]);
+    fprintf(stderr, "usage: %s W H FPS tour|music|sheet OUTDIR|labels tour|music\n", argv[0]);
     return 2;
   }
   const int w = atoi(argv[1]), h = atoi(argv[2]);
@@ -74,10 +156,17 @@ int main(int argc, char** argv) {
   const float dt = 1.0f / fps;
 
   if (mode == "labels") {
-    float t = 0;
-    for (const Step& s : kTour) {
-      printf("%.2f %.2f %s\n", t, t + s.seconds, s.label);
-      t += s.seconds;
+    const std::string which = argc > 5 ? argv[5] : "tour";
+    if (which == "music") {
+      const int n = sizeof kMusic / sizeof kMusic[0];
+      for (int i = 0; i + 1 < n; ++i)
+        if (kMusic[i].label[0]) printf("%.2f %.2f %s\n", kMusic[i].at, kMusic[i + 1].at, kMusic[i].label);
+    } else {
+      float t = 0;
+      for (const Step& s : kTour) {
+        printf("%.2f %.2f %s\n", t, t + s.seconds, s.label);
+        t += s.seconds;
+      }
     }
     return 0;
   }
@@ -85,19 +174,21 @@ int main(int argc, char** argv) {
   eyes::Face face;
   face.begin(w, h, 20261208);
   std::vector<unsigned char> frame;
+  Sender sender;
 
   if (mode == "sheet") {
     const char* dir = argc > 5 ? argv[5] : ".";
-    const Mood all[] = {Mood::Neutral, Mood::Happy,  Mood::Love,  Mood::Sparkle, Mood::Groove,     Mood::Surprised, Mood::Sad,
-                        Mood::Angry,   Mood::Sleepy, Mood::Dizzy, Mood::Laugh,   Mood::Suspicious, Mood::Confused,  Mood::Wink};
+    const Mood all[] = {Mood::Neutral, Mood::Happy,  Mood::Love,  Mood::Sparkle, Mood::Groove,     Mood::Surprised, Mood::Sad,     Mood::Angry,
+                        Mood::Sleepy,  Mood::Dizzy,  Mood::Laugh, Mood::Suspicious, Mood::Confused, Mood::Wink,      Mood::Bored};
     int n = 0;
     for (Mood m : all) {
-      face.begin(w, h, 20261208);  // each still on its own (no extras left from the one before)
-      face.holdBlinks(true);       // eyes open, looking ahead
+      face.begin(w, h, 20261208);  // each still on its own
+      face.holdBlinks(true);
       face.setGaze(0, 0);
       face.setMood(m);
-      for (int i = 0; i < static_cast<int>(1.6f * fps); ++i) face.update(dt);  // settled, extras flying
-      renderFrame(face, w, h, frame, true);
+      for (int i = 0; i < static_cast<int>(1.6f * fps); ++i) face.update(dt);
+      face.draw(g_canvas);
+      sender.frame(w, h, frame);
       char path[512];
       snprintf(path, sizeof path, "%s/%02d_%s.ppm", dir, n++, eyes::moodName(m));
       FILE* f = fopen(path, "wb");
@@ -109,42 +200,46 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  // tour: raw frames to stdout + what changes per frame
-  int px0 = 0, py0 = 0, px1 = 0, py1 = 0;
-  bool have = false;
-  double areaSum = 0;
-  long areaMax = 0, frames = 0;
+  if (mode == "music") {
+    eyes::MusicDirector director;
+    director.boredAfterS = 4;  // (compressed for the video, see kMusic)
+    director.sleepyAfterS = 9;
+    director.reset(0);
+    const int n = sizeof kMusic / sizeof kMusic[0];
+    int ev = 0;
+    float evAt = 0;
+    for (float t = 0; t < kMusicEnd; t += dt) {
+      while (ev + 1 < n && t >= kMusic[ev + 1].at) {
+        ++ev;
+        evAt = kMusic[ev].at;
+      }
+      const MusicEvent& e = kMusic[ev];
+      eyes::MusicState m;
+      m.hasTrack = e.hasTrack;
+      m.trackId = e.track;
+      m.playing = e.playing;
+      m.bpmX100 = static_cast<uint16_t>(e.bpm * 100);
+      m.positionMs = e.positionMs + (e.playing ? static_cast<uint32_t>((t - evAt) * 1000) : 0);
+      director.update(face, m, t);
+      face.update(dt);
+      face.draw(g_canvas);
+      sender.frame(w, h, frame);
+      writeFrame(frame);
+    }
+    sender.report(fps, w, h);
+    return 0;
+  }
+
   for (const Step& s : kTour) {
     face.setMood(s.mood);
-    const int n = static_cast<int>(s.seconds * fps + 0.5f);
-    for (int i = 0; i < n; ++i) {
+    const int frames = static_cast<int>(s.seconds * fps + 0.5f);
+    for (int i = 0; i < frames; ++i) {
       face.update(dt);
-      renderFrame(face, w, h, frame, true);
-      fwrite(frame.data(), 1, frame.size(), stdout);
-      int x0, y0, x1, y1;
-      if (g_canvas.bounds(x0, y0, x1, y1)) {
-        // what must be resent: this frame's box joined with the last one's (to erase it)
-        int a = x0, b = y0, c = x1, d = y1;
-        if (have) {
-          a = a < px0 ? a : px0;
-          b = b < py0 ? b : py0;
-          c = c > px1 ? c : px1;
-          d = d > py1 ? d : py1;
-        }
-        const long area = static_cast<long>(c - a) * (d - b);
-        areaSum += area;
-        areaMax = area > areaMax ? area : areaMax;
-        px0 = x0, py0 = y0, px1 = x1, py1 = y1;
-        have = true;
-      }
-      ++frames;
+      face.draw(g_canvas);
+      sender.frame(w, h, frame);
+      writeFrame(frame);
     }
   }
-  const double avg = areaSum / (frames ? frames : 1);
-  auto ms = [](double px, double hz) { return px * 16.0 / hz * 1000.0; };
-  fprintf(stderr,
-          "%ld frames at %.0f fps. Changed box per frame: average %.0f px (%.0f%% of the screen), largest %ld px.\n"
-          "Sending it (RGB565): average %.1f ms at 27 MHz / %.1f ms at 40 MHz; largest %.1f / %.1f ms.\n",
-          frames, fps, avg, 100.0 * avg / (w * h), areaMax, ms(avg, 27e6), ms(avg, 40e6), ms(areaMax, 27e6), ms(areaMax, 40e6));
+  sender.report(fps, w, h);
   return 0;
 }

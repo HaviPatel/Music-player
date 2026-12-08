@@ -41,6 +41,9 @@ pause, next, previous and seek.
 * The Library also has **screensavers** (shows): animations the display keeps in its spare flash
   and plays by itself once the music has stopped for a minute. They go over Bluetooth while the
   music keeps playing (§11). The first one is **XM5**: black over-ear headphones turning on black.
+* **Eyes** (Display tab ▸ Eyes, NowPlayingC3 1.4): two glowing eyes that bob on the song's beat
+  (the app looks the tempo up on Deezer), look surprised at a new song and fall asleep when the
+  music stays paused (§12).
 
 ---
 

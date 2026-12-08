@@ -2,7 +2,7 @@
 
 Where the keychain is heading: now-playing as a vinyl disc made from the album art, a clock,
 weather, photos from the phone, a face with eyes, and more later. Idea 2 (the Library: programs and
-shows) is built; idea 3's eyes are drawn (a preview so far); the rest are plans.
+shows) is built; idea 3's eyes are on the display with the music moods; the rest are plans.
 
 ## 1. Canvas mode: the app can show anything
 
@@ -73,7 +73,7 @@ itself. It would need an AI key and a paid request each time, and GitHub builds 
 The library above gives the same result with the code written here, and checked before it
 reaches the phone.
 
-## 3. Eyes: a face for the keychain (drawn; on the display later)
+## 3. Eyes: a face for the keychain (music moods built, v1.4)
 
 Two glowing robot eyes on black, in the style of little desk robots: rounded shapes that squash,
 blink, look around and change with a mood. The engine is `firmware/MusicLink/src/ui/Eyes.h`; the
@@ -96,8 +96,9 @@ squash-and-pop, like a blink.
 *happy ↔ sad* and *sleepy ↔ excited*. Things that happen nudge the sliders, the face shows whatever
 mood is nearest, and short reactions (surprised, love, dizzy, laughing) play for a few seconds on
 top before it settles back.
-- **Music:** playing → happy, grooving to the beat; a new song → a quick surprised blink, then
-  happy; paused for a while → bored, then sleepy; a song you like (or one you replay) → love.
+- **Music (built, v1.4):** playing → grooving on the song's real beat (tempo from Deezer, locked to
+  the song position); a new song → surprised, then happy; paused → calm, bored after a minute,
+  sleepy with Zzz after three. Still to do: a song you like (or one you replay) → love.
 - **The cover's colour:** the eyes take a tint from the album art (warm covers, warmer eyes).
 - **Lyrics** (the app already sends them, in time): words like "love" or "heart" → heart eyes for
   that line; "cry", "sad", "rain" → sad; "dance", "party" → sparkle.

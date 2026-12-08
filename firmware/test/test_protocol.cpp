@@ -325,6 +325,13 @@ struct Recorder : ReceiverListener {
     screensaverDelay = d;
     events.push_back("set_screensaver");
   }
+  uint32_t tempoTrack = 0;
+  uint16_t tempoBpm = 0;
+  void onTempo(uint32_t tid, uint16_t bpm) override {
+    tempoTrack = tid;
+    tempoBpm = bpm;
+    events.push_back("tempo");
+  }
 };
 
 static void feedFrames(Receiver& rx, const std::vector<Bytes>& frames) {
@@ -1172,7 +1179,7 @@ TEST(v11_display_settings_clamp) {
   CHECK_EQ(d.gamma, 2000);
   CHECK_EQ(d.saturation, 2000);
   CHECK_EQ(d.rotation, 3);
-  CHECK_EQ(d.mode, 1);
+  CHECK_EQ(d.mode, 2);  // v1.4: 2 = eyes
   CHECK_EQ(d.flags, kDisplayLandscapeLyrics | kDisplayShowProgress);
   DisplaySettings e = d;
   CHECK(e == d);
@@ -2024,6 +2031,57 @@ TEST(v13_show_store_power_cut_and_damage) {
   CHECK(st.begin());
   CHECK_EQ(st.count(), 0u);
   CHECK(install(st, "c", makeShow(1, 100, 3)) == ShowStatus::Done);
+}
+
+// ---------------------------------------------------------------------------
+// v1.4 §12 eyes and tempo
+// ---------------------------------------------------------------------------
+TEST(v14_tempo_and_eyes_mode) {
+  const uint32_t tid = VU32("track_id.id");
+  uint32_t t = 0;
+  uint16_t bpm = 1;
+  const Bytes f = frameVec("tempo");
+  CHECK(parseTempo(f.data(), f.size(), t, bpm));
+  CHECK_EQ(t, tid);
+  CHECK_EQ(bpm, 11800u);
+  const Bytes u = frameVec("tempo_unknown");
+  CHECK(parseTempo(u.data(), u.size(), t, bpm));
+  CHECK_EQ(bpm, 0u);
+  CHECK(!parseTempo(f.data(), f.size() - 1, t, bpm));
+  CHECK(!parseTempo(frameVec("lyrics_none").data(), frameVec("lyrics_none").size(), t, bpm));
+
+  Recorder rec;
+  Receiver rx(rec);
+  feedFrames(rx, {frameVec("track"), frameVec("tempo")});
+  CHECK(rec.events.size() == 2u && rec.events[1] == "tempo");
+  CHECK_EQ(rec.tempoTrack, tid);
+  CHECK_EQ(rec.tempoBpm, 11800u);
+  CHECK_EQ(rx.stats().malformedFrames, 0u);
+
+  // SET_DISPLAY with mode 2 (eyes)
+  DisplaySettings d;
+  const Bytes sd = frameVec("set_display_eyes");
+  CHECK(parseSetDisplay(sd.data(), sd.size(), d));
+  CHECK_EQ(d.mode, 2u);
+  CHECK_EQ(d.flags, kDisplayShowProgress);
+  uint8_t buf[kDisplayStateFrameSize];
+  const size_t n = encodeDisplayState(buf, sizeof buf, d);
+  CHECK_EQ(buf[0], 0x83u);
+  CHECK(Bytes(buf + 1, buf + n) == Bytes(sd.begin() + 1, sd.end()));
+
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics | kFeatureUpdateMode |
+                  kFeatureShows | kFeatureEyes;
+  info.firmwareName = "MusicLink C3 1.4";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.4.0+3f2a1b0";
+  uint8_t ib[kMaxInfoSize];
+  const size_t in = encodeInfo(ib, sizeof ib, info);
+  CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v14"));
 }
 
 int main() {

@@ -276,6 +276,18 @@ class Device final : public ReceiverListener {
     if (lyrics_.ready()) lyrics_.setNone(trackId);
   }
   const LyricsStore& lyrics() const { return lyrics_; }
+  // v1.4 §12, as MusicLink::Impl does it (with cfg.eyes): the last TEMPO is kept as it came.
+  void onTempo(uint32_t trackId, uint16_t bpmX100) override {
+    log(Json("tempo").u32hex("trackId", trackId).num("bpmX100", bpmX100));
+    tempoTrack_ = trackId;
+    tempoBpm_ = bpmX100;
+    ++tempoCount_;
+  }
+  std::string tempoLine() const {
+    char h[48];
+    snprintf(h, sizeof h, "M %08x %u %u", tempoTrack_, static_cast<unsigned>(tempoBpm_), tempoCount_);
+    return h;
+  }
   // v1.2 §10, as MusicLink::Impl + NowPlayingC3 do it: a bad secret is answered at once by the
   // glue (BAD_SECRET); a good one reaches the sketch, which (with an updater) answers READY.
   void onUpdateMode(const UpdateModeFrame& u) override {
@@ -412,6 +424,9 @@ class Device final : public ReceiverListener {
   bool haveReported_ = false;
   DisplaySettings reported_;  // the settings "in effect" (defaults until a SET_DISPLAY)
   LyricsStore lyrics_;
+  uint32_t tempoTrack_ = 0;
+  uint16_t tempoBpm_ = 0;
+  unsigned tempoCount_ = 0;
 };
 
 [[noreturn]] void usage() {
@@ -598,6 +613,8 @@ int main(int argc, char** argv) {
         const std::string th = toHex(reinterpret_cast<const uint8_t*>(txt), strlen(txt));
         out.push_back("Y " + std::to_string(l.startMs(i)) + " " + (th.empty() ? "-" : th));
       }
+    } else if (t[0] == "TEMPO") {
+      out.push_back(device.tempoLine());
     } else if (t[0] == "LYRICSAT" && t.size() == 2) {
       out.push_back("A " + std::to_string(device.lyrics().lineAt(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 10)))));
     } else if (t[0] == "QUIT") {

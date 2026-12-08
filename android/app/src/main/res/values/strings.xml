@@ -232,8 +232,10 @@
     <string name="display_mode_header">Screen</string>
     <string name="display_mode_now_playing">Now Playing</string>
     <string name="display_mode_lyrics">Lyrics</string>
+    <string name="display_mode_eyes">Eyes</string>
     <string name="display_mode_footer_now_playing">Shows the cover, song and artist.</string>
     <string name="display_mode_footer_lyrics">Shows the song’s words full-screen, following along as it plays.</string>
+    <string name="display_mode_footer_eyes">A pair of eyes that live with your music: they bob on the beat while a song plays, look surprised when a new one starts, get bored when it stays paused and fall asleep after a few minutes.</string>
     <string name="display_mode_footer_lyrics_off">Lyrics are turned off in Settings, so there won’t be any words to show until you turn them back on.</string>
     <string name="display_orientation_header">Orientation</string>
     <string name="display_orientation_portrait">Portrait</string>

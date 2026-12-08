@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -213,6 +214,7 @@ private fun ScreenContent(
     cover: @Composable (Modifier) -> Unit,
 ) {
     when {
+        face.mode == DisplayMode.EYES -> EyesFace(landscape = face.landscape)
         face.mode == DisplayMode.LYRICS -> Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
             LyricLines(lines = if (face.landscape) 5 else 7, modifier = Modifier.fillMaxWidth())
         }
@@ -311,6 +313,60 @@ private fun ProgressLine() {
                 .fillMaxHeight()
                 .background(Color.White, RoundedCornerShape(1.dp)),
         )
+    }
+}
+
+/** The device's cyan, the eyes' resting colour (Eyes.h, Mood::Neutral). */
+private val EyeColor = Color(0xFF3FE0FF)
+
+/**
+ * The eyes screen in miniature: the device's proportions (eye width 31.5% of the screen, centres
+ * 1.44 eye widths apart, corners 30%), a soft glow, a gentle bob on a ~100 BPM beat and a blink
+ * every few seconds.
+ */
+@Composable
+private fun EyesFace(landscape: Boolean) {
+    val bob = remember { Animatable(0f) }
+    val lid = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            bob.animateTo(1f, tween(durationMillis = 180))
+            bob.animateTo(0f, tween(durationMillis = 420))
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_800)
+            lid.animateTo(0.08f, tween(durationMillis = 70))
+            lid.animateTo(1f, tween(durationMillis = 130))
+        }
+    }
+    val eyeWidth = if (landscape) ScreenWidth * 0.33f else ScreenWidth * 0.315f
+    val eyeHeight = eyeWidth * 1.28f
+    val inner = if (landscape) ScreenHeight * 0.38f - eyeWidth else eyeWidth * 0.44f
+    Row(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { translationY = -bob.value * 3.dp.toPx() },
+        horizontalArrangement = Arrangement.spacedBy(inner, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(2) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(eyeWidth + 4.dp, eyeHeight + 4.dp)
+                        .graphicsLayer { scaleY = lid.value }
+                        .background(EyeColor.copy(alpha = 0.16f), RoundedCornerShape(eyeWidth * 0.36f)),
+                )
+                Box(
+                    Modifier
+                        .size(eyeWidth, eyeHeight)
+                        .graphicsLayer { scaleY = lid.value }
+                        .background(EyeColor, RoundedCornerShape(eyeWidth * 0.3f)),
+                )
+            }
+        }
     }
 }
 

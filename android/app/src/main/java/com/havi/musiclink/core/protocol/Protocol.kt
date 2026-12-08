@@ -67,6 +67,7 @@ object FrameType {
     const val HELLO = 0x01
     const val TRACK = 0x10
     const val PLAYBACK = 0x11
+    const val TEMPO = 0x12 // v1.4 §12
     const val ART_BEGIN = 0x20
     const val ART_CHUNK = 0x21
     const val ART_END = 0x22
