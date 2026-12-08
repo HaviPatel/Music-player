@@ -99,9 +99,18 @@ top before it settles back.
 - **Music (built, v1.4):** playing → grooving on the song's real beat (tempo from Deezer, locked to
   the song position); a new song → surprised, then happy; paused → calm, bored after a minute,
   sleepy with Zzz after three. Still to do: a song you like (or one you replay) → love.
-- **The cover's colour:** the eyes take a tint from the album art (warm covers, warmer eyes).
-- **Lyrics** (the app already sends them, in time): words like "love" or "heart" → heart eyes for
-  that line; "cry", "sad", "rain" → sad; "dance", "party" → sparkle.
+- **The cover's colour (previewed Dec 8):** the eyes take the art's most vibrant colour (picked
+  on the phone like Android's Palette, brightened to glow on black), its second colour shades the
+  bottom of the eyes, notes come in a lighter shade; a black-and-white cover keeps the cyan. Open
+  question: feelings in the cover colour too, or their own colours (love pink, sad blue)?
+  `Face::setTint` (off on the device), `firmware/tools/eyes-preview/covers.py` + `cover_demo.py`.
+- **Lyrics (previewed Dec 8):** one feeling-word list per mood in four spellings at once: English,
+  Hinglish / Roman Urdu (spellings boiled down: pyaar = pyar = pyaaar, ishq = ishk), Devanagari
+  and Urdu script, with phrases first ("dil toota" is sad although "dil" is love), weak words
+  (dil, baby, yaad) not enough alone, word endings (sitar* → sitaron). It would run on the phone on
+  the original lines (before romanizing). Misses meaning ("neend na aaye" = can't sleep). The
+  other way: an AI reads each song once (needs a key and a small cost per new song).
+  `firmware/tools/eyes-preview/lyrics_mood.py` + `lyrics_eyes_demo.py`.
 - **Time of day:** late at night → sleepy and slower blinks; morning → a stretch and a yawn.
 - **Battery:** low → tired, droopy lids; charging → happy sparkle; full → a proud wink.
 - **The phone:** connected → happy hop; Bluetooth lost → sad, looking around for it; a message
@@ -111,6 +120,24 @@ top before it settles back.
 - **Streaks:** an hour of music → sparkle eyes; first song of the day → a big hello.
 - **Idle life:** random blinks (sometimes double), glances, the occasional yawn, so it never looks
   frozen.
+
+## 4. Lyrics mode v2 (previewed Dec 8, not built)
+
+`firmware/tools/lyrics-preview` runs today's real poster lyrics next to a prototype (`LyricsV2.h`)
+on the same lines: the cover's colours (a dark gradient behind, its colour in the words), a karaoke
+wipe through each word, a soft glow and a bounce on the beat, gap dots that fill across an
+instrumental gap, hearts / sparkles / drops / notes rising from feeling words, the next line
+waiting at the bottom. Words are drawn once into 16-level stencils (+ half-size glows) and frames
+only compose stencils and send the boxes that changed (a wipe only sends the strip it crossed); big
+changes run at 30 fps, small ones at 60. Measured on the host (SPI at 27 MHz): today keeps the
+panel link 9% busy (31% right after a line change), v2 17% (63%); stencils 26 KB typical, 49 KB at
+worst (the lyrics screen could borrow the cover decoder's 29 KB + the 15 KB lyrics strip).
+
+Also found: Urdu lyrics reach the display unreadable ("tyry jdayy my dl rwyai" for "teri judai
+mein dil roye": Urdu writes no short vowels), Hindi readable but rough ("camakati", "rat"). Better
+Hinglish rules (`lyrics-preview/hinglish.py`: aa/oo, ch/chh, schwa dropping, common words) give
+"chamakti", "raat", "aankhon mein". For Urdu: a word list of common song words, or the phone draws
+each line in the real script and sends it as a picture (also possible for Hindi).
 
 **Idea (not started): eyes that follow the phone's tilt.** The phone sends its gyro/tilt over
 Bluetooth about 30 times a second and the eyes look where the phone leans (the engine already has

@@ -906,6 +906,18 @@ class Face {
     }
   }
 
+  // A colour from the album cover (picked on the phone: the art's most vibrant colour, brightened
+  // to glow on black). Off: the mood colours. Always: the cover colour in every mood. CalmOnly:
+  // feelings keep their own colour (love pink, sad blue, angry red, dizzy purple, sparkle gold).
+  // `second` (the cover's second colour) shades the bottom of each eye. (Preview only so far.)
+  enum class Tint : uint8_t { Off, Always, CalmOnly };
+  void setTint(RGB main, RGB second, Tint mode) {
+    tint_ = main;
+    tint2_ = second;
+    tintMode_ = mode;
+  }
+  void setTint(RGB main, Tint mode) { setTint(main, main, mode); }
+
   void begin(int w, int h, uint32_t seed = 1) {
     w_ = w;
     h_ = h;
@@ -916,7 +928,8 @@ class Face {
     gap_ = wide ? w * 0.19f : eyeW_ * 0.72f;
     cx_ = w * 0.5f;
     cy_ = h * (wide ? 0.5f : 0.46f);
-    color_ = colorFor(Mood::Neutral);
+    color_ = tintMode_ != Tint::Off ? tint_ : colorFor(Mood::Neutral);
+    color2_ = tintMode_ != Tint::Off ? tint2_ : color_;
     for (int e = 0; e < 2; ++e) {
       Eye& eye = eye_[e];
       eye.w.x = eyeW_;
@@ -1186,7 +1199,7 @@ class Face {
           p->size = eyeW_ * rnd(0.13f, 0.17f);
           p->sway = 8;
           p->rot = side * 0.15f;
-          p->color = rnd() < 0.5f ? rgbHex(0x9FF2FF) : rgbHex(0xFFFFFF);
+          p->color = rnd() < 0.5f ? noteColor() : rgbHex(0xFFFFFF);
         }
         break;
       default: spawn_ = 0.2f; break;
@@ -1195,12 +1208,29 @@ class Face {
 
   float eyeX(int e) const { return cx_ + (e == 0 ? -gap_ : gap_); }
 
+  static bool feeling(Mood m) {
+    return m == Mood::Love || m == Mood::Sad || m == Mood::Angry || m == Mood::Dizzy || m == Mood::Sparkle;
+  }
+  // The colour the eyes fade to (bottom: the lower shade, from the cover's second colour).
+  RGB targetColor(bool bottom) const {
+    if (tintMode_ == Tint::Off || (tintMode_ == Tint::CalmOnly && feeling(mood_))) return colorFor(mood_);
+    const RGB c = bottom ? tint2_ : tint_;
+    switch (mood_) {
+      case Mood::Sleepy: return scale(c, 0.72f);
+      case Mood::Bored: return scale(c, 0.88f);
+      case Mood::Surprised: return mix(c, RGB{1, 1, 1}, 0.25f);
+      default: return c;
+    }
+  }
+  RGB noteColor() const { return tintMode_ != Tint::Off ? mix(tint_, RGB{1, 1, 1}, 0.55f) : rgbHex(0x9FF2FF); }
+
   void tick(float dt) {
     t_ += dt;
     moodT_ += dt;
     // colour fades to the mood's
     const float kc = 1 - expf(-dt / 0.18f);
-    color_ = mix(color_, colorFor(mood_), kc);
+    color_ = mix(color_, targetColor(false), kc);
+    if (tintMode_ != Tint::Off) color2_ = mix(color2_, targetColor(true), kc);
     // the beat runs on between setBeat() calls; the groove fades in and out
     if (beatRunning_ && bpm_ > 0) beat_ += bpm_ / 60.0f * dt;
     grooveAmp_.step(mood_ == Mood::Groove ? 1.0f : 0.0f, dt, 3.0f, 1.0f);
@@ -1437,7 +1467,8 @@ class Face {
     Clip clip;
     float top = 0, bottom = 0;
     eyeGeometry(e, 0, out, clip, top, bottom);
-    const int body = cv.addScreen(out, scale(color_, 1.12f), scale(color_, 0.8f), 1.0f, &clip);
+    const RGB lower = tintMode_ != Tint::Off ? color2_ : color_;
+    const int body = cv.addScreen(out, scale(color_, 1.12f), scale(lower, 0.8f), 1.0f, &clip);
     const float g = eyeW_ * 0.07f;
     cv.addGlow(body, g, 0.13f);
     cv.addGlow(body, 2 * g, 0.07f);
@@ -1448,7 +1479,9 @@ class Face {
   Eye eye_[2];
   Mood mood_ = Mood::Neutral;
   float t_ = 0, moodT_ = 0;
-  RGB color_;
+  RGB color_, color2_;
+  RGB tint_, tint2_;
+  Tint tintMode_ = Tint::Off;
   float gazeX_ = 0, gazeY_ = 0;
   bool manualGaze_ = false, holdBlinks_ = false;
   float nextGlance_ = 1, nextBlink_ = 2, blinkT_ = 10, spawn_ = 0;
@@ -1485,6 +1518,13 @@ class MusicDirector {
     hadTrack_ = playing_ = false;
     lastTrack_ = 0;
     nreact_ = 0;
+  }
+
+  // A lyric line just started with a feeling in it (heart eyes for "love", tears for "aansu"...):
+  // shown for `seconds` (the line's length, about), unless a new song is being greeted.
+  void cue(Mood mood, float seconds, float nowS) {
+    if (nreact_ > 0 && react_[0].mood == Mood::Surprised) return;
+    react(mood, seconds, nowS, true);
   }
 
   // Call every frame (nowS: seconds from any steady clock).

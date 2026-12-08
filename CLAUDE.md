@@ -182,6 +182,13 @@ eyes, with moods and emoji; then "the music reactions, super smooth and highly a
   cached), LinkEngine `tempo` flow, ScreenMockup eyes face.
 - Preview: `firmware/tools/eyes-preview/render.sh` (tour, music with a simulated phone, mood sheet).
   Mood triggers and the phone-gyro idea are in docs/IDEAS.md §3.
+- Previews only (Dec 8, waiting for the user's answers): cover-colour eyes (`Face::setTint`, off on
+  the device; covers.py + cover_demo.py), lyric feelings in English/Hinglish/Hindi/Urdu
+  (lyrics_mood.py + lyrics_eyes_demo.py, `MusicDirector::cue`), and lyrics mode v2
+  (`firmware/tools/lyrics-preview`: LyricsV2.h prototype vs today's real code, render.sh, plus
+  hinglish.py for better romanization). Script previews need Pillow with raqm and the Noto
+  Devanagari / Nastaliq fonts (npm @fontsource packages, woff2 → ttf with fontTools). Found: Urdu
+  lyrics are unreadable on the display today (ICU "Arabic-Latin" can't add the missing vowels).
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

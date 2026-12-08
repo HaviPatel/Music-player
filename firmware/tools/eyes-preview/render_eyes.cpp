@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <chrono>
 #include <string>
@@ -197,6 +198,89 @@ int main(int argc, char** argv) {
       fwrite(frame.data(), 1, frame.size(), f);
       fclose(f);
     }
+    return 0;
+  }
+
+  if (mode == "script") {
+    // A scripted scene (covers.py / lyrics_eyes.py write these), one event per line:
+    //   <at s> song <id> <bpm>   a new song starts playing        <at> pause | play
+    //   <at> tint <rgb hex> <rgb hex> off|always|calm             <at> mood <Mood>|auto
+    //   <at> cue <Mood> <seconds>  a lyric line with a feeling    <at> end
+    // (other words, e.g. label / cover / caption, are for the video and skipped here)
+    const char* path = argc > 5 ? argv[5] : "";
+    FILE* sf = fopen(path, "r");
+    if (!sf) {
+      fprintf(stderr, "can't read %s\n", path);
+      return 1;
+    }
+    struct Ev {
+      float at;
+      std::string kind, a, b, c;
+    };
+    std::vector<Ev> evs;
+    char line[512];
+    while (fgets(line, sizeof line, sf)) {
+      char kind[32] = {}, a[64] = {}, b[64] = {}, c[64] = {};
+      float at = 0;
+      if (sscanf(line, "%f %31s %63s %63s %63s", &at, kind, a, b, c) >= 2) evs.push_back({at, kind, a, b, c});
+    }
+    fclose(sf);
+    auto moodOf = [](const std::string& name, Mood& out) {  // (any letter case)
+      for (int i = 0; i <= static_cast<int>(Mood::Bored); ++i)
+        if (strcasecmp(name.c_str(), eyes::moodName(static_cast<Mood>(i))) == 0) {
+          out = static_cast<Mood>(i);
+          return true;
+        }
+      return false;
+    };
+    auto hex = [](const std::string& txt) { return eyes::rgbHex(static_cast<uint32_t>(strtoul(txt.c_str(), nullptr, 16))); };
+    eyes::MusicDirector director;
+    director.boredAfterS = 4;
+    director.sleepyAfterS = 9;
+    director.reset(0);
+    eyes::MusicState m;
+    float songAt = 0, end = 1e9f;
+    bool forced = false;
+    Mood forcedMood = Mood::Neutral;
+    size_t next = 0;
+    for (float t = 0; t < end; t += dt) {
+      while (next < evs.size() && evs[next].at <= t + 1e-4f) {
+        const Ev& e = evs[next++];
+        if (e.kind == "song") {
+          m.hasTrack = m.playing = true;
+          m.trackId = static_cast<uint32_t>(strtoul(e.a.c_str(), nullptr, 16));
+          m.bpmX100 = static_cast<uint16_t>(atof(e.b.c_str()) * 100);
+          m.positionMs = 0;
+          songAt = t;
+        } else if (e.kind == "pause") {
+          m.playing = false;
+        } else if (e.kind == "play") {
+          m.playing = true;
+          songAt = t - m.positionMs / 1000.0f;
+        } else if (e.kind == "tint") {
+          const auto md = e.c == "always" ? eyes::Face::Tint::Always : (e.c == "calm" ? eyes::Face::Tint::CalmOnly : eyes::Face::Tint::Off);
+          face.setTint(hex(e.a), hex(e.b), md);
+        } else if (e.kind == "mood") {
+          forced = moodOf(e.a, forcedMood);
+        } else if (e.kind == "cue") {
+          Mood cm;
+          if (moodOf(e.a, cm)) director.cue(cm, static_cast<float>(atof(e.b.c_str())), t);
+        } else if (e.kind == "end") {
+          end = e.at;
+        }
+      }
+      if (m.playing) m.positionMs = static_cast<uint32_t>((t - songAt) * 1000);
+      if (forced) {
+        face.setMood(forcedMood);
+      } else {
+        director.update(face, m, t);
+      }
+      face.update(dt);
+      face.draw(g_canvas);
+      sender.frame(w, h, frame);
+      writeFrame(frame);
+    }
+    sender.report(fps, w, h);
     return 0;
   }
 
