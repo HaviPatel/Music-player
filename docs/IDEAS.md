@@ -1,8 +1,8 @@
 # Ideas
 
 Where the keychain is heading: now-playing as a vinyl disc made from the album art, a clock,
-weather, photos from the phone, and more later. Idea 2's first step (installing programs) is built;
-the rest are plans.
+weather, photos from the phone, a face with eyes, and more later. Idea 2 (the Library: programs and
+shows) is built; idea 3's eyes are drawn (a preview so far); the rest are plans.
 
 ## 1. Canvas mode: the app can show anything
 
@@ -62,11 +62,56 @@ shows (quick), and full programs are rare.
 1. **Built.** The pipeline, with the music player as the first library item: GitHub publishing
    (`firmware/library`), the app's Library tab, installs over Wi-Fi from the phone and the safety
    net (PROTOCOL.md §10, firmware/README.md "Installs from the phone").
-2. Shows: the storage area, the player in NowPlayingC3, and sending over Bluetooth. The first show
-   is the XM5 animation: about 48 frames per turn, JPEG, about 0.5 MB.
+2. **Built.** Shows: the storage area, the screensaver in NowPlayingC3, and sending over Bluetooth
+   (PROTOCOL.md §11). The first show is the XM5 animation: 48 JPEG frames per turn, 150 KB. It plays
+   at about 11 frames a second, which looks choppy: stored pictures are slow to unpack and send.
+   That's why the eyes (idea 3) are drawn live instead.
 3. Canvas mode (idea 1), for live things the phone makes on the spot.
 
 *Earlier version of this idea, parked:* an AI chat bot inside the app that writes the content
 itself. It would need an AI key and a paid request each time, and GitHub builds from the phone.
 The library above gives the same result with the code written here, and checked before it
 reaches the phone.
+
+## 3. Eyes: a face for the keychain (drawn; on the display later)
+
+Two glowing robot eyes on black, in the style of little desk robots: rounded shapes that squash,
+blink, look around and change with a mood. The engine is `firmware/MusicLink/src/ui/Eyes.h`; the
+preview (`firmware/tools/eyes-preview/render.sh`) runs that same code and makes a video of every mood.
+
+**Why it's smooth (and the headphones weren't):** the headphones were 48 stored pictures, each
+unpacked and sent whole, so about 11 a second. The eyes are drawn fresh every frame from a few
+numbers (how big, how open, where they look), like drawing with a ruler instead of playing a video.
+Only the part of the screen that changes is sent: on average a third of the screen, about 17 ms at
+27 MHz or 11 ms at 40 MHz, so 50–60 frames a second fit. Motion runs on the clock: a slow frame never
+slows an animation down, it just skips ahead. Springs give every move a little bounce.
+
+**Moods so far:** neutral (looks around, blinks), happy, love (heart eyes, heartbeat, hearts float
+up), sparkle (star eyes, twinkles), groove (bobs to the beat, notes), surprised (!), sad (tears),
+angry, sleepy (Zzz, slow blinks, drooping lids), dizzy (X eyes, stars circling), laughing (> <),
+suspicious (squint, looks side to side), confused (?), wink. Switching to an emoji shape is a quick
+squash-and-pop, like a blink.
+
+**How the mood could change (to pick from):** think of a mood meter with two sliders,
+*happy ↔ sad* and *sleepy ↔ excited*. Things that happen nudge the sliders, the face shows whatever
+mood is nearest, and short reactions (surprised, love, dizzy, laughing) play for a few seconds on
+top before it settles back.
+- **Music:** playing → happy, grooving to the beat; a new song → a quick surprised blink, then
+  happy; paused for a while → bored, then sleepy; a song you like (or one you replay) → love.
+- **The cover's colour:** the eyes take a tint from the album art (warm covers, warmer eyes).
+- **Lyrics** (the app already sends them, in time): words like "love" or "heart" → heart eyes for
+  that line; "cry", "sad", "rain" → sad; "dance", "party" → sparkle.
+- **Time of day:** late at night → sleepy and slower blinks; morning → a stretch and a yawn.
+- **Battery:** low → tired, droopy lids; charging → happy sparkle; full → a proud wink.
+- **The phone:** connected → happy hop; Bluetooth lost → sad, looking around for it; a message
+  from a favourite person → love; any notification → surprised "!".
+- **The button:** one press → a giggle; pressing it again and again → annoyed, then dizzy.
+- **Weather** (from the phone): sunny → happy, rain → sad with a raindrop, hot → squint.
+- **Streaks:** an hour of music → sparkle eyes; first song of the day → a big hello.
+- **Idle life:** random blinks (sometimes double), glances, the occasional yawn, so it never looks
+  frozen.
+
+**Idea (not started): eyes that follow the phone's tilt.** The phone sends its gyro/tilt over
+Bluetooth about 30 times a second and the eyes look where the phone leans (the engine already has
+`setGaze(x, y)`). Later, with the board's own motion sensor (the MPU6500): shaking it → dizzy,
+tilting it → the eyes look downhill.

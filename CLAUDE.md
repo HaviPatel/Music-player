@@ -148,6 +148,15 @@ as the release `library` with a list file (the repo is public, so the app needs 
   declined giving a Sketchfab token; a personal "Music Link" cloud environment allowing
   api.sketchfab.com and sketchfab-prod-media.s3.amazonaws.com exists for a later session.
 
+**Eyes (preview only, Dec 8):** the user found the XM5 show choppy (stored JPEG frames, ~11 fps) and
+asked for robot eyes in the style of the little desk robots' rounded glowing eyes, with moods and
+emoji, rendered first. `firmware/MusicLink/src/ui/Eyes.h` (portable, header-only, not used by any
+sketch yet): Face (moods, springs, blinks, glances, squash-and-pop shape changes, particles) +
+Canvas (row-by-row nonzero scan conversion, 4 sub-rows, lids/smile clips). Preview:
+`firmware/tools/eyes-preview/render.sh` (60 fps MP4, 50 fps GIF, mood sheet). Mood triggers and the
+phone-gyro idea are in docs/IDEAS.md §3. On the device later: stream only the changed box (DMA),
+fixed-point and fewer contour points if the C3 (no FPU) needs it.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
