@@ -98,7 +98,10 @@ class NowPlayingUI {
     }
     computeLayout();
     applySprites();
-    if (jpeg_ == nullptr) jpeg_ = new (std::nothrow) JPEGDEC();
+    if (jpeg_ == nullptr && jpegMem_ == nullptr) {  // (raw memory + placement new: it can be lent)
+      jpegMem_ = malloc(sizeof(JPEGDEC));
+      if (jpegMem_ != nullptr) jpeg_ = new (jpegMem_) JPEGDEC();
+    }
     if (band_ == nullptr) band_ = static_cast<uint8_t*>(malloc(bandBytes()));
     if (copy_ == nullptr) copy_ = static_cast<uint16_t*>(malloc(copyBytes()));
     buildLut();
@@ -170,17 +173,54 @@ class NowPlayingUI {
     copy_ = nullptr;
     copyValid_ = false;
   }
-  // Lends the paused-size cover buffer (copyBytes()) as scratch memory, e.g. to the eyes, while a
-  // show has the screen (beginShow .. endShow: nothing here touches it then). The cover is decoded
-  // again when it is next needed. nullptr if there is none.
-  void* lendCoverBuffer(size_t& bytes) {
-    bytes = 0;
-    if (copy_ == nullptr) return nullptr;
-    copyValid_ = false;
-    bytes = copyBytes();
-    return copy_;
+  // v1.4: the cover memory a full-screen mode (the eyes) can borrow while a show has the screen
+  // (beginShow .. endShow): the JPEG decoder (~18 KB), its decode band and the paused-size copy.
+  // Nothing here touches them in between: with the decoder away no cover is decoded, and a new
+  // cover's theme colour is worked out on returnMemory(). Then the eyes need no RAM of their own.
+  struct LentMemory {
+    void* p[3] = {nullptr, nullptr, nullptr};
+    size_t n[3] = {0, 0, 0};
+    size_t total() const { return n[0] + n[1] + n[2]; }
+  };
+  LentMemory lendMemory() {
+    LentMemory l;
+    if (lent_ || !showMode_) return l;
+    lent_ = true;
+    int k = 0;
+    if (jpeg_ != nullptr) {
+      jpeg_->~JPEGDEC();
+      jpeg_ = nullptr;
+      l.p[k] = jpegMem_;
+      l.n[k++] = sizeof(JPEGDEC);
+    }
+    if (band_ != nullptr) {
+      bandLent_ = band_;
+      band_ = nullptr;
+      l.p[k] = bandLent_;
+      l.n[k++] = bandBytes();
+    }
+    if (copy_ != nullptr) {
+      copyLent_ = copy_;
+      copy_ = nullptr;
+      copyValid_ = false;
+      l.p[k] = copyLent_;
+      l.n[k++] = copyBytes();
+    }
+    return l;
   }
-  void returnCoverBuffer() { copyValid_ = false; }
+  // Takes it back (call before endShow(), once the borrower is done with it).
+  void returnMemory() {
+    if (!lent_) return;
+    lent_ = false;
+    if (jpegMem_ != nullptr) jpeg_ = new (jpegMem_) JPEGDEC();
+    band_ = bandLent_;
+    bandLent_ = nullptr;
+    copy_ = copyLent_;
+    copyLent_ = nullptr;
+    copyValid_ = false;
+    if (artValid_) setTheme(dominantColor(), true);  // (a cover that came while it was lent)
+  }
+  bool memoryLent() const { return lent_; }
   Gfx& gfx() { return tft_; }
   uint16_t pausedSize() const { return static_cast<uint16_t>(L_.P); }
 
@@ -2541,7 +2581,11 @@ class NowPlayingUI {
   bool artValid_ = false;
   uint32_t artStaleSince_ = 0;
   JPEGDEC* jpeg_ = nullptr;
-  uint8_t* band_ = nullptr;   // (kBandRows + 1) x S x RGB888
+  uint8_t* band_ = nullptr;
+  void* jpegMem_ = nullptr;      // the decoder's memory (jpeg_ lives in it unless lent)
+  uint8_t* bandLent_ = nullptr;  // band_ / copy_ while lent (lendMemory .. returnMemory)
+  uint16_t* copyLent_ = nullptr;
+  bool lent_ = false;   // (kBandRows + 1) x S x RGB888
   uint16_t* copy_ = nullptr;  // P x P RGB565, tone-mapped + dithered for the paused position
   bool copyValid_ = false;
   Frame copyFrame_ = {};

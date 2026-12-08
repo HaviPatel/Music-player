@@ -25,3 +25,6 @@ echo "== compiling with $CXX ${FLAGS[*]}"
 
 echo "== running"
 ASAN_OPTIONS="detect_leaks=1:abort_on_error=1" UBSAN_OPTIONS="print_stacktrace=1" "$OUT/test_protocol"
+
+echo "== eyes: the generated shape data matches Eyes.h's builder"
+CXX="$CXX" bash "$ROOT/firmware/tools/eyes-preview/gen_shapes.sh" --check

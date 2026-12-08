@@ -437,7 +437,10 @@ They live with the music:
 
 They're drawn fresh every frame by `src/ui/Eyes.h` (whole-number maths, no FPU needed) and
 `src/ui/EyesScreen.h`, which sends only the boxes around what moved (and skips frames where nothing
-did), borrowing the cover buffer while they're up. Serial prints `[eyes]` numbers every 10 s:
+did). They take no extra RAM: while they're up they live in the cover decoder's memory (about
+29 KB on the C3, unused then), and their shapes are constant data in flash (`src/ui/EyesShapes.h`,
+made by `firmware/tools/eyes-preview/gen_shapes.sh`). (1.4.0 asked for ~32 KB of new memory, which
+a C3 with Bluetooth running doesn't have, so it went straight back to Now Playing; fixed in 1.4.1.) Serial prints `[eyes]` numbers every 10 s:
 frames per second, how many were skipped and how long drawing and sending took. A sped-up preview
 of the same code: `firmware/tools/eyes-preview/render.sh` (the `music` part).
 

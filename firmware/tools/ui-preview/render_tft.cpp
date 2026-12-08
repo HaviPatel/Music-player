@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "ui/NowPlayingUI.h"
+#include "ui/EyesScreen.h"
 
 #ifdef RENDER_LGFX
 using Screen = LGFX_Sprite;
@@ -275,6 +276,80 @@ int main(int argc, char** argv) {
     printf("frame decode %u ms (host)\n", static_cast<unsigned>(ui.lastJpegMs()));
     ui.endShow();
     dump(tft, out + "_99back.ppm");
+    return 0;
+  }
+  if (variant == "eyes" || variant == "eyes-ref" || variant == "eyes-c3" || variant == "eyes-c3-ref") {
+    // v1.4: Now Playing -> the eyes, living in the cover decoder's memory -> a new song (and its
+    // cover) arrives meanwhile -> back to Now Playing. "eyes-ref" does the same with the screen
+    // simply paused instead (the v1.3 show path), so its last frame is what "back" must look like.
+    // "-c3": like the C3 at run time, where RAM is short and the paused-size cover copy is given back.
+    const bool withEyes = variant == "eyes" || variant == "eyes-c3";
+    if (variant.size() > 4 && variant.compare(4, 3, "-c3") == 0) ui.releaseCoverCopy();
+    ui.setView(0, 0, SHOW_PROGRESS ? 2 : 0);
+    ui.showConnected();
+    setTrack(t, 0x51319466, 200040, "Blinding Lights", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    ui.setPlaying(true);
+    auto red = readFile(artDir + "/red_" + std::to_string(art) + ".jpg");
+    MusicLinkArtwork a;
+    a.data = red.data();
+    a.length = red.size();
+    a.width = a.height = art;
+    a.format = MusicLinkArtFormat::JPEG;
+    a.trackId = t.id;
+    ui.setArtwork(a);
+    run(ui, 1500, 50, 61500, 200040);
+    dump(tft, out + "_0before.ppm");
+
+    ui.beginShow();
+    eyes::EyesScreen<Screen> face(tft);
+    if (withEyes) {
+      const auto lent = ui.lendMemory();
+      eyes::EyesScreen<Screen>::Block b[3];
+      for (int i = 0; i < 3; ++i) b[i] = {lent.p[i], lent.n[i]};
+      if (!face.start(b, 3, 7)) {
+        fprintf(stderr, "FAIL: the eyes didn't start\n");
+        return 1;
+      }
+      printf("eyes: %zu bytes, %zu from the heap; lent %zu (decoder %zu + band + copy)\n", face.bytes(),
+             face.heapBytes(), lent.total(), sizeof(JPEGDEC));
+      if (face.heapBytes() != 0) {
+        fprintf(stderr, "FAIL: the eyes needed heap memory\n");
+        return 1;
+      }
+      if (ui.lendMemory().total() != 0) {
+        fprintf(stderr, "FAIL: lent twice\n");
+        return 1;
+      }
+    }
+    // a new song while the screen is taken: its cover can't be decoded now, and nothing may touch the lent memory
+    setTrack(t, 0x1234, 245000, "Save Your Tears", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    auto teal = readFile(artDir + "/teal_" + std::to_string(art) + ".jpg");
+    a.data = teal.data();
+    a.length = teal.size();
+    a.trackId = t.id;
+    ui.setArtwork(a);
+    for (int f = 0; f < 96; ++f) {
+      g_fakeMillis += 16;
+      ui.update(30000, 245000);  // (NowPlayingApp doesn't call it while the eyes are up; it must draw nothing anyway)
+      if (withEyes) face.frame(g_fakeMillis * 1000u);
+      if (withEyes && f % 32 == 31) dump(tft, out + "_" + std::to_string(1 + f / 32) + "eyes.ppm");
+    }
+    if (withEyes) {
+      const auto& st = face.stats();
+      printf("eyes: %u frames, %u unchanged, %u px sent\n", static_cast<unsigned>(st.frames),
+             static_cast<unsigned>(st.skipped), static_cast<unsigned>(st.pixels));
+      face.stop();
+      ui.returnMemory();
+      if (!ui.decoderOk()) {
+        fprintf(stderr, "FAIL: no decoder after the eyes\n");
+        return 1;
+      }
+    }
+    ui.endShow(true);
+    run(ui, 1500, 50, 31500, 245000);
+    dump(tft, out + "_9back.ppm");
     return 0;
   }
   if (variant == "landscape") {

@@ -382,7 +382,7 @@ class NowPlayingApp {
         const bool hadEyes = eyes_.running();
         if (hadEyes) {  // the update screen must stay on (the eyes would draw over it)
           eyes_.stop();
-          ui_.returnCoverBuffer();
+          ui_.returnMemory();
         }
         updateHandler_(secret);
         if (hadEyes) syncEyes(true);  // still here: no update after all
@@ -652,7 +652,7 @@ class NowPlayingApp {
     if (want == eyes_.running() && !(want && restart)) return;
     if (eyes_.running()) {
       eyes_.stop();
-      ui_.returnCoverBuffer();
+      ui_.returnMemory();  // (after stop(): the decoder is rebuilt in that memory)
       if (!want) {
         ui_.endShow(true);
         Serial.println("[eyes] off");
@@ -661,18 +661,24 @@ class NowPlayingApp {
     }
     closeShow(false);  // (a screensaver show, if one was playing)
     ui_.beginShow();   // the UI keeps taking the music's state but draws nothing
-    size_t bytes = 0;
-    void* scratch = ui_.lendCoverBuffer(bytes);
-    if (!eyes_.start(scratch, bytes, static_cast<uint32_t>(ESP.getEfuseMac()) ^ micros())) {
-      Serial.println("[eyes] not enough memory: back to now playing");
-      ui_.returnCoverBuffer();
+    // The eyes live in the cover decoder's memory meanwhile (nothing is decoded while they're up),
+    // so they cost no RAM: Bluetooth keeps its headroom. Only what doesn't fit comes from the heap.
+    const auto lent = ui_.lendMemory();
+    typename decltype(eyes_)::Block blocks[3];
+    for (int i = 0; i < 3; ++i) blocks[i] = {lent.p[i], lent.n[i]};
+    if (!eyes_.start(blocks, 3, static_cast<uint32_t>(ESP.getEfuseMac()) ^ micros())) {
+      Serial.printf("[eyes] not enough memory (%u bytes needed, %u lent, largest free block %u): back to now playing\n",
+                    static_cast<unsigned>(eyes_.bytes()), static_cast<unsigned>(lent.total()),
+                    static_cast<unsigned>(ESP.getMaxAllocHeap()));
+      ui_.returnMemory();
       settings_.mode = 0;
       ui_.endShow(true);
       settingsChanged();
       return;
     }
-    Serial.printf("[eyes] on (%s, %u bytes)\n", scratch != nullptr && bytes >= eyes_.bytes() ? "in the cover buffer" : "allocated",
-                  static_cast<unsigned>(eyes_.bytes()));
+    Serial.printf("[eyes] on: %u bytes, %u of them new (%u lent by the cover decoder); free heap %u\n",
+                  static_cast<unsigned>(eyes_.bytes()), static_cast<unsigned>(eyes_.heapBytes()),
+                  static_cast<unsigned>(lent.total()), static_cast<unsigned>(ESP.getFreeHeap()));
     eyesLog_ = millis();
   }
 
