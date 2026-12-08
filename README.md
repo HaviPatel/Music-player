@@ -46,6 +46,10 @@ pause, next, previous and seek.
   music stays paused (§12). Since 1.5 they take the cover's colour and react to feelings in the
   lyrics (heart eyes for "pyaar", tears for "aansu"), and the lyrics screen uses the cover's colours
   (§13). Hindi and Urdu lyrics are romanized the way people type them (Hinglish / Roman Urdu).
+* **AI lyrics** (Settings ▸ AI Lyrics, optional): with your own free OpenRouter or NVIDIA key,
+  NVIDIA's Nemotron 3 Ultra reads each new song once, finds every line's feeling by its meaning and
+  romanizes Hindi, Urdu, Punjabi and other scripts the way fans type them; answers are saved per
+  song. `tools/lyrics-ai` measures it (97% of feelings right vs 52% for the word lists).
 
 ---
 

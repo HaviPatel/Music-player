@@ -52,6 +52,7 @@ fun SettingsScreen(
     val permissions by musicLink.permissions.collectAsStateWithLifecycle()
     val lyrics by musicLink.lyrics.collectAsStateWithLifecycle()
     val appUpdate by musicLink.appUpdate.collectAsStateWithLifecycle()
+    val aiLyrics by musicLink.aiLyrics.collectAsStateWithLifecycle()
     val systemActions = rememberSystemActions()
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
@@ -105,6 +106,9 @@ fun SettingsScreen(
                     value = if (settings.sendLyrics) lyricsStatusText(lyrics) else null,
                 )
             }
+        }
+        if (settings.sendLyrics) {
+            item(key = "ai-lyrics") { AiLyricsSection(settings, aiLyrics, musicLink) }
         }
         if (settings.sendArtwork) {
             item(key = "quality") {

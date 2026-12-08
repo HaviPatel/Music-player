@@ -109,8 +109,9 @@ top before it settles back.
   and Urdu script, with phrases first ("dil toota" is sad although "dil" is love), weak words
   (dil, baby, yaad) not enough alone, word endings (sitar* → sitaron). It runs on the phone on the
   original lines (before romanizing): app `core/lyrics/LyricMoods.kt`, sent as LYRICS_MOODS; the eyes
-  show it for the line. Misses meaning ("neend na aaye" = can't sleep). Not chosen (for later): an
-  AI reads each song once (a key and a small cost per new song). Preview: `lyrics_mood.py` +
+  show it for the line. Misses meaning ("neend na aaye" = can't sleep). **AI lyrics (built Dec 8):** Nemotron 3 Ultra
+  reads each song once with the user's own OpenRouter / NVIDIA key (Settings ▸ AI Lyrics) and gets
+  97% of the test lines' feelings right (word lists: 52%); `tools/lyrics-ai`. Preview: `lyrics_mood.py` +
   `lyrics_eyes_demo.py`.
 - **Time of day:** late at night → sleepy and slower blinks; morning → a stretch and a yawn.
 - **Battery:** low → tired, droopy lids; charging → happy sparkle; full → a proud wink.
@@ -147,7 +148,8 @@ Also found: Urdu lyrics reach the display unreadable ("tyry jdayy my dl rwyai" f
 mein dil roye": Urdu writes no short vowels), Hindi readable but rough ("camakati", "rat"). Better
 Hinglish rules give "chamakti", "raat", "aankhon mein"; Urdu goes through a list of common song
 words ("teri judai mein dil roye") with a rough guess for the rest. **Built (v1.5, the user's
-choice):** app `Romanizer.hinglish` and `UrduRoman`. For later: the phone draws each line in the
+choice):** app `Romanizer.hinglish` and `UrduRoman`; with AI lyrics on, Nemotron romanizes every
+non-Latin line the way fans type it (95% alike vs 66%), Punjabi (Gurmukhi) included. For later: the phone draws each line in the
 real script (Devanagari / Urdu) and sends it as a picture.
 
 **Idea (not started): eyes that follow the phone's tilt.** The phone sends its gyro/tilt over

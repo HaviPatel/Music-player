@@ -52,6 +52,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val SHOW_ALL_DEVICES = booleanPreferencesKey("show_all_devices")
         val HAPTICS = booleanPreferencesKey("haptics")
         val SEND_LYRICS = booleanPreferencesKey("send_lyrics")
+        val AI_LYRICS = booleanPreferencesKey("ai_lyrics")
+        val AI_FREE = booleanPreferencesKey("ai_free")
 
         /** Not part of AppSettings: the user pressed Disconnect (sticky across restarts until connect()). */
         val USER_DISCONNECTED = booleanPreferencesKey("user_disconnected")
@@ -156,6 +158,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
             haptics = this[Keys.HAPTICS] ?: defaults.haptics,
             sendLyrics = this[Keys.SEND_LYRICS] ?: defaults.sendLyrics,
+            aiLyrics = this[Keys.AI_LYRICS] ?: defaults.aiLyrics,
+            aiFree = this[Keys.AI_FREE] ?: defaults.aiFree,
         )
     }
 
@@ -179,6 +183,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
         this[Keys.HAPTICS] = s.haptics
         this[Keys.SEND_LYRICS] = s.sendLyrics
+        this[Keys.AI_LYRICS] = s.aiLyrics
+        this[Keys.AI_FREE] = s.aiFree
         this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
         this[Keys.LINK_BOOT_COUNT] = snapshot.linkBootCount
         this[Keys.DISPLAY_CACHE] = snapshot.displayCache.entries.joinToString(";") { (address, settings) ->

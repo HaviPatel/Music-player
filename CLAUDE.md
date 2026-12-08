@@ -198,6 +198,25 @@ eyes, with moods and emoji; then "the music reactions, super smooth and highly a
   Script previews need Pillow with raqm and the Noto Devanagari / Nastaliq fonts (npm @fontsource
   packages, woff2 → ttf with fontTools).
 
+**AI lyrics: built (Dec 8, app only, no protocol change).** The user asked for Nemotron ("the top
+and best version") for lyric feelings + romanization.
+- `core/lyrics/LyricsAi.kt` (pure: plan = distinct lines, one request per song up to 90 lines,
+  prompt `PROMPT_VERSION`, answers `n|feeling|romanized`, forgiving parser, plausibility checks,
+  `merge` over the word-list version, ≥ 80% answered), `LyricsAiClient.kt` (java.net, one retry,
+  429/401/402 handling), `LyricsAiService.kt` (one at a time, pauses after refusals, cache
+  `lyrics-ai`), `LyricsCacheFile.kt` (shared cache format). LyricsService publishes the word-list
+  version first, asks after 2.5 s on the song, then publishes the AI version (the device gets the
+  lyrics again); a saved answer goes out straight away.
+- Key: OpenRouter `sk-or-` or NVIDIA `nvapi-`, by prefix (`LyricsAi.providerFor`); model
+  `nvidia/nemotron-3-ultra-550b-a55b` (`:free` on OpenRouter by default; thinking off: on is slower
+  and worse). Stored by `core/settings/AiKeyStore` in shared_prefs/ai_lyrics.xml, excluded from
+  backups (res/xml/backup_rules.xml, data_extraction_rules.xml); pasted from the clipboard in
+  Settings ▸ AI Lyrics (no text field in the UI kit). Never commit or log a key.
+- `tools/lyrics-ai/run.sh` (cases.txt, original lines only) runs the real code against the model:
+  free 94% / paid 97% of feelings right vs word lists 52%, romanization 95% vs 66%, 2.8 s / 0.7 s
+  per song. The user's key is on OpenRouter's free plan (~50 requests a day). openrouter.ai is
+  allowed in the user's Default cloud environment. NVIDIA's own API path is untested.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

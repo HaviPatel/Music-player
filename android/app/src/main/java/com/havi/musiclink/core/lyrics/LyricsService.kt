@@ -5,12 +5,12 @@ import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.NowPlaying
-import com.havi.musiclink.core.protocol.LyricLine
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,13 +31,19 @@ import java.security.MessageDigest
  * Looks up lyrics for the current track on LRCLIB (exact `/api/get`, then `/api/search` by
  * duration) and publishes them as [current] (for the link engine) and [status] (for the UI).
  * Results, including "no lyrics", are cached in memory and on disk.
+ *
+ * With AI lyrics on and a key ([AppSettings.aiLyrics], [aiKey]) the word-list version goes out
+ * first, then [ai] asks Nemotron about the song once, and the improved version replaces it (the
+ * device gets the lyrics again); next time the saved answer goes out straight away.
  */
 internal class LyricsService(
     context: Context,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val log: CoreLog,
     nowPlaying: StateFlow<NowPlaying?>,
-    settings: StateFlow<AppSettings>,
+    private val settings: StateFlow<AppSettings>,
+    private val ai: LyricsAiService? = null,
+    private val aiKey: StateFlow<String> = MutableStateFlow(""),
     private val transliteration: Transliteration = IcuTransliteration(),
 ) {
     private data class Request(val trackId: Long, val query: LyricsQuery)
@@ -58,6 +64,12 @@ internal class LyricsService(
     // (lyrics2) are fetched again rather than read
     private val diskDir = File(context.applicationContext.filesDir, "lyrics3")
 
+    // (declared before init: its collector can start right away on Main.immediate)
+    /** The song being looked up (AI answers for any other are saved but not published). */
+    @Volatile
+    private var currentRequest: Request? = null
+    private var aiJob: Job? = null
+
     init {
         scope.launch(Dispatchers.IO) { File(context.applicationContext.filesDir, "lyrics2").deleteRecursively() } // (the old cache)
         val requests = nowPlaying.map { np ->
@@ -69,27 +81,40 @@ internal class LyricsService(
             }
         }.distinctUntilChanged()
         val enabled = settings.map { it.sendLyrics }.distinctUntilChanged()
+        // (turning AI on or saving a key looks the current song up again, so it's improved right away)
+        val aiReady = combine(settings.map { it.aiLyrics }, aiKey.map { LyricsAi.looksLikeKey(it) }) { on, key -> on && key && ai != null }
+            .distinctUntilChanged()
         scope.launch {
-            combine(requests, enabled, ::Pair).collectLatest { (request, on) ->
+            combine(requests, enabled, aiReady, ::Triple).collectLatest { (request, on, withAi) ->
+                aiJob?.cancel()
+                currentRequest = request.takeIf { on }
                 when {
                     !on -> setState(null, LyricsStatus.OFF)
                     request == null || request.query.title.isBlank() -> setState(null, LyricsStatus.UNKNOWN)
-                    else -> lookUp(request)
+                    else -> lookUp(request, withAi)
                 }
             }
         }
     }
 
-    private suspend fun lookUp(request: Request) {
+    private suspend fun lookUp(request: Request, withAi: Boolean) {
         val key = request.query.key
+        if (withAi && ai != null) {
+            withContext(Dispatchers.IO) { ai.cached(key) }?.let {
+                publish(request, it)
+                return
+            }
+        }
         synchronized(memory) { memory[key] }?.let {
             publish(request, it)
+            if (withAi) startAi(request, null, it)
             return
         }
         setState(null, LyricsStatus.LOADING)
         delay(LOOKUP_DEBOUNCE_MS) // skipping through tracks: only look up the one that stays
+        var raw: LyricsBody? = null
         val body = withContext(Dispatchers.IO) {
-            readDisk(key) ?: fetch(request.query)?.let { Romanizer.prepare(it, transliteration) }?.also { writeDisk(key, it) }
+            readDisk(key) ?: fetch(request.query)?.also { raw = it }?.let { Romanizer.prepare(it, transliteration) }?.also { writeDisk(key, it) }
         }
         if (body == null) {
             // Offline or LRCLIB trouble: tell the device "none" for now, but don't remember it.
@@ -103,6 +128,32 @@ internal class LyricsService(
             if (body.converted) ", romanized" else ""
         log.i(TAG, "Lyrics for “${request.query.title}”: $kind (${body.lines.size} lines)")
         publish(request, body)
+        // (found lyrics the device can't draw, e.g. Punjabi: the AI may romanize them)
+        if (withAi && (body.found || raw?.found == true)) startAi(request, raw, body)
+    }
+
+    /**
+     * Asks the AI about [request]'s song in the background, once it has stayed on for a moment.
+     * Not tied to the lookup: a skipped song's answer is still saved for next time. [raw]: the
+     * lyrics as found (fetched again if only the word-list version is at hand).
+     */
+    private fun startAi(request: Request, raw: LyricsBody?, prepared: LyricsBody) {
+        val service = ai ?: return
+        aiJob = scope.launch(Dispatchers.IO) {
+            delay(AI_SETTLE_MS)
+            if (currentRequest != request) return@launch
+            val original = raw ?: fetch(request.query)?.takeIf { it.found } ?: return@launch
+            val improved = service.improve(
+                key = request.query.key,
+                original = original,
+                prepared = prepared,
+                title = request.query.title,
+                artist = request.query.artist,
+                apiKey = aiKey.value,
+                free = settings.value.aiFree,
+            ) { currentRequest == request } ?: return@launch
+            if (currentRequest == request && improved.found) publish(request, improved)
+        }
     }
 
     private fun publish(request: Request?, body: LyricsBody) {
@@ -211,9 +262,7 @@ internal class LyricsService(
         null
     }
 
-    // ---- disk cache: one small text file per track -------------------------------------------
-    // Line 1: "SYNCED|PLAIN|NONE <savedAtMillis> [R]" (R = romanized); then "startMs<TAB>mood<TAB>text"
-    // per line (mood: LyricMoods, found on the original words).
+    // ---- disk cache: one small text file per track (LyricsCacheFile) -------------------------
 
     private fun fileFor(key: String): File {
         val digest = MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8))
@@ -222,47 +271,15 @@ internal class LyricsService(
 
     private fun readDisk(key: String): LyricsBody? = try {
         val file = fileFor(key)
-        if (!file.isFile) {
-            null
-        } else {
-            val lines = file.readLines(Charsets.UTF_8)
-            val header = lines.firstOrNull()?.split(' ').orEmpty()
-            val savedAt = header.getOrNull(1)?.toLongOrNull() ?: 0L
-            val converted = header.getOrNull(2) == "R"
-            when (header.firstOrNull()) {
-                "NONE" -> if (System.currentTimeMillis() - savedAt < NONE_TTL_MS) LyricsBody.NONE else null
-                "SYNCED", "PLAIN" -> LyricsBody(
-                    synced = header[0] == "SYNCED",
-                    converted = converted,
-                    lines = lines.drop(1).map { line ->
-                        val tab = line.indexOf('\t')
-                        val tab2 = line.indexOf('\t', tab + 1)
-                        LyricLine(line.substring(0, tab).toLong(), line.substring(tab2 + 1), line.substring(tab + 1, tab2).toInt())
-                    },
-                ).takeIf { it.found }
-                else -> null
-            }
-        }
+        if (!file.isFile) null else LyricsCacheFile.decode(file.readLines(Charsets.UTF_8), System.currentTimeMillis(), NONE_TTL_MS)
     } catch (e: IOException) {
         null
-    } catch (e: RuntimeException) {
-        null // corrupt entry: refetch
     }
 
     private fun writeDisk(key: String, body: LyricsBody) {
         try {
             diskDir.mkdirs()
-            val kind = if (!body.found) "NONE" else if (body.synced) "SYNCED" else "PLAIN"
-            val text = buildString {
-                append(kind).append(' ').append(System.currentTimeMillis())
-                if (body.converted) append(" R")
-                append('\n')
-                for (line in body.lines) {
-                    append(line.startMs).append('\t').append(line.mood).append('\t')
-                    append(line.text.replace('\n', ' ').replace('\r', ' ')).append('\n')
-                }
-            }
-            fileFor(key).writeText(text, Charsets.UTF_8)
+            fileFor(key).writeText(LyricsCacheFile.encode(body, System.currentTimeMillis()), Charsets.UTF_8)
             val files = diskDir.listFiles().orEmpty()
             if (files.size > DISK_ENTRIES) {
                 files.sortedBy { it.lastModified() }.take(files.size - DISK_ENTRIES).forEach { it.delete() }
@@ -277,6 +294,9 @@ internal class LyricsService(
         const val MEMORY_ENTRIES = 64
         const val DISK_ENTRIES = 300
         const val LOOKUP_DEBOUNCE_MS = 400L
+
+        /** A song must stay on this long before the AI is asked (free plans count requests). */
+        const val AI_SETTLE_MS = 2_500L
         const val TIMEOUT_MS = 8_000
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 

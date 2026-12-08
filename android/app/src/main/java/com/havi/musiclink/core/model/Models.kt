@@ -198,4 +198,31 @@ data class AppSettings(
     val haptics: Boolean = true,
     /** Look up lyrics online (LRCLIB) and send them to devices that support lyrics. */
     val sendLyrics: Boolean = true,
+    /** Let Nemotron (with the user's own OpenRouter / NVIDIA key) improve feelings and romanization. */
+    val aiLyrics: Boolean = false,
+    /** OpenRouter's free copy of the model (a daily limit) rather than the paid one (faster, ~$0.0003 a song). */
+    val aiFree: Boolean = true,
 )
+
+/** AI lyrics (core/lyrics/LyricsAi): which key is saved (masked) and how the last song went. */
+data class AiLyricsState(
+    /** "sk-or-v1-d…23d0", or null without a key. */
+    val maskedKey: String? = null,
+    /** "OpenRouter" / "NVIDIA", from the key. */
+    val provider: String? = null,
+    val status: AiLyricsStatus = AiLyricsStatus.Idle,
+)
+
+sealed interface AiLyricsStatus {
+    data object Idle : AiLyricsStatus
+
+    data class Working(val title: String) : AiLyricsStatus
+
+    /** [seconds]: how long the answer took; [lines]: distinct lines answered; [romanized]: of them. */
+    data class Done(val title: String, val seconds: Double, val lines: Int, val romanized: Int, val test: Boolean = false) :
+        AiLyricsStatus
+
+    data class Failed(val reason: AiLyricsFailure, val detail: String?) : AiLyricsStatus
+}
+
+enum class AiLyricsFailure { NO_KEY, NOT_A_KEY, BAD_KEY, NO_CREDIT, RATE_LIMITED, UNREACHABLE, BAD_ANSWER }

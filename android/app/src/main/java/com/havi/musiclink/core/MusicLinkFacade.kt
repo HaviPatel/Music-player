@@ -1,5 +1,6 @@
 package com.havi.musiclink.core
 
+import com.havi.musiclink.core.model.AiLyricsState
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
@@ -53,6 +54,9 @@ interface MusicLinkFacade {
 
     /** Updates of this app from GitHub (Settings ▸ App Update). */
     val appUpdate: StateFlow<AppUpdateState>
+
+    /** AI lyrics (Settings ▸ AI Lyrics): the saved key, masked, and how the last song went. */
+    val aiLyrics: StateFlow<AiLyricsState>
 
     /** Re-check permissions/adapter state (call from Activity.onResume and after permission results). */
     fun refreshPermissions()
@@ -115,4 +119,10 @@ interface MusicLinkFacade {
 
     /** Downloads the newer build and asks Android to install it over this one. */
     fun installAppUpdate()
+
+    /** Saves the AI key ([key] null: removes it); false (and nothing saved) if it's not an OpenRouter / NVIDIA key. */
+    fun setAiKey(key: String?): Boolean
+
+    /** Sends a one-line request with the saved key; the result shows in [aiLyrics]. */
+    fun testAiLyrics()
 }

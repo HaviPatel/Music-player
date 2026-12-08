@@ -20,10 +20,15 @@ import com.havi.musiclink.core.ble.BluetoothEnvironment
 import com.havi.musiclink.core.ble.ConnectionManager
 import com.havi.musiclink.core.library.LibraryManager
 import com.havi.musiclink.core.link.LinkEngine
+import com.havi.musiclink.core.lyrics.LyricsAi
+import com.havi.musiclink.core.lyrics.LyricsAiService
 import com.havi.musiclink.core.lyrics.LyricsService
 import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
 import com.havi.musiclink.core.media.MediaSessionMonitor
 import com.havi.musiclink.core.media.PlayerNotificationTracker
+import com.havi.musiclink.core.model.AiLyricsFailure
+import com.havi.musiclink.core.model.AiLyricsState
+import com.havi.musiclink.core.model.AiLyricsStatus
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
@@ -41,6 +46,7 @@ import com.havi.musiclink.core.model.PermissionStatus
 import com.havi.musiclink.core.model.ScanState
 import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.service.MusicLinkService
+import com.havi.musiclink.core.settings.AiKeyStore
 import com.havi.musiclink.core.settings.SettingsStore
 import com.havi.musiclink.core.tempo.TempoService
 import com.havi.musiclink.core.update.AppUpdater
@@ -80,7 +86,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     internal val playerNotifications = PlayerNotificationTracker()
 
     private val media = MediaSessionMonitor(app, mainScope, log, settingsStore.settings, playerNotifications)
-    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings)
+    private val aiKeys = AiKeyStore(app)
+    private val lyricsAi = LyricsAiService(app, log)
+    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings, lyricsAi, aiKeys.key)
 
     /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
     private val eyesConnected = MutableStateFlow(false)
@@ -135,6 +143,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val install: StateFlow<InstallState> = libraryManager.install
     override val deviceShows: StateFlow<DeviceShows?> = engine.shows
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
+    override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
+        .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
+
+    private fun aiLyricsState(key: String, status: AiLyricsStatus) = AiLyricsState(
+        maskedKey = key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey),
+        provider = LyricsAi.providerFor(key)?.label,
+        status = status,
+    )
 
     /**
      * Live DISPLAY_STATE while connected to a device that supports it; while (re)connecting, the
@@ -163,6 +179,10 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             "Music Link ${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
         )
         bluetooth.register()
+        // AI lyrics switched on, or free / paid changed: ask again right away (no pause from before)
+        mainScope.launch {
+            settingsStore.settings.map { it.aiLyrics to it.aiFree }.distinctUntilChanged().drop(1).collect { lyricsAi.reset() }
+        }
         val initial = recomputePermissions()
         if (initial.notificationAccess) media.start()
 
@@ -263,6 +283,27 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun checkAppUpdate() = appUpdater.check()
 
     override fun installAppUpdate() = appUpdater.install()
+
+    override fun setAiKey(key: String?): Boolean {
+        if (key != null && !LyricsAi.looksLikeKey(key)) {
+            lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.NOT_A_KEY, null))
+            return false
+        }
+        aiKeys.set(key)
+        lyricsAi.reset()
+        log.i(TAG, if (key == null) "AI key removed" else "AI key saved (${LyricsAi.providerFor(key)?.label})")
+        return true
+    }
+
+    override fun testAiLyrics() {
+        val key = aiKeys.key.value
+        if (!LyricsAi.looksLikeKey(key)) {
+            lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.NO_KEY, null))
+            return
+        }
+        val free = settingsStore.settings.value.aiFree
+        mainScope.launch(Dispatchers.IO) { lyricsAi.test(key, free) }
+    }
 
     // ---- hooks for the core's Android components -------------------------------------------------
 

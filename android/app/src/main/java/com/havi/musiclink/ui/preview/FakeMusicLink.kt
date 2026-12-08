@@ -8,6 +8,8 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.SystemClock
 import com.havi.musiclink.core.MusicLinkFacade
+import com.havi.musiclink.core.model.AiLyricsState
+import com.havi.musiclink.core.model.AiLyricsStatus
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.ArtFormat
@@ -82,6 +84,17 @@ class FakeMusicLink(
     override val install: StateFlow<InstallState> = installState.asStateFlow()
     override val deviceShows: StateFlow<DeviceShows?> = showsState.asStateFlow()
     override val appUpdate: StateFlow<AppUpdateState> = appUpdateState.asStateFlow()
+    private val aiLyricsState = MutableStateFlow(AiLyricsState())
+    override val aiLyrics: StateFlow<AiLyricsState> = aiLyricsState.asStateFlow()
+
+    override fun setAiKey(key: String?): Boolean {
+        aiLyricsState.update { it.copy(maskedKey = key?.let { k -> k.take(10) + "…" + k.takeLast(4) }, provider = key?.let { "OpenRouter" }) }
+        return true
+    }
+
+    override fun testAiLyrics() {
+        aiLyricsState.update { it.copy(status = AiLyricsStatus.Done("tere bina jiya jaye na", 0.8, 1, 1, test = true)) }
+    }
 
     override fun refreshPermissions() = Unit
 

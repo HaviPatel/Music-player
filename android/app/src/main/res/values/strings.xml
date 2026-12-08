@@ -264,6 +264,30 @@
     <string name="settings_lyrics_searching">Searching…</string>
     <string name="settings_lyrics_footer">Lyrics come from LRCLIB (lrclib.net), a free, community-made lyrics library.</string>
 
+    <!-- Settings ▸ AI Lyrics -->
+    <string name="ai_lyrics_header">AI Lyrics</string>
+    <string name="ai_lyrics_footer">NVIDIA’s Nemotron 3 Ultra reads each new song once: it finds every line’s feeling by its meaning (for the eyes) and writes Hindi, Urdu, Punjabi and other scripts the way fans type them. It uses your own key from openrouter.ai (free) or build.nvidia.com, so the song’s title and lyrics are sent there. Answers are saved, so a song is only asked once; until it answers, the normal version shows.</string>
+    <string name="ai_lyrics_switch">Improve with AI</string>
+    <string name="ai_lyrics_key">Key</string>
+    <string name="ai_lyrics_key_none">Not Set</string>
+    <string name="ai_lyrics_paste">Paste Key</string>
+    <string name="ai_lyrics_paste_replace">Paste New Key</string>
+    <string name="ai_lyrics_free">Free Model</string>
+    <string name="ai_lyrics_free_on">About 50 songs a day</string>
+    <string name="ai_lyrics_free_off">Paid model: faster, about $0.0003 a song</string>
+    <string name="ai_lyrics_test">Test</string>
+    <string name="ai_lyrics_remove">Remove Key</string>
+    <string name="ai_lyrics_working">Asking about “%1$s”…</string>
+    <string name="ai_lyrics_done">“%1$s” improved (%2$s s)</string>
+    <string name="ai_lyrics_test_ok">Works: “%1$s” (%2$s s)</string>
+    <string name="ai_lyrics_fail_no_key">Paste your key first.</string>
+    <string name="ai_lyrics_fail_not_a_key">That isn’t an OpenRouter (sk-or-…) or NVIDIA (nvapi-…) key. Copy it again and tap Paste.</string>
+    <string name="ai_lyrics_fail_bad_key">The key was refused. Check it, or make a new one.</string>
+    <string name="ai_lyrics_fail_no_credit">No credit left for the paid model. Turn Free Model on.</string>
+    <string name="ai_lyrics_fail_rate_limited">The free limit is used up for now; it tries again later.</string>
+    <string name="ai_lyrics_fail_unreachable">Couldn’t reach the AI; it tries again in a bit.</string>
+    <string name="ai_lyrics_fail_bad_answer">The AI’s answer didn’t fit, so the normal version stays.</string>
+
     <!-- Home-screen widgets -->
     <string name="widget_prism_label">Now Playing</string>
     <string name="widget_prism_description">The song that’s playing, with its cover, progress and controls, on clear glass.</string>
