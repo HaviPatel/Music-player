@@ -68,6 +68,7 @@ object FrameType {
     const val TRACK = 0x10
     const val PLAYBACK = 0x11
     const val TEMPO = 0x12 // v1.4 §12
+    const val COVER_COLORS = 0x13 // v1.5 §13
     const val ART_BEGIN = 0x20
     const val ART_CHUNK = 0x21
     const val ART_END = 0x22
@@ -79,6 +80,7 @@ object FrameType {
     const val LYRICS_BEGIN = 0x50
     const val LYRICS_LINES = 0x51
     const val LYRICS_NONE = 0x52
+    const val LYRICS_MOODS = 0x53 // v1.5 §13
 
     // v1.2 (§10)
     const val UPDATE_MODE = 0x60

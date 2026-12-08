@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.4.0"
+#define MUSICLINK_VERSION "1.5.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 4
+#define MUSICLINK_VERSION_MINOR 5
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -119,6 +119,18 @@ struct MusicLinkConfig {
   // v1.4: the sketch has an eyes screen (SET_DISPLAY mode 2) and wants each song's tempo (TEMPO,
   // §12): sets INFO bit 6. Without it a mode 2 from the phone becomes 0.
   bool eyes = false;
+  // v1.5: the sketch wants the cover's colours and the feelings in the lyrics (COVER_COLORS,
+  // LYRICS_MOODS, §13): sets INFO bit 7.
+  bool colors = false;
+};
+
+// v1.5 §13: the colours the phone picked from the current cover.
+struct MusicLinkCoverColors {
+  uint32_t trackId = 0;
+  bool valid = false;               // false: none yet, or a cover without colour
+  uint8_t main[3] = {0, 0, 0};      // R, G, B: the most vibrant colour, bright enough to glow
+  uint8_t second[3] = {0, 0, 0};    // another hue from the cover (or the same, darker)
+  uint32_t version = 0;             // changes with every COVER_COLORS
 };
 
 struct MusicLinkStats {
@@ -211,6 +223,13 @@ class MusicLink {
   // ---- v1.4 tempo (config.eyes) ----
   // The current track's tempo in beats per minute x100 (11800 = 118 BPM); 0 = not known (yet).
   uint16_t tempoX100() const;
+
+  // ---- v1.5 colours and lyric feelings (config.colors) ----
+  // The current track's cover colours (valid only when they are this track's and it has some).
+  MusicLinkCoverColors coverColors() const;
+  // The feeling of line `index` of the current lyrics (musiclink::LyricMood: 0 none, 1 love, 2 sad,
+  // 3 happy, 4 party, 5 shine, 6 angry, 7 dizzy, 8 sleepy).
+  uint8_t lyricMood(int index) const;
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and

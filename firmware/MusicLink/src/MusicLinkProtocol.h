@@ -52,6 +52,7 @@ enum class FrameType : uint8_t {
   Track = 0x10,
   Playback = 0x11,
   Tempo = 0x12,        // v1.4 §12
+  CoverColors = 0x13,  // v1.5 §13
   ArtBegin = 0x20,
   ArtChunk = 0x21,
   ArtEnd = 0x22,
@@ -61,6 +62,7 @@ enum class FrameType : uint8_t {
   LyricsBegin = 0x50,  // v1.1 §9.3
   LyricsLines = 0x51,
   LyricsNone = 0x52,
+  LyricsMoods = 0x53,  // v1.5 §13
   UpdateMode = 0x60,   // v1.2 §10
   ShowBegin = 0x70,    // v1.3 §11
   ShowChunk = 0x71,
@@ -109,6 +111,7 @@ enum FeatureBits : uint8_t {
   kFeatureUpdateMode = 1u << 4,       // v1.2: UPDATE_MODE / UPDATE_STATUS (§10)
   kFeatureShows = 1u << 5,            // v1.3: SHOW_* / SHOWS (§11)
   kFeatureEyes = 1u << 6,             // v1.4: SET_DISPLAY mode 2 (eyes) and TEMPO (§12)
+  kFeatureColors = 1u << 7,           // v1.5: COVER_COLORS and LYRICS_MOODS (§13)
 };
 
 const char* toString(PlayState s);
@@ -257,6 +260,27 @@ bool parseLyricsLines(const uint8_t* frame, size_t len, LyricsLinesFrame& out);
 bool parseLyricsNone(const uint8_t* frame, size_t len, uint32_t& trackId);
 // v1.4 §12: TEMPO (bpm x100, 0 = unknown).
 bool parseTempo(const uint8_t* frame, size_t len, uint32_t& trackId, uint16_t& bpmX100);
+
+// v1.5 §13: the cover's colours and the feelings in the lyrics.
+constexpr uint8_t kCoverHasColors = 0x01;  // COVER_COLORS flags bit0
+struct CoverColorsFrame {
+  uint32_t trackId = 0;
+  uint8_t flags = 0;
+  uint8_t main[3] = {0, 0, 0};    // R, G, B
+  uint8_t second[3] = {0, 0, 0};  // R, G, B
+  bool hasColors() const { return (flags & kCoverHasColors) != 0; }
+};
+enum class LyricMood : uint8_t { None = 0, Love, Sad, Happy, Party, Shine, Angry, Dizzy, Sleepy };
+constexpr uint8_t kMaxLyricMood = 8;  // (higher values read as None)
+struct LyricsMoodsFrame {
+  uint32_t trackId = 0;
+  uint16_t first = 0;
+  uint8_t count = 0;
+  const uint8_t* moods = nullptr;  // count bytes, inside the frame
+};
+bool parseCoverColors(const uint8_t* frame, size_t len, CoverColorsFrame& out);
+// Fails unless all `count` moods are present.
+bool parseLyricsMoods(const uint8_t* frame, size_t len, LyricsMoodsFrame& out);
 // Iterates the lines of a parsed LYRICS_LINES frame: start with pos = 0. `text` is NOT
 // NUL-terminated (textLen bytes).
 bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen);
@@ -557,6 +581,9 @@ class ReceiverListener {
   virtual void onLyricsNone(uint32_t /*trackId*/) {}
   // v1.4 §12: the tempo of track `trackId` (beats per minute x100, 0 = unknown).
   virtual void onTempo(uint32_t /*trackId*/, uint16_t /*bpmX100*/) {}
+  // v1.5 §13: the cover's colours, and feelings for some lyric lines.
+  virtual void onCoverColors(const CoverColorsFrame&) {}
+  virtual void onLyricsMoods(const LyricsMoodsFrame&) {}
   // v1.2 §10.
   virtual void onUpdateMode(const UpdateModeFrame&) {}
 

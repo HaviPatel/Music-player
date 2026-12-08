@@ -20,7 +20,7 @@ class LinkScheduler(
     private val playbackFrame: () -> ByteArray?,
 ) {
     enum class Kind {
-        HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, SET_DISPLAY, SHOW_CONTROL, ART_CLEAR, ART_BEGIN,
+        HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, COLORS, SET_DISPLAY, SHOW_CONTROL, ART_CLEAR, ART_BEGIN,
         ART_CHUNK, ART_END, LYRICS, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
     }
 
@@ -32,6 +32,7 @@ class LinkScheduler(
     private var track: ByteArray? = null
     private var playbackPending = false
     private var tempo: ByteArray? = null
+    private var colors: ByteArray? = null
     private var artClear: ByteArray? = null
     private var transfer: ArtTransfer? = null
     private var setDisplay: ByteArray? = null
@@ -47,7 +48,7 @@ class LinkScheduler(
 
     val isIdle: Boolean
         get() = hello == null && updateMode == null && sessionClear == null && track == null && !playbackPending &&
-            tempo == null &&
+            tempo == null && colors == null &&
             artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && showControl.isEmpty() &&
             show == null
 
@@ -91,12 +92,18 @@ class LinkScheduler(
         tempo = frame
     }
 
+    /** §13: the newest COVER_COLORS (right after TEMPO; a new one replaces an unsent one). */
+    fun queueColors(frame: ByteArray) {
+        colors = frame
+    }
+
     /** No player session: everything else pending about the old session is moot. */
     fun queueSessionClear(frame: ByteArray) {
         sessionClear = frame
         track = null
         playbackPending = false
         tempo = null
+        colors = null
         cancelArt()
         cancelLyrics()
     }
@@ -141,6 +148,7 @@ class LinkScheduler(
         track = null
         playbackPending = false
         tempo = null
+        colors = null
         artClear = null
         transfer = null
         setDisplay = null
@@ -173,6 +181,10 @@ class LinkScheduler(
         tempo?.let {
             tempo = null
             return Outgoing(Kind.TEMPO, it)
+        }
+        colors?.let {
+            colors = null
+            return Outgoing(Kind.COLORS, it)
         }
         setDisplay?.let {
             setDisplay = null

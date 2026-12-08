@@ -98,6 +98,7 @@ static void setTrack(MusicLinkTrack& t, const Song& s) {
 
 int main(int argc, char** argv) {
   FILE* costs = fopen(argc > 1 ? argv[1] : "/dev/null", "w");
+  const bool todayColors = argc > 2 && strcmp(argv[2], "colors") == 0;  // the left side with v1.5's cover colours
   const int W = 240, H = 320;
   LGFX_Sprite tft;
   tft.setColorDepth(16);
@@ -132,6 +133,11 @@ int main(int argc, char** argv) {
     lyrics.load(s.id, s.lines);
     ui.lyricsChanged();
     v2.setTheme(lyv2::hexc(s.accent), lyv2::hexc(s.accent2));
+    if (todayColors) {  // v1.5: today's lyrics on the cover's colours (what the phone's COVER_COLORS turns on)
+      const uint8_t m[3] = {uint8_t(s.accent >> 16), uint8_t(s.accent >> 8), uint8_t(s.accent)};
+      const uint8_t sc[3] = {uint8_t(s.accent2 >> 16), uint8_t(s.accent2 >> 8), uint8_t(s.accent2)};
+      ui.setLyricColors(true, m, sc);
+    }
     v2.setBpm(s.bpm);
     v2.setLines(s.lines, s.endMs);
     for (double songT = 0; songT < s.endMs / 1000.0; songT += dt, clock += dt) {

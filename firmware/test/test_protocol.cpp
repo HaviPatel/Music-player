@@ -332,6 +332,20 @@ struct Recorder : ReceiverListener {
     tempoBpm = bpm;
     events.push_back("tempo");
   }
+  CoverColorsFrame colors;
+  void onCoverColors(const CoverColorsFrame& c) override {
+    colors = c;
+    events.push_back("cover_colors");
+  }
+  uint32_t moodsTrack = 0;
+  uint16_t moodsFirst = 0;
+  std::vector<uint8_t> moods;
+  void onLyricsMoods(const LyricsMoodsFrame& m) override {
+    moodsTrack = m.trackId;
+    moodsFirst = m.first;
+    moods.assign(m.moods, m.moods + m.count);
+    events.push_back("lyrics_moods");
+  }
 };
 
 static void feedFrames(Receiver& rx, const std::vector<Bytes>& frames) {
@@ -2082,6 +2096,60 @@ TEST(v14_tempo_and_eyes_mode) {
   uint8_t ib[kMaxInfoSize];
   const size_t in = encodeInfo(ib, sizeof ib, info);
   CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v14"));
+}
+
+TEST(v15_cover_colors_and_lyric_moods) {
+  const uint32_t tid = VU32("track_id.id");
+  CoverColorsFrame c;
+  const Bytes f = frameVec("cover_colors");
+  CHECK(parseCoverColors(f.data(), f.size(), c));
+  CHECK_EQ(c.trackId, tid);
+  CHECK(c.hasColors());
+  CHECK_EQ(c.main[0], 0xFDu);
+  CHECK_EQ(c.main[1], 0x80u);
+  CHECK_EQ(c.main[2], 0x3Bu);
+  CHECK_EQ(c.second[0], 0xAEu);
+  CHECK_EQ(c.second[2], 0x36u);
+  const Bytes none = frameVec("cover_colors_none");
+  CHECK(parseCoverColors(none.data(), none.size(), c));
+  CHECK(!c.hasColors());
+  CHECK(!parseCoverColors(f.data(), f.size() - 1, c));  // cut short
+  CHECK(!parseCoverColors(frameVec("tempo").data(), frameVec("tempo").size(), c));
+
+  LyricsMoodsFrame m;
+  const Bytes mf = frameVec("lyrics_moods");
+  CHECK(parseLyricsMoods(mf.data(), mf.size(), m));
+  CHECK_EQ(m.trackId, tid);
+  CHECK_EQ(m.first, 1u);
+  CHECK_EQ(m.count, 4u);
+  CHECK(Bytes(m.moods, m.moods + m.count) == Bytes({0, 2, 1, 5}));
+  CHECK(!parseLyricsMoods(mf.data(), mf.size() - 1, m));  // a mood missing
+  CHECK(parseLyricsMoods(Bytes({0x53, 1, 0, 0, 0, 0, 0, 0}).data(), 8, m));  // zero moods is fine
+  CHECK_EQ(m.count, 0u);
+
+  Recorder rec;
+  Receiver rx(rec);
+  feedFrames(rx, {frameVec("track"), frameVec("cover_colors"), frameVec("lyrics_begin"), frameVec("lyrics_moods")});
+  CHECK(rec.events.size() == 4u && rec.events[1] == "cover_colors" && rec.events[3] == "lyrics_moods");
+  CHECK_EQ(rec.colors.trackId, tid);
+  CHECK_EQ(rec.moodsTrack, tid);
+  CHECK_EQ(rec.moodsFirst, 1u);
+  CHECK(rec.moods == std::vector<uint8_t>({0, 2, 1, 5}));
+  CHECK_EQ(rx.stats().malformedFrames, 0u);
+
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics | kFeatureUpdateMode |
+                  kFeatureShows | kFeatureEyes | kFeatureColors;
+  info.firmwareName = "MusicLink C3 1.5";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.5.0+3f2a1b0";
+  uint8_t ib[kMaxInfoSize];
+  const size_t in = encodeInfo(ib, sizeof ib, info);
+  CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v15"));
 }
 
 int main() {

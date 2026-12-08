@@ -405,6 +405,7 @@ class NowPlayingApp {
     lc.updateMode = static_cast<bool>(updateHandler_);
     lc.shows = showsWanted_;
     lc.eyes = eyesWanted_;
+    lc.colors = true;  // v1.5: cover colours (eyes, lyrics) and the feelings in the lyrics (eyes)
     const bool ok = link_.begin(lc);
     bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
@@ -463,6 +464,7 @@ class NowPlayingApp {
       saveDue_ = false;
       saveSettings(false);
     }
+    syncCoverColors();
     if (eyes_.running()) {
       eyesFrame();
       return;
@@ -680,6 +682,7 @@ class NowPlayingApp {
                   static_cast<unsigned>(eyes_.bytes()), static_cast<unsigned>(eyes_.heapBytes()),
                   static_cast<unsigned>(lent.total()), static_cast<unsigned>(ESP.getFreeHeap()));
     eyesLog_ = millis();
+    eyesLyricLine_ = -2;
   }
 
   // One eyes frame (about 60 a second): the music decides the mood.
@@ -696,6 +699,28 @@ class NowPlayingApp {
     m.playing = ui_.playing();  // (what the screen shows: includes the button's instant feedback)
     m.positionMs = link_.positionMs();
     m.bpmX100 = link_.tempoX100();
+    // v1.5: the cover's colour (feelings keep their own: love pink, sad blue, angry red...)
+    if (colors_.valid) {
+      eyes_.face().setTint(eyes::RGB{colors_.main[0] / 255.0f, colors_.main[1] / 255.0f, colors_.main[2] / 255.0f},
+                           eyes::RGB{colors_.second[0] / 255.0f, colors_.second[1] / 255.0f, colors_.second[2] / 255.0f},
+                           eyes::Face::Tint::CalmOnly);
+    } else {
+      eyes_.face().setTint(eyes::RGB{}, eyes::Face::Tint::Off);
+    }
+    // v1.5: a lyric line with a feeling in it: shown while it's sung
+    const int line = m.hasTrack ? lyricsSource_.lineAt(m.positionMs) : -1;
+    if (line != eyesLyricLine_) {
+      eyesLyricLine_ = line;
+      const uint8_t mood = line >= 0 && m.playing ? link_.lyricMood(line) : 0;
+      if (mood != 0) {
+        uint32_t len = 2500;
+        const uint32_t a = lyricsSource_.startMs(line), b = lyricsSource_.startMs(line + 1);
+        if (a != 0xFFFFFFFFu && b != 0xFFFFFFFFu && b > a) len = b - a;
+        len = len < 1200 ? 1200 : (len > 4000 ? 4000 : len);
+        eyes_.director().cue(eyesMoodFor(mood), len / 1000.0f, millis() / 1000.0f);
+        Serial.printf("[eyes] lyric line %d: %s for %.1f s\n", line, eyes::moodName(eyesMoodFor(mood)), len / 1000.0f);
+      }
+    }
     eyes_.director().update(eyes_.face(), m, millis() / 1000.0f);
     eyes_.frame(nowUs);
     if (millis() - eyesLog_ >= 10000) {  // every 10 s: how smooth it is
@@ -710,6 +735,30 @@ class NowPlayingApp {
                     s.worstUs / 1000.0f, m.bpmX100 / 100.0f);
       eyes_.resetStats();
       eyesLog_ = millis();
+    }
+  }
+
+  // v1.5: the current cover's colours (from the phone) for the lyrics screen and the eyes;
+  // checked a few times a second.
+  void syncCoverColors() {
+    if (millis() - colorsCheckedAt_ < 100) return;
+    colorsCheckedAt_ = millis();
+    const MusicLinkCoverColors c = link_.coverColors();
+    if (c.valid == colors_.valid && memcmp(c.main, colors_.main, 3) == 0 && memcmp(c.second, colors_.second, 3) == 0) return;
+    colors_ = c;
+    ui_.setLyricColors(c.valid, c.main, c.second);
+  }
+  static eyes::Mood eyesMoodFor(uint8_t mood) {
+    switch (static_cast<musiclink::LyricMood>(mood)) {
+      case musiclink::LyricMood::Love: return eyes::Mood::Love;
+      case musiclink::LyricMood::Sad: return eyes::Mood::Sad;
+      case musiclink::LyricMood::Happy: return eyes::Mood::Happy;
+      case musiclink::LyricMood::Party: return eyes::Mood::Laugh;
+      case musiclink::LyricMood::Shine: return eyes::Mood::Sparkle;
+      case musiclink::LyricMood::Angry: return eyes::Mood::Angry;
+      case musiclink::LyricMood::Dizzy: return eyes::Mood::Dizzy;
+      case musiclink::LyricMood::Sleepy: return eyes::Mood::Sleepy;
+      default: return eyes::Mood::Neutral;
     }
   }
 
@@ -970,6 +1019,10 @@ class NowPlayingApp {
   bool eyesWanted_ = false;
   eyes::EyesScreen<typename UI::GfxType> eyes_;
   uint32_t eyesLastUs_ = 0, eyesLog_ = 0;
+  int eyesLyricLine_ = -2;  // the lyric line the eyes last looked at (a new one may carry a feeling)
+  // v1.5 cover colours
+  MusicLinkCoverColors colors_;
+  uint32_t colorsCheckedAt_ = 0;
   char ssId_[musiclink::kMaxShowIdBytes + 1] = {};  // "" = none
   uint16_t ssDelayS_ = 60;
   bool ssDone_ = false;     // it ran its 10 minutes (or failed) in this quiet stretch

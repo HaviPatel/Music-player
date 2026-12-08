@@ -39,6 +39,8 @@ data class DeviceInfo(
     val supportsShows: Boolean = false,
     /** INFO features bit6 (v1.4 §12): has the Eyes screen (mode 2) and wants each song's TEMPO. */
     val supportsEyes: Boolean = false,
+    /** INFO features bit7 (v1.5 §13): wants COVER_COLORS and LYRICS_MOODS. */
+    val supportsColors: Boolean = false,
 ) {
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0

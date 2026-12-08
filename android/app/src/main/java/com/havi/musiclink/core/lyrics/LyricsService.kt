@@ -54,9 +54,12 @@ internal class LyricsService(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsBody>?): Boolean = size > MEMORY_ENTRIES
     }
     // "lyrics2": entries are stored after romanization / the glyph guard (v1 stored raw text).
-    private val diskDir = File(context.applicationContext.filesDir, "lyrics2")
+    // lyrics3 (v1.5): better Hindi / Urdu romanization and each line's feeling, so older copies
+    // (lyrics2) are fetched again rather than read
+    private val diskDir = File(context.applicationContext.filesDir, "lyrics3")
 
     init {
+        scope.launch(Dispatchers.IO) { File(context.applicationContext.filesDir, "lyrics2").deleteRecursively() } // (the old cache)
         val requests = nowPlaying.map { np ->
             np?.let {
                 Request(
@@ -209,7 +212,8 @@ internal class LyricsService(
     }
 
     // ---- disk cache: one small text file per track -------------------------------------------
-    // Line 1: "SYNCED|PLAIN|NONE <savedAtMillis> [R]" (R = romanized); then "startMs<TAB>text" per line.
+    // Line 1: "SYNCED|PLAIN|NONE <savedAtMillis> [R]" (R = romanized); then "startMs<TAB>mood<TAB>text"
+    // per line (mood: LyricMoods, found on the original words).
 
     private fun fileFor(key: String): File {
         val digest = MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8))
@@ -232,7 +236,8 @@ internal class LyricsService(
                     converted = converted,
                     lines = lines.drop(1).map { line ->
                         val tab = line.indexOf('\t')
-                        LyricLine(line.substring(0, tab).toLong(), line.substring(tab + 1))
+                        val tab2 = line.indexOf('\t', tab + 1)
+                        LyricLine(line.substring(0, tab).toLong(), line.substring(tab2 + 1), line.substring(tab + 1, tab2).toInt())
                     },
                 ).takeIf { it.found }
                 else -> null
@@ -253,7 +258,8 @@ internal class LyricsService(
                 if (body.converted) append(" R")
                 append('\n')
                 for (line in body.lines) {
-                    append(line.startMs).append('\t').append(line.text.replace('\n', ' ').replace('\r', ' ')).append('\n')
+                    append(line.startMs).append('\t').append(line.mood).append('\t')
+                    append(line.text.replace('\n', ' ').replace('\r', ' ')).append('\n')
                 }
             }
             fileFor(key).writeText(text, Charsets.UTF_8)

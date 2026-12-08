@@ -4,6 +4,7 @@ import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.protocol.CoverColors
 import com.havi.musiclink.core.protocol.DeviceInfoCodec
 import com.havi.musiclink.core.protocol.DeviceMessage
 import com.havi.musiclink.core.protocol.DisplayCodec
@@ -39,6 +40,7 @@ internal fun v11Scenarios(root: File, exe: String) {
             Report.group("v11/display mtu=$mtu (SET_DISPLAY -> DISPLAY_STATE round trip)") { display(link) }
             Report.group("v11/lyrics mtu=$mtu (LyricsFrames -> firmware LyricsStore)") { lyrics(link, d) }
             Report.group("v14/tempo mtu=$mtu (PhoneFrames.tempo -> firmware parseTempo)") { tempo(link, d) }
+            Report.group("v15/colors+moods mtu=$mtu (PhoneFrames.coverColors, LyricsFrames moods -> firmware)") { colorsAndMoods(link, d) }
         }
     }
     DeviceSim(exe, File(dir, "info").apply { mkdirs() }, 23, 1, 32_768).use { d ->
@@ -245,4 +247,40 @@ private fun tempo(l: V11Link, d: DeviceSim) {
     val last = device()
     l.send(PhoneFrames.tempo(99, 120.0).copyOf(6))
     Report.eq("short TEMPO dropped", last, device())
+}
+
+/** §13: the cover's colours and the lyric feelings as the phone builds them are what the firmware reads. */
+private fun colorsAndMoods(l: V11Link, d: DeviceSim) {
+    l.reset()
+    l.send(PhoneFrames.hello())
+    fun colors(): List<String> = d.call("COLORS").first { it.startsWith("K ") }.split(' ')
+    val before = colors()[5].toInt()
+    val cases = listOf(
+        CoverColors(0xFD803B, 0xAE2936, true), CoverColors(0x27D4E2, 0xB7209A, true), CoverColors.NONE,
+        CoverColors(0xFFFFFF, 0x000001, true),
+    )
+    for ((i, c) in cases.withIndex()) {
+        val tid = 0x51319466L + i
+        l.send(PhoneFrames.coverColors(tid, c))
+        val k = colors()
+        Report.eq("colours $i: track", "%08x".format(tid), k[1])
+        Report.eq("colours $i: flags", if (c.hasColors) "1" else "0", k[2])
+        Report.eq("colours $i: main", "%06x".format(c.main), k[3])
+        Report.eq("colours $i: second", "%06x".format(c.second), k[4])
+        Report.eq("colours $i: count", before + i + 1, k[5].toInt())
+    }
+    // a COVER_COLORS cut short is dropped
+    val last = colors()
+    l.send(PhoneFrames.coverColors(7, CoverColors(1, 2, true)).copyOf(11))
+    Report.eq("short COVER_COLORS dropped", last, colors())
+
+    // the feelings of 250 lines: two LYRICS_MOODS frames (200 + 50), after the lines
+    val moods = List(250) { (it * 7) % 9 }
+    val lyrics = TrackLyrics(0x51319466L, true, List(250) { LyricLine(it * 1000L, "line $it", moods[it]) })
+    val frames = LyricsFrames.build(lyrics, 8192, withMoods = true)
+    for (f in frames) l.send(f)
+    val q = d.call("MOODS 250").first { it.startsWith("Q ") }.split(' ')
+    Report.eq("moods: track", "51319466", q[1])
+    Report.eq("moods: frames", 2, q[2].toInt())
+    Report.eq("moods: values", moods, q.drop(3).map { it.toInt() })
 }

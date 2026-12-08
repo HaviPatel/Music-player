@@ -434,6 +434,15 @@ They live with the music:
 - **A new song:** surprised for a moment, then happy.
 - **Paused:** calm and looking around; bored after 1 minute; sleepy with Zzz (and the backlight
   dimmed) after 3 minutes. Pressing play wakes them up happy.
+- **The cover's colour (1.5):** the phone picks the cover's most vibrant colour (and a second one
+  for the bottom of the eyes) and sends it as COVER_COLORS; feelings keep their own colours (love
+  pink, sad blue, angry red). A black-and-white cover leaves them cyan.
+- **Feelings in the lyrics (1.5):** the phone finds them in each line (English, Hinglish, Hindi and
+  Urdu words, any script) and sends them as LYRICS_MOODS; while a line with "pyaar" is sung the eyes
+  turn to hearts, "aansu" brings tears, "sitaare" stars, "nach" a happy squint.
+
+The full-screen lyrics (mode 1) are drawn on the cover's colours too (1.5): a dark gradient of it
+behind and the words tinted with it; without colours they stay grey on black as before.
 
 They're drawn fresh every frame by `src/ui/Eyes.h` (whole-number maths, no FPU needed) and
 `src/ui/EyesScreen.h`, which sends only the boxes around what moved (and skips frames where nothing

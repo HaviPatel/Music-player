@@ -37,6 +37,7 @@ import com.havi.musiclink.core.protocol.ShowTransfer
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
 import com.havi.musiclink.core.protocol.TrackTempo
+import com.havi.musiclink.core.protocol.CoverColors
 import com.havi.musiclink.core.protocol.UpdateStatusCode
 import com.havi.musiclink.core.protocol.Crc32
 import kotlinx.coroutines.CancellationException
@@ -75,6 +76,8 @@ internal class LinkEngine(
     private val lyrics: StateFlow<TrackLyrics?> = MutableStateFlow(null),
     /** The current track's tempo once looked up (§12); sent to devices with eyes. */
     private val tempo: StateFlow<TrackTempo?> = MutableStateFlow(null),
+    /** §13: the colours of a cover (the app: [com.havi.musiclink.core.art.coverColorsOf]); null = can't tell. */
+    private val coverColors: (Bitmap) -> CoverColors? = { null },
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
@@ -302,6 +305,9 @@ internal class LinkEngine(
 
         /** The TEMPO queued for [lastTrackId] (§12). */
         private var tempoQueued: TrackTempo? = null
+        private var colorsQueued: Pair<Long, CoverColors>? = null
+        private var colorsFor: Bitmap? = null  // (the artwork the last pick was made from, and its result)
+        private var colorsPicked: CoverColors? = null
 
         // SET_DISPLAY echo bookkeeping (each SET_DISPLAY is answered by one DISPLAY_STATE).
         private var displayEditsSent = displayEditCount.get()
@@ -377,6 +383,7 @@ internal class LinkEngine(
             dropArt()
             dropLyrics()
             tempoQueued = null
+            colorsQueued = null
             apply(nowPlaying.value)
         }
 
@@ -394,6 +401,7 @@ internal class LinkEngine(
                     dropArt()
                     dropLyrics()
                     tempoQueued = null
+                    colorsQueued = null
                     scheduler.queueSessionClear(PhoneFrames.sessionClear())
                     wake()
                 }
@@ -406,6 +414,7 @@ internal class LinkEngine(
                 dropArt()
                 dropLyrics() // the device clears its lyrics on a new TRACK (§9.3)
                 tempoQueued = null
+                colorsQueued = null
                 lastTrackId = trackId
             }
             val trackFrame = PhoneFrames.track(trackId, np.durationMs, np.title, np.artist, np.album, np.appLabel)
@@ -421,7 +430,29 @@ internal class LinkEngine(
             updateArt()
             updateLyrics()
             updateTempo()
+            updateColors(np)
             wake()
+        }
+
+        /** §13: the cover's colours, once per track (and again after a full sync), when it has artwork. */
+        private fun updateColors(np: NowPlaying) {
+            if (!info.supportsColors || sessionCleared) return
+            val trackId = lastTrackId ?: return
+            val art = np.artwork ?: return
+            if (art !== colorsFor) {
+                colorsFor = art
+                colorsPicked = try {
+                    coverColors(art)
+                } catch (e: RuntimeException) {
+                    log.w(TAG, "Couldn't pick the cover's colours: ${e.message}")
+                    null
+                }
+            }
+            val picked = colorsPicked ?: return
+            if (colorsQueued == trackId to picked) return
+            colorsQueued = trackId to picked
+            scheduler.queueColors(PhoneFrames.coverColors(trackId, picked))
+            log.d(TAG, if (picked.hasColors) "Cover colours #%06X / #%06X".format(picked.main, picked.second) else "Cover without colour")
         }
 
         /** §12: the current track's TEMPO, once per track (and again after a full sync). */
@@ -450,7 +481,7 @@ internal class LinkEngine(
             } else {
                 val found = lyrics.value?.takeIf { it.trackId == trackId } ?: return
                 if (lyricsQueued === found) return
-                frames = LyricsFrames.build(found, info.maxLyricsBytes)
+                frames = LyricsFrames.build(found, info.maxLyricsBytes, withMoods = info.supportsColors)
                 queued = found
             }
             lyricsQueued = queued

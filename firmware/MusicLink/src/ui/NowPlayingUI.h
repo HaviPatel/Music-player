@@ -130,6 +130,7 @@ class NowPlayingUI {
     shown_ = Frame();
     copyValid_ = false;  // the paused size / dither position changed
     computeLayout();
+    lyColBuild();  // (the lyrics gradient spans the new height)
     applySprites();
     setTheme(themeBase_, themeFromArt_);  // per-row colours for the new height
     lyInvalidate();
@@ -221,6 +222,19 @@ class NowPlayingUI {
     if (artValid_) setTheme(dominantColor(), true);  // (a cover that came while it was lent)
   }
   bool memoryLent() const { return lent_; }
+
+  // v1.5 §13: the cover's colours (picked on the phone) for the full-screen lyrics: a dark
+  // gradient of them behind, the words tinted with them. off: grey on black, as before.
+  void setLyricColors(bool on, const uint8_t main[3], const uint8_t second[3]) {
+    if (on == lyColOn_ && (!on || (memcmp(main, lyColMain_, 3) == 0 && memcmp(second, lyColSecond_, 3) == 0))) return;
+    lyColOn_ = on;
+    if (on) {
+      memcpy(lyColMain_, main, 3);
+      memcpy(lyColSecond_, second, 3);
+    }
+    lyColBuild();
+    if (lyricsFull() && canDraw()) drawAll();  // (repaints the background and the poster)
+  }
   Gfx& gfx() { return tft_; }
   uint16_t pausedSize() const { return static_cast<uint16_t>(L_.P); }
 
@@ -1961,9 +1975,62 @@ class NowPlayingUI {
   };
   struct KDraw {
     int16_t x, y, w, h;
-    uint8_t font, grey;
+    uint8_t font, grey;  // grey: brightness x fade (the look on black)
     int8_t block, word;  // block 0 current, 1 old, 2 dots, 3 old dots
+    uint8_t level, alpha;  // words: brightness (72 unsung .. 255 sung) and fade, apart (cover colours)
   };
+
+  // v1.5: the cover's colours behind the poster lyrics. Each row's colour: the cover's main colour
+  // at 36% brightness at the top, fading to 6% (and towards its second colour) at the bottom;
+  // dithered (4x4 Bayer) so the dark gradient doesn't show bands on the 16-bit panel.
+  void lyColBuild() {
+    for (int y = 0; y < kMaxH; ++y) {
+      const float t = H_ > 1 ? static_cast<float>(y) / (H_ - 1) : 0;
+      lyColK_[y] = static_cast<uint8_t>(255.0f * (0.06f + 0.30f * powf(1 - (t > 1 ? 1 : t), 1.5f)));
+    }
+  }
+  // Row y's colour in 1/16 of an 8-bit level (0..4080) for channel ch.
+  int lyColRow16(int y, int ch) const {
+    const int t = H_ > 1 ? y * 256 / (H_ - 1) : 0;
+    const int k = lyColK_[y < kMaxH ? y : kMaxH - 1];
+    const int v = lyColMain_[ch] * (256 - t) + lyColSecond_[ch] * 154 / 256 * t;  // (second at 60%)
+    return v * k / 4096;  // (/256 for t, /256 for k, x16)
+  }
+  // Fills one sprite row (byte-swapped RGB565) with the gradient.
+  void lyColFill(int y, uint16_t* out, int n) const {
+    const int r = lyColRow16(y, 0) * 31 / 255, g = lyColRow16(y, 1) * 63 / 255, b = lyColRow16(y, 2) * 31 / 255;
+    for (int x = 0; x < n; ++x) {
+      const int d = nptui::kBayer[y & 3][x & 3];
+      const uint16_t v = static_cast<uint16_t>(((r + d) >> 4) << 11 | ((g + d) >> 4) << 5 | ((b + d) >> 4));
+      out[x] = static_cast<uint16_t>((v >> 8) | (v << 8));
+    }
+  }
+  // A word's (or dot's) colour on the gradient: sung near-white, unsung a grey tinted with the
+  // cover, faded towards the background at the word's middle.
+  uint16_t lyColInk(const KDraw& d) const {
+    const int yc = d.y + d.h / 2 < 0 ? 0 : (d.y + d.h / 2 >= H_ ? H_ - 1 : d.y + d.h / 2);
+    int bg[3], ink[3];
+    for (int c = 0; c < 3; ++c) bg[c] = lyColRow16(yc, c) / 16;
+    int amount;  // 0..255: how much ink over the background
+    if (d.block >= 2) {  // dots: the cover's colour, lightened
+      for (int c = 0; c < 3; ++c) ink[c] = 255 + (lyColMain_[c] - 255) * 77 / 256;
+      amount = d.grey;
+    } else {
+      static const int kUnsung[3] = {62, 62, 68};
+      int t = (d.level - 72) * 256 / (255 - 72);
+      t = t < 0 ? 0 : (t > 256 ? 256 : t);
+      for (int c = 0; c < 3; ++c) {
+        const int unsung = kUnsung[c] + (lyColMain_[c] - kUnsung[c]) * 72 / 256;  // (28% of the cover)
+        const int sung = 255 + (lyColMain_[c] - 255) * 31 / 256;                    // (12%)
+        ink[c] = unsung + (sung - unsung) * t / 256;
+      }
+      amount = d.alpha;
+    }
+    int out[3];
+    for (int c = 0; c < 3; ++c) out[c] = bg[c] + (ink[c] - bg[c]) * amount / 255;
+    return tft_.color565(static_cast<uint8_t>(out[0]), static_cast<uint8_t>(out[1]), static_cast<uint8_t>(out[2]));
+  }
+
 
   static const uint8_t* kFont(int f) {
     return f == 0 ? InterBold48 : (f == 1 ? InterBold36 : (f == 2 ? InterBold28 : InterSemiBold20));
@@ -2171,7 +2238,7 @@ class NowPlayingUI {
           KDraw& d = out[n++];
           d = {static_cast<int16_t>(W_ / 2 - 30 + 30 * k - r), static_cast<int16_t>(kOld_.cy - r - 20.0f * p),
                static_cast<int16_t>(2 * r + 1), static_cast<int16_t>(2 * r + 1), 0,
-               static_cast<uint8_t>(160.0f * (1.0f - p)), 3, static_cast<int8_t>(k)};
+               static_cast<uint8_t>(160.0f * (1.0f - p)), 3, static_cast<int8_t>(k), 0, 0};
         }
       } else {
         float p = static_cast<float>(since) / kKOutMs;
@@ -2187,7 +2254,8 @@ class NowPlayingUI {
           KDraw& d = out[n++];
           d = {static_cast<int16_t>(mx - ww / 2.0f), static_cast<int16_t>(my - kFh_[f] / 2.0f), static_cast<int16_t>(ww),
                static_cast<int16_t>(kFh_[f]), static_cast<uint8_t>(f),
-               static_cast<uint8_t>(kOld_.greyAtEnd[k] * (1.0f - p)), 1, static_cast<int8_t>(k)};
+               static_cast<uint8_t>(kOld_.greyAtEnd[k] * (1.0f - p)), 1, static_cast<int8_t>(k),
+               kOld_.greyAtEnd[k], static_cast<uint8_t>(255.0f * (1.0f - p))};
         }
       }
     }
@@ -2201,7 +2269,7 @@ class NowPlayingUI {
         const int r = 5 + static_cast<int>(3 * pulse + 0.5f);
         KDraw& d = out[n++];
         d = {static_cast<int16_t>(W_ / 2 - 30 + 30 * k - r), static_cast<int16_t>(kCur_.cy - r), static_cast<int16_t>(2 * r + 1),
-             static_cast<int16_t>(2 * r + 1), 0, static_cast<uint8_t>((70 + 185 * pulse) * in), 2, static_cast<int8_t>(k)};
+             static_cast<int16_t>(2 * r + 1), 0, static_cast<uint8_t>((70 + 185 * pulse) * in), 2, static_cast<int8_t>(k), 0, 0};
       }
       return n;
     }
@@ -2229,7 +2297,7 @@ class NowPlayingUI {
       }
       KDraw& d = out[n++];
       d = {w.x, static_cast<int16_t>(w.y + dy), w.w, static_cast<int16_t>(kFh_[w.font]), w.font,
-           static_cast<uint8_t>(grey * q), 0, static_cast<int8_t>(k)};
+           static_cast<uint8_t>(grey * q), 0, static_cast<int8_t>(k), static_cast<uint8_t>(grey), static_cast<uint8_t>(255.0f * q)};
     }
     return n;
   }
@@ -2244,13 +2312,17 @@ class NowPlayingUI {
     for (int top = y0; top < y1; top += lyBandH_) {
       waitDma();  // the previous strip may still be on its way to the panel (LovyanGFX DMA)
       uint16_t* buf = spriteBuffer(lyBand_);
-      memset(buf, 0, static_cast<size_t>(lyBandW_) * lyBandH_ * 2);
+      if (lyColOn_) {
+        for (int r = 0; r < lyBandH_; ++r) lyColFill(top + r, buf + static_cast<size_t>(r) * lyBandW_, lyBandW_);
+      } else {
+        memset(buf, 0, static_cast<size_t>(lyBandW_) * lyBandH_ * 2);
+      }
       lyBand_.setTextDatum(0);
       for (int f = 0; f < kKFonts; ++f) {
         for (int i = 0; i < n; ++i) {
           const KDraw& d = items[i];
           if (d.grey < 4 || d.y + d.h <= top || d.y >= top + lyBandH_) continue;
-          const uint16_t c = tft_.color565(d.grey, d.grey, d.grey);
+          const uint16_t c = lyColOn_ ? lyColInk(d) : tft_.color565(d.grey, d.grey, d.grey);
           if (d.block >= 2) {  // dots
             if (f == 0) lyBand_.fillCircle(d.x + d.w / 2, d.y + d.h / 2 - top, d.w / 2, c);
             continue;
@@ -2345,14 +2417,15 @@ class NowPlayingUI {
 
   // Full-screen lyrics mode: lyrics, or a centred message (title, artist, status).
   void drawLyricsScreen() {
-    tft_.fillScreen(0);
     const bool canDraw = lyBandW_ > 0;  // the lyrics band (sprite) got its RAM
     const bool lines = screen_ == Screen::NowPlaying && hasTrack_ && canDraw && lyReload();
     lyMessage_ = !lines;
     if (lines) {
-      kReset();  // the poster lyrics draw themselves from the next update()
-      return;
+      if (!lyColOn_) tft_.fillScreen(0);
+      kReset();  // the poster lyrics draw themselves from the next update() (a full one: the
+      return;    // whole screen, background included)
     }
+    tft_.fillScreen(0);
     const char* status = "";
     if (screen_ == Screen::NowPlaying && hasTrack_) {
       status = lyState_ == MusicLinkLyricsInfo::State::NoLyrics ? "No lyrics" : "Looking for lyrics\xE2\x80\xA6";
@@ -2585,7 +2658,11 @@ class NowPlayingUI {
   void* jpegMem_ = nullptr;      // the decoder's memory (jpeg_ lives in it unless lent)
   uint8_t* bandLent_ = nullptr;  // band_ / copy_ while lent (lendMemory .. returnMemory)
   uint16_t* copyLent_ = nullptr;
-  bool lent_ = false;   // (kBandRows + 1) x S x RGB888
+  bool lent_ = false;
+  // v1.5 cover colours for the lyrics
+  bool lyColOn_ = false;
+  uint8_t lyColMain_[3] = {0, 0, 0}, lyColSecond_[3] = {0, 0, 0};
+  uint8_t lyColK_[kMaxH] = {};  // the gradient's brightness per row (x255)   // (kBandRows + 1) x S x RGB888
   uint16_t* copy_ = nullptr;  // P x P RGB565, tone-mapped + dithered for the paused position
   bool copyValid_ = false;
   Frame copyFrame_ = {};

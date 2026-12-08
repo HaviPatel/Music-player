@@ -174,7 +174,7 @@ eyes, with moods and emoji; then "the music reactions, super smooth and highly a
   the board — Serial `[eyes]` stats every 10 s, and `[eyes] on: … N of them new` at the start.
 - NowPlayingApp `enableEyes()`, display mode 2 (Serial `m 2`, app Display tab ▸ Eyes, shown only
   when INFO bit 6 is set); the screensaver doesn't run while the eyes are up; backlight dims only
-  when Sleepy. NowPlayingC3 1.4.1 (flash 93%).
+  when Sleepy. NowPlayingC3 1.5.0 (flash 93%).
 - Protocol: INFO bit 6 = eyes, SET_DISPLAY mode 2, TEMPO 0x12 (trackId u32 + bpm×100 u16, 0 =
   unknown), sent once per track right after PLAYBACK and again on a full sync.
 - App: `core/tempo/` (Deezer.kt pure + TempoService: only while an eyes display is connected,
@@ -182,13 +182,21 @@ eyes, with moods and emoji; then "the music reactions, super smooth and highly a
   cached), LinkEngine `tempo` flow, ScreenMockup eyes face.
 - Preview: `firmware/tools/eyes-preview/render.sh` (tour, music with a simulated phone, mood sheet).
   Mood triggers and the phone-gyro idea are in docs/IDEAS.md §3.
-- Previews only (Dec 8, waiting for the user's answers): cover-colour eyes (`Face::setTint`, off on
-  the device; covers.py + cover_demo.py), lyric feelings in English/Hinglish/Hindi/Urdu
-  (lyrics_mood.py + lyrics_eyes_demo.py, `MusicDirector::cue`), and lyrics mode v2
-  (`firmware/tools/lyrics-preview`: LyricsV2.h prototype vs today's real code, render.sh, plus
-  hinglish.py for better romanization). Script previews need Pillow with raqm and the Noto
-  Devanagari / Nastaliq fonts (npm @fontsource packages, woff2 → ttf with fontTools). Found: Urdu
-  lyrics are unreadable on the display today (ICU "Arabic-Latin" can't add the missing vowels).
+- **v1.5 (PROTOCOL.md §13, NowPlayingC3 1.5.0, the user's choices Dec 8):** INFO bit7;
+  COVER_COLORS 0x13 (trackId, flags bit0 has colours, main RGB, second RGB) picked on the phone
+  (`core/art/CoverColors.kt` Palette-like median cut + `coverColorsOf(Bitmap)`), once per track with
+  artwork, after TEMPO; LYRICS_MOODS 0x53 (trackId, first, count, moods) after LYRICS_LINES, from
+  `core/lyrics/LyricMoods.kt` (word lists, run in `Romanizer.prepare` on the original lines, cached
+  in `lyrics3`). Device: MusicLink `cfg.colors`, `coverColors()`, `lyricMood(i)`; NowPlayingApp
+  sets `Face::setTint(..., CalmOnly)` (feelings keep their colours) and `MusicDirector::cue` when a
+  line with a feeling starts (eyes mode, playing); NowPlayingUI `setLyricColors` draws the poster
+  lyrics on a dithered gradient of the cover colour with tinted words (off: pixel-identical to
+  before). Romanization: `Romanizer.hinglish` (aa/oo, ch/chh, schwa syncope, common words) and
+  `UrduRoman` (common song words + a rough guess; میں = main at line start, mein elsewhere).
+- Lyrics v2's other effects (karaoke wipe, beat glow/bounce, filling gap dots, feeling particles,
+  next-line preview) wait for later (docs/IDEAS.md §4; prototype `firmware/tools/lyrics-preview`).
+  Script previews need Pillow with raqm and the Noto Devanagari / Nastaliq fonts (npm @fontsource
+  packages, woff2 → ttf with fontTools).
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

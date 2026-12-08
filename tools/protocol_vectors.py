@@ -74,6 +74,12 @@ def lyrics_lines(tid, first, lines):
 def lyrics_none(tid): return u8(0x52) + u32(tid)
 def tempo(tid, bpm_x100): return u8(0x12) + u32(tid) + u16(bpm_x100)
 
+# v1.5 (§13): cover colours, lyric feelings
+def cover_colors(tid, flags, main, second):
+    return u8(0x13) + u32(tid) + u8(flags) + bytes(main) + bytes(second)
+
+def lyrics_moods(tid, first, moods): return u8(0x53) + u32(tid) + u16(first) + u8(len(moods)) + bytes(moods)
+
 # v1.2 (§10): installs from the phone
 def update_mode(secret): return u8(0x60) + string(secret)
 def update_status(status, ssid): return u8(0x84) + u8(status) + string(ssid)
@@ -160,6 +166,10 @@ def main():
         "tempo": tempo(tid, 11800),
         "tempo_unknown": tempo(tid, 0),
         "set_display_eyes": display(170, 1100, 30, 1050, 1100, 0, 2, 0b10, 0x40),
+        # v1.5 additions (PROTOCOL.md §13): golden-hour orange + deep red; then a black-and-white cover
+        "cover_colors": cover_colors(tid, 1, (0xFD, 0x80, 0x3B), (0xAE, 0x29, 0x36)),
+        "cover_colors_none": cover_colors(tid, 0, (0, 0, 0), (0, 0, 0)),
+        "lyrics_moods": lyrics_moods(tid, 1, [0, 2, 1, 5]),
         # v1.2 additions (PROTOCOL.md §10)
         "update_mode": update_mode("Zt8sQ2mN4vXc7LpA"),
         "update_status_ready": update_status(0, "MusicLink-1A2B"),
@@ -209,6 +219,8 @@ def main():
                                + string("nowplaying-c3@1.3.0+3f2a1b0")),
         "info_example_v14": hx(info(1, 1, 220, 220, 24576, 0b1111111, 0, "MusicLink C3 1.4") + u16(8192)
                                + string("nowplaying-c3@1.4.0+3f2a1b0")),
+        "info_example_v15": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.5") + u16(8192)
+                               + string("nowplaying-c3@1.5.0+3f2a1b0")),
         "show_file_hex": hx(show_file),
         "show_file_crc32": f"{crc32(show_file):08x}",
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],

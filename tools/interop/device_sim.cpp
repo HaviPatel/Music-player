@@ -283,6 +283,34 @@ class Device final : public ReceiverListener {
     tempoBpm_ = bpmX100;
     ++tempoCount_;
   }
+  // v1.5 §13, as MusicLink::Impl keeps them (with cfg.colors).
+  void onCoverColors(const CoverColorsFrame& c) override {
+    log(Json("cover_colors").u32hex("trackId", c.trackId).num("flags", c.flags));
+    colors_ = c;
+    ++colorsCount_;
+  }
+  void onLyricsMoods(const LyricsMoodsFrame& m) override {
+    log(Json("lyrics_moods").u32hex("trackId", m.trackId).num("first", m.first).num("count", m.count));
+    moodsTrack_ = m.trackId;
+    for (uint16_t i = 0; i < m.count; ++i)
+      if (m.first + i < kMaxLyricsLines) moods_[m.first + i] = m.moods[i];
+    ++moodsCount_;
+  }
+  std::string colorsLine() const {
+    char h[96];
+    snprintf(h, sizeof h, "K %08x %u %02x%02x%02x %02x%02x%02x %u", colors_.trackId, static_cast<unsigned>(colors_.flags),
+             colors_.main[0], colors_.main[1], colors_.main[2], colors_.second[0], colors_.second[1], colors_.second[2],
+             colorsCount_);
+    return h;
+  }
+  std::string moodsLine(unsigned n) const {
+    std::string s = "Q ";
+    char h[16];
+    snprintf(h, sizeof h, "%08x %u", moodsTrack_, moodsCount_);
+    s += h;
+    for (unsigned i = 0; i < n && i < kMaxLyricsLines; ++i) s += " " + std::to_string(moods_[i]);
+    return s;
+  }
   std::string tempoLine() const {
     char h[48];
     snprintf(h, sizeof h, "M %08x %u %u", tempoTrack_, static_cast<unsigned>(tempoBpm_), tempoCount_);
@@ -424,6 +452,11 @@ class Device final : public ReceiverListener {
   bool haveReported_ = false;
   DisplaySettings reported_;  // the settings "in effect" (defaults until a SET_DISPLAY)
   LyricsStore lyrics_;
+  CoverColorsFrame colors_;
+  unsigned colorsCount_ = 0;
+  uint8_t moods_[kMaxLyricsLines] = {};
+  uint32_t moodsTrack_ = 0;
+  unsigned moodsCount_ = 0;
   uint32_t tempoTrack_ = 0;
   uint16_t tempoBpm_ = 0;
   unsigned tempoCount_ = 0;
@@ -615,6 +648,10 @@ int main(int argc, char** argv) {
       }
     } else if (t[0] == "TEMPO") {
       out.push_back(device.tempoLine());
+    } else if (t[0] == "COLORS") {
+      out.push_back(device.colorsLine());
+    } else if (t[0] == "MOODS" && t.size() == 2) {
+      out.push_back(device.moodsLine(static_cast<unsigned>(strtoul(t[1].c_str(), nullptr, 10))));
     } else if (t[0] == "LYRICSAT" && t.size() == 2) {
       out.push_back("A " + std::to_string(device.lyrics().lineAt(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 10)))));
     } else if (t[0] == "QUIT") {

@@ -30,6 +30,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <atomic>
@@ -278,6 +279,11 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   // v1.4
   uint32_t rxTempoTrack = 0;
   uint16_t rxTempoBpm = 0;
+  // v1.5
+  CoverColorsFrame rxColors;
+  uint32_t rxColorsVersion = 0;
+  uint8_t* moods = nullptr;  // kMaxLyricsLines feelings for the lyrics of moodsTrack (cfg.colors)
+  uint32_t moodsTrack = 0;
   PendingShowStatus pendingShow;     // the newest SHOW_STATUS the stack had no buffer for
   int8_t pendingIdx = -1;    // completed image waiting for loop()
   int8_t loopOwnedIdx = -1;  // image handed to the sketch
@@ -737,7 +743,28 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   void onLyricsBegin(const LyricsBeginFrame& b) override {
     Lock l(stateMutex);
     if (!lyrics.ready()) return;
+    if (moods != nullptr) {  // new lyrics: their feelings come after their lines
+      memset(moods, 0, kMaxLyricsLines);
+      moodsTrack = b.trackId;
+    }
     if (lyrics.begin(b)) pushEventLocked(EvType::Lyrics);
+  }
+  void onCoverColors(const CoverColorsFrame& c) override {
+    if (!cfg.colors) return;
+    Lock l(stateMutex);
+    rxColors = c;
+    ++rxColorsVersion;
+    hostLog("%sCOVER_COLORS for track #%08lx: %06lx", c.hasColors() ? "" : "(no colour) ", c.trackId,
+            (static_cast<uint32_t>(c.main[0]) << 16) | (static_cast<uint32_t>(c.main[1]) << 8) | c.main[2]);
+  }
+  void onLyricsMoods(const LyricsMoodsFrame& m) override {
+    if (!cfg.colors || moods == nullptr) return;
+    Lock l(stateMutex);
+    if (m.trackId != moodsTrack) return;  // (not the lyrics we have)
+    for (uint16_t i = 0; i < m.count; ++i) {
+      const uint32_t at = static_cast<uint32_t>(m.first) + i;
+      if (at < kMaxLyricsLines) moods[at] = m.moods[i] <= kMaxLyricMood ? m.moods[i] : 0;
+    }
   }
   void onLyricsLines(const LyricsLinesFrame& f) override {
     Lock l(stateMutex);
@@ -885,6 +912,9 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
                   static_cast<unsigned>(config.maxLyricsBytes));
   }
 
+  // ---- v1.5 lyric feelings: one byte a line, allocated once ----
+  if (config.colors && d->lyrics.ready()) d->moods = static_cast<uint8_t*>(calloc(kMaxLyricsLines, 1));
+
   // ---- v1.3 shows store ----
   if (config.shows) {
     d->showFlash = new (std::nothrow) EspShowFlash();
@@ -927,7 +957,8 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
                                        (d->lyrics.ready() ? kFeatureLyrics : 0) |
                                        (config.updateMode ? kFeatureUpdateMode : 0) |
                                        (d->shows != nullptr ? kFeatureShows : 0) |
-                                       (config.eyes ? kFeatureEyes : 0));
+                                       (config.eyes ? kFeatureEyes : 0) |
+                                       (config.colors ? kFeatureColors : 0));
   info.maxLyricsBytes = d->lyrics.ready() ? d->lyrics.maxBytes() : 0;
   info.jpegQuality = config.jpegQuality > 100 ? 100 : config.jpegQuality;
   info.firmwareName = d->fwName;
@@ -1297,6 +1328,29 @@ uint16_t MusicLink::tempoX100() const {
   if (impl_ == nullptr || !impl_->hasTrack) return 0;
   Lock l(impl_->stateMutex);
   return impl_->rxTempoTrack == impl_->track.id ? impl_->rxTempoBpm : 0;
+}
+
+// ---- v1.5 colours and lyric feelings ----
+MusicLinkCoverColors MusicLink::coverColors() const {
+  MusicLinkCoverColors c;
+  if (impl_ == nullptr || !impl_->hasTrack) return c;
+  Lock l(impl_->stateMutex);
+  const CoverColorsFrame& f = impl_->rxColors;
+  c.trackId = f.trackId;
+  c.version = impl_->rxColorsVersion;
+  c.valid = impl_->rxColorsVersion != 0 && f.trackId == impl_->track.id && f.hasColors();
+  for (int i = 0; i < 3; ++i) {
+    c.main[i] = f.main[i];
+    c.second[i] = f.second[i];
+  }
+  return c;
+}
+
+uint8_t MusicLink::lyricMood(int index) const {
+  if (impl_ == nullptr || impl_->moods == nullptr || index < 0 || index >= static_cast<int>(kMaxLyricsLines)) return 0;
+  Lock l(impl_->stateMutex);
+  if (impl_->moodsTrack != impl_->lyrics.trackId()) return 0;
+  return impl_->moods[index];
 }
 
 bool MusicLink::requestSync() {

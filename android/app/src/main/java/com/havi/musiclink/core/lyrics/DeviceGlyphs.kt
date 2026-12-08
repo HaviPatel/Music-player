@@ -80,7 +80,7 @@ object DeviceGlyphs {
             val cleaned = clean(line.text)
             letters += cleaned.letters
             dropped += cleaned.droppedLetters
-            LyricLine(line.startMs, cleaned.text)
+            line.copy(text = cleaned.text)
         }
         if (letters > 0 && dropped > MAX_DROPPED_LETTERS * letters) return LyricsBody.NONE
         return body.copy(lines = lines)

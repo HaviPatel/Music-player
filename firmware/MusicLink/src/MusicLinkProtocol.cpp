@@ -348,6 +348,30 @@ bool parseTempo(const uint8_t* f, size_t len, uint32_t& trackId, uint16_t& bpmX1
 }
 
 // ---------------------------------------------------------------------------
+// v1.5 §13 cover colours, lyric feelings
+// ---------------------------------------------------------------------------
+bool parseCoverColors(const uint8_t* f, size_t len, CoverColorsFrame& out) {
+  if (!isType(f, len, FrameType::CoverColors) || len < 12) return false;
+  out.trackId = rd32(f + 1);
+  out.flags = f[5];
+  for (int i = 0; i < 3; ++i) {
+    out.main[i] = f[6 + i];
+    out.second[i] = f[9 + i];
+  }
+  return true;
+}
+
+bool parseLyricsMoods(const uint8_t* f, size_t len, LyricsMoodsFrame& out) {
+  if (!isType(f, len, FrameType::LyricsMoods) || len < 8) return false;
+  out.trackId = rd32(f + 1);
+  out.first = rd16(f + 5);
+  out.count = f[7];
+  if (len < 8u + out.count) return false;
+  out.moods = f + 8;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // v1.2 §10 installs from the phone
 // ---------------------------------------------------------------------------
 bool parseUpdateMode(const uint8_t* f, size_t len, UpdateModeFrame& out) {
@@ -930,6 +954,16 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
       uint32_t tid = 0;
       uint16_t bpm = 0;
       if ((ok = parseTempo(f, len, tid, bpm))) listener_.onTempo(tid, bpm);
+      break;
+    }
+    case FrameType::CoverColors: {
+      CoverColorsFrame c;
+      if ((ok = parseCoverColors(f, len, c))) listener_.onCoverColors(c);
+      break;
+    }
+    case FrameType::LyricsMoods: {
+      LyricsMoodsFrame m;
+      if ((ok = parseLyricsMoods(f, len, m))) listener_.onLyricsMoods(m);
       break;
     }
     case FrameType::UpdateMode: {

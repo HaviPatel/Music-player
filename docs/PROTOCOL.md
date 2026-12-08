@@ -505,3 +505,35 @@ sleepy when it stays paused). For the beat it needs each song's tempo, which the
 * Only sent to devices with INFO bit6.
 
 Golden vectors: `tempo`, `tempo_unknown`, `set_display_eyes`, `info_example_v14`.
+
+## 13. Cover colours and lyric feelings (v1.5, backward compatible)
+
+`protocolVersion` stays **1**. Two small additions for the eyes and the lyrics screen: the colours
+of the current cover (the eyes take them; the lyrics screen draws on them) and the feeling found in
+each lyric line (the eyes show it while the line is sung: heart eyes for "pyaar", tears for "aansu").
+
+### 13.1 INFO additions
+* `features` bit7 = **colours and lyric feelings**: the device takes `COVER_COLORS` and
+  `LYRICS_MOODS` below.
+
+### 13.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x13` | phone → ESP32 | **COVER_COLORS** | `trackId u32`, `flags u8` (bit0 = the cover has colours), `main` R G B (3 × u8), `second` R G B (3 × u8) |
+| `0x53` | phone → ESP32 | **LYRICS_MOODS** | `trackId u32`, `first u16`, `count u8`, `mood u8` × count |
+
+* `COVER_COLORS`: the cover's most vibrant colour, brightened to glow on black, and a second colour
+  of another hue (or the same one, darker). Picked on the phone from the artwork, once per track
+  when it has artwork, and again in every full sync. bit0 = 0: the cover has no real colour (black
+  and white); the device keeps its own colours. A `TRACK` for another track drops the colours until
+  new ones arrive.
+* `LYRICS_MOODS`: the feeling of lines `first` … `first + count − 1` of the current lyrics (§9.3):
+  0 none, 1 love, 2 sad, 3 happy, 4 party, 5 shine (stars, the moon, light), 6 angry, 7 dizzy (crazy,
+  tipsy), 8 sleepy; other values read as none. Found on the phone from the original words (any
+  script, before romanizing). Sent after `LYRICS_LINES`, only when some line has a feeling, at most
+  200 moods a frame. The device drops it unless `trackId` is its lyrics' track; `LYRICS_BEGIN` or a
+  `TRACK` for another track clears them.
+* Only sent to devices with INFO bit7.
+
+Golden vectors: `cover_colors`, `cover_colors_none`, `lyrics_moods`, `info_example_v15`.

@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
+import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
 import com.havi.musiclink.core.ble.BluetoothEnvironment
 import com.havi.musiclink.core.ble.ConnectionManager
@@ -91,6 +92,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         artEncoder = ArtEncoder(),
         lyrics = lyricsService.current,
         tempo = tempoService.current,
+        coverColors = ::coverColorsOf,
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(

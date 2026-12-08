@@ -42,6 +42,13 @@ object PhoneFrames {
         return FrameBuilder(FrameType.TEMPO).u32(trackId).u16(x100).build()
     }
 
+    /** §13: the cover's colours for [trackId] (`hasColors` false: a cover without colour). */
+    fun coverColors(trackId: Long, colors: CoverColors): ByteArray {
+        val b = FrameBuilder(FrameType.COVER_COLORS).u32(trackId).u8(if (colors.hasColors) 0x01 else 0)
+        for (rgb in intArrayOf(colors.main, colors.second)) b.u8(rgb shr 16 and 0xFF).u8(rgb shr 8 and 0xFF).u8(rgb and 0xFF)
+        return b.build()
+    }
+
     fun artBegin(
         artId: Long,
         trackId: Long,
@@ -217,6 +224,7 @@ object DeviceInfoCodec {
             buildId = buildId,
             supportsShows = features and 0x20 != 0,
             supportsEyes = features and 0x40 != 0,
+            supportsColors = features and 0x80 != 0,
         )
     }
 
@@ -224,7 +232,7 @@ object DeviceInfoCodec {
         val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0) or
             (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0) or
             (if (info.supportsUpdateMode) 0x10 else 0) or (if (info.supportsShows) 0x20 else 0) or
-            (if (info.supportsEyes) 0x40 else 0)
+            (if (info.supportsEyes) 0x40 else 0) or (if (info.supportsColors) 0x80 else 0)
         // FrameBuilder always starts with a "type" byte: protocolVersion takes that slot.
         val builder = FrameBuilder(info.protocolVersion)
             .u8(info.artFormat.wire)
