@@ -307,6 +307,15 @@
     <string name="widget_cd_open">Opens %1$s.</string>
     <string name="widget_cd_setup">Music Link needs access to your music. Tap to set up.</string>
     <string name="widget_apple_music">Apple Music</string>
+    <string name="widget_mode_label">Display Mode</string>
+    <string name="widget_mode_description">Switch your display between Lyrics, Eyes and Album with one tap, on a small slab of glass.</string>
+    <string name="widget_mode_lyrics">Lyrics</string>
+    <string name="widget_mode_eyes">Eyes</string>
+    <string name="widget_mode_album">Album</string>
+    <string name="widget_mode_cd_selected">%1$s, showing on your display</string>
+    <string name="widget_mode_cd_switch">%1$s. Shows it on your display.</string>
+    <string name="widget_mode_cd_disconnected">%1$s. Your display isn’t connected; opens Music Link.</string>
+    <string name="widget_mode_cd_no_eyes">%1$s. Your display’s program doesn’t have Eyes yet; opens Music Link.</string>
     <string name="widget_sample_title" translatable="false">Neon Rivers</string>
     <string name="widget_sample_artist" translatable="false">Lumen &amp; Sol</string>
     <string name="widget_sample_elapsed" translatable="false">01:24</string>

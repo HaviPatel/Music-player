@@ -217,6 +217,15 @@ and best version") for lyric feelings + romanization.
   per song. The user's key is on OpenRouter's free plan (~50 requests a day). openrouter.ai is
   allowed in the user's Default cloud environment. NVIDIA's own API path is untested.
 
+**Display Mode widget (Dec 10, app only):** 2x1 home-screen widget with Lyrics, Eyes, Album
+(Album = now playing, mode 0), from the approved render `mode-widget/design-render.html` in the
+project files. `ui/widget/ModeWidget{Math,Renderer,Controller}.kt`, `res/layout/widget_mode.xml`.
+Two bitmaps (panel + content with the lens; the lens bends the red icons under its rim like the
+render's displacement filter, but can't see the wallpaper) and three invisible thirds for taps.
+Follows `MusicLinkFacade.display`; any mode change slides the lens with the render's spring sent
+as ~30 fps partial updates at 0.75 scale, then one full update. Taps go through
+WidgetActionReceiver → `updateDisplay`; while disconnected the buttons open the app.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

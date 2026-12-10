@@ -43,3 +43,28 @@ class PrismWidgetProvider : MusicWidgetProvider()
 
 /** "Mini Player": the 4x1 pill with cover, title and controls. */
 class DropletWidgetProvider : MusicWidgetProvider()
+
+/**
+ * "Display Mode": the 2x1 glass with Lyrics, Eyes and Album. Drawn by [ModeWidgetController],
+ * which follows the display's mode rather than what's playing.
+ */
+class ModeWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        refresh()
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        refresh()
+    }
+
+    private fun refresh() {
+        val pending: BroadcastReceiver.PendingResult? = goAsync()
+        ModeWidgetController.refreshFromProvider { pending?.finish() }
+    }
+}
