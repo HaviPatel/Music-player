@@ -143,7 +143,6 @@
     <string name="app_update_up_to_date">Up to date (checked %1$s)</string>
     <string name="app_update_check_failed">Couldn’t check: %1$s</string>
     <string name="app_update_available_short">Version %1$s is ready: see the top of this page</string>
-    <string name="settings_protocol">Protocol</string>
     <string name="settings_acknowledgements">Acknowledgements</string>
     <string name="settings_about_footer">Apple Music is a trademark of Apple Inc. Music Link is not affiliated with Apple.</string>
 

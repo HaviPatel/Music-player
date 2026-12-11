@@ -37,9 +37,6 @@ import com.havi.musiclink.ui.system.rememberSystemActions
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
 
-/** Protocol version this app speaks (docs/PROTOCOL.md). */
-private const val ProtocolVersion = 1
-
 @Composable
 fun SettingsScreen(
     onShowDiagnostics: () -> Unit,
@@ -244,10 +241,6 @@ fun SettingsScreen(
                 appUpdateStatusText(appUpdate)?.let { status ->
                     GroupedRow(title = status, titleColor = colors.secondaryLabel)
                 }
-                GroupedRow(
-                    title = stringResource(R.string.settings_protocol),
-                    value = stringResource(R.string.common_protocol_version, ProtocolVersion),
-                )
                 GroupedRow(
                     title = stringResource(R.string.settings_acknowledgements),
                     accessory = RowAccessory.Chevron,
