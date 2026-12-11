@@ -115,7 +115,7 @@ internal class LibraryManager(
             out[address] = DisplayProgram(
                 build = prefs.getString(key, null) ?: continue,
                 seenAt = prefs.getLong(KEY_SEEN_AT + address, 0L),
-                ran = prefs.getStringSet(KEY_RAN + address, null).orEmpty(),
+                ran = readRan(address),
                 didntStart = prefs.getString(KEY_DIDNT_START + address, null),
             )
         }
@@ -125,7 +125,7 @@ internal class LibraryManager(
     /** The display at [address] reports [build] over Bluetooth: it started, so it works. */
     private fun rememberRunning(address: String, build: String) {
         val before = _seen.value[address] ?: prefs.getString(KEY_SEEN + address, null)?.let {
-            DisplayProgram(it, 0L, prefs.getStringSet(KEY_RAN + address, null).orEmpty(), null)
+            DisplayProgram(it, 0L, readRan(address), null)
         }
         // (the connection's state changes often while connected: write when something changed)
         if (before != null && before.build == build && before.didntStart == null &&
@@ -136,15 +136,28 @@ internal class LibraryManager(
         // "id@version" of the builds it ran (versions count, not commits: each push rebuilds)
         val ran = BuildId.from(build)?.let { id ->
             (before?.ran.orEmpty() - "${id.id}@${id.version}").toList().takeLast(MAX_RAN - 1) + "${id.id}@${id.version}"
-        }?.toSet() ?: before?.ran.orEmpty()
+        }?.let { LinkedHashSet(it) } ?: before?.ran.orEmpty()
         val now = DisplayProgram(build, System.currentTimeMillis(), ran, didntStart = null)
         prefs.edit()
             .putString(KEY_SEEN + address, build)
             .putLong(KEY_SEEN_AT + address, now.seenAt)
-            .putStringSet(KEY_RAN + address, ran)
+            .putString(KEY_RAN_LIST + address, ran.joinToString(RAN_SEPARATOR))
+            .remove(KEY_RAN + address)
             .remove(KEY_DIDNT_START + address)
             .apply()
         _seen.update { it + (address to now) }
+    }
+
+    /**
+     * The builds the display at [address] ran, oldest first. Kept as one string in that order: a
+     * string set comes back from the preferences in no order, and trimming it to the newest few
+     * then dropped versions at random. (Older copies still have only the set: read once.)
+     */
+    private fun readRan(address: String): Set<String> {
+        prefs.getString(KEY_RAN_LIST + address, null)?.let { list ->
+            return LinkedHashSet(list.split(RAN_SEPARATOR).filter { it.isNotEmpty() })
+        }
+        return prefs.getStringSet(KEY_RAN + address, null).orEmpty()
     }
 
     /** An install of [build] on [address] was sent but the display never came back running it. */
@@ -580,7 +593,9 @@ internal class LibraryManager(
         private const val KEY_CHECKED_AT = "checked_at"
         private const val KEY_SEEN = "seen."
         private const val KEY_SEEN_AT = "seen_at."
-        private const val KEY_RAN = "ran."
+        private const val KEY_RAN = "ran." // (the old unordered set; replaced by KEY_RAN_LIST)
+        private const val KEY_RAN_LIST = "ranList."
+        private const val RAN_SEPARATOR = "\n"
         private const val KEY_DIDNT_START = "didnt_start."
 
         /** How often "last seen" is written while the display stays connected. */
