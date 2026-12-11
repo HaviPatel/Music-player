@@ -7,6 +7,7 @@ import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
@@ -48,6 +49,9 @@ interface MusicLinkFacade {
 
     /** The install in progress (or the last one's outcome until [dismissInstall]). */
     val install: StateFlow<InstallState>
+
+    /** What each display (by address) last reported running, and the versions it ran. */
+    val displayPrograms: StateFlow<Map<String, DisplayProgram>>
 
     /** The shows on the connected display and its screensaver (PROTOCOL.md §11); null if it keeps none. */
     val deviceShows: StateFlow<DeviceShows?>
@@ -96,9 +100,10 @@ interface MusicLinkFacade {
     /**
      * Installs Library item [itemId] on the connected display (PROTOCOL.md §10). [overWifi] skips
      * Bluetooth and goes straight to the display's update-mode Wi-Fi (a display already waiting in
-     * update mode, after an earlier install from this phone).
+     * update mode, after an earlier install from this phone). [build] picks one of the item's
+     * earlier versions (Roll Back, docs/LIBRARY-ROLLBACK.md); null = its current one.
      */
-    fun installFromLibrary(itemId: String, overWifi: Boolean = false)
+    fun installFromLibrary(itemId: String, overWifi: Boolean = false, build: String? = null)
 
     fun cancelInstall()
 

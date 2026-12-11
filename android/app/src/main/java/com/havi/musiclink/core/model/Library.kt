@@ -59,6 +59,22 @@ data class DeviceShows(
     fun entry(id: String): ShowEntry? = items.firstOrNull { it.id == id }
 }
 
+/** What a display last reported running over Bluetooth (docs/LIBRARY-ROLLBACK.md). */
+data class DisplayProgram(
+    /** Its INFO buildId ("<id>@<version>+<commit>"), "" if it never reported one. */
+    val build: String,
+    /** System.currentTimeMillis() when it last reported it; 0 if unknown. */
+    val seenAt: Long,
+    /** "<id>@<version>" of every program it has run (the most recent few). */
+    val ran: Set<String>,
+    /** The build of the last install that was sent but never came back running; null if none since. */
+    val didntStart: String?,
+) {
+    /** The versions of program [itemId] it has run. */
+    fun versionsOf(itemId: String): Set<String> =
+        ran.mapNotNull { r -> r.substringAfter('@', "").takeIf { r.substringBefore('@') == itemId } }.toSet()
+}
+
 /** The Library list as last downloaded (or remembered from the last download). */
 data class LibraryState(
     val items: List<LibraryItem> = emptyList(),

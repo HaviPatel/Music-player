@@ -1,5 +1,6 @@
 package com.havi.musiclink.core.library
 
+import com.havi.musiclink.core.model.DisplayProgram
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -63,5 +64,13 @@ class RollbackTest {
         assertEquals(3, Rollback.others(item, "eyes@1.0.0+abc").size)
         val single = LibraryCatalog.parse(list(build("1.5.0", "b7ef232"))).items.single()
         assertNull(Rollback.target(single, "nowplaying-c3@1.5.0+b7ef232", emptySet()))
+    }
+
+    @Test
+    fun versionsADisplayRan() {
+        val seen = DisplayProgram("nowplaying-c3@1.6.1+ccccccc", 1L, setOf("nowplaying-c3@1.5.0", "nowplaying-c3@1.6.1", "eyes@1.0.0"), null)
+        assertEquals(setOf("1.5.0", "1.6.1"), seen.versionsOf("nowplaying-c3"))
+        assertEquals(setOf("1.0.0"), seen.versionsOf("eyes"))
+        assertEquals(emptySet<String>(), seen.versionsOf("other"))
     }
 }

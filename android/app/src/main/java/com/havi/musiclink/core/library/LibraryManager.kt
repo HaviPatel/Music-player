@@ -7,7 +7,9 @@ import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.link.LinkEngine
 import com.havi.musiclink.core.model.BleDevice
+import com.havi.musiclink.core.model.BuildId
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallProblem
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.InstallStep
@@ -85,9 +87,73 @@ internal class LibraryManager(
     @Volatile
     private var download: HttpURLConnection? = null
 
+    private val _seen = MutableStateFlow<Map<String, DisplayProgram>>(emptyMap())
+
+    /** What each display (by address) last reported running, and the versions it ran (docs/LIBRARY-ROLLBACK.md). */
+    val seen: StateFlow<Map<String, DisplayProgram>> = _seen.asStateFlow()
+
     init {
         // Just the saved list: the network check happens when the Library is opened (refresh()).
         scope.launch { withContext(Dispatchers.IO) { loadSaved() } }
+        scope.launch {
+            withContext(Dispatchers.IO) { loadSeen() }
+            connection.collect { state ->
+                val connected = state as? ConnectionState.Connected ?: return@collect
+                val build = connected.info.buildId
+                if (build.isNotEmpty()) withContext(Dispatchers.IO) { rememberRunning(connected.device.address, build) }
+            }
+        }
+    }
+
+    // ---- what the display runs --------------------------------------------------------------
+
+    private fun loadSeen() {
+        val out = HashMap<String, DisplayProgram>()
+        for (key in prefs.all.keys) {
+            if (!key.startsWith(KEY_SEEN)) continue
+            val address = key.removePrefix(KEY_SEEN)
+            out[address] = DisplayProgram(
+                build = prefs.getString(key, null) ?: continue,
+                seenAt = prefs.getLong(KEY_SEEN_AT + address, 0L),
+                ran = prefs.getStringSet(KEY_RAN + address, null).orEmpty(),
+                didntStart = prefs.getString(KEY_DIDNT_START + address, null),
+            )
+        }
+        _seen.update { out + it }
+    }
+
+    /** The display at [address] reports [build] over Bluetooth: it started, so it works. */
+    private fun rememberRunning(address: String, build: String) {
+        val before = _seen.value[address] ?: prefs.getString(KEY_SEEN + address, null)?.let {
+            DisplayProgram(it, 0L, prefs.getStringSet(KEY_RAN + address, null).orEmpty(), null)
+        }
+        // (the connection's state changes often while connected: write when something changed)
+        if (before != null && before.build == build && before.didntStart == null &&
+            System.currentTimeMillis() - before.seenAt < SEEN_REFRESH_MS
+        ) {
+            return
+        }
+        // "id@version" of the builds it ran (versions count, not commits: each push rebuilds)
+        val ran = BuildId.from(build)?.let { id ->
+            (before?.ran.orEmpty() - "${id.id}@${id.version}").toList().takeLast(MAX_RAN - 1) + "${id.id}@${id.version}"
+        }?.toSet() ?: before?.ran.orEmpty()
+        val now = DisplayProgram(build, System.currentTimeMillis(), ran, didntStart = null)
+        prefs.edit()
+            .putString(KEY_SEEN + address, build)
+            .putLong(KEY_SEEN_AT + address, now.seenAt)
+            .putStringSet(KEY_RAN + address, ran)
+            .remove(KEY_DIDNT_START + address)
+            .apply()
+        _seen.update { it + (address to now) }
+    }
+
+    /** An install of [build] on [address] was sent but the display never came back running it. */
+    private fun rememberDidntStart(address: String, build: String) {
+        prefs.edit().putString(KEY_DIDNT_START + address, build).apply()
+        _seen.update { map ->
+            val old = map[address] ?: DisplayProgram(build = "", seenAt = 0L, ran = emptySet(), didntStart = null)
+            map + (address to old.copy(didntStart = build))
+        }
     }
 
     // ---- the list ---------------------------------------------------------------------------
@@ -185,13 +251,16 @@ internal class LibraryManager(
     // ---- installing -------------------------------------------------------------------------
 
     /**
-     * Installs [itemId] on the connected display. With [overWifi] it skips the Bluetooth step and
+     * Installs [itemId] (with [build], one of its earlier versions: Roll Back) on the connected
+     * display. With [overWifi] it skips the Bluetooth step and
      * goes straight to the display's hotspot (for a display already in update mode, e.g. after a
      * program that didn't start); that needs an earlier install from this phone.
      */
-    fun install(itemId: String, overWifi: Boolean = false) {
+    fun install(itemId: String, overWifi: Boolean = false, build: String? = null) {
         if (installJob?.isActive == true) return
-        val item = _state.value.items.firstOrNull { it.id == itemId } ?: return
+        val current = _state.value.items.firstOrNull { it.id == itemId } ?: return
+        // [build]: one of its earlier versions (Roll Back); the install itself is the same
+        val item = if (build == null) current else current.build(build) ?: return
         _install.value = InstallState.Running(item.id, InstallStep.DOWNLOADING, 0f)
         installJob = scope.launch { runInstall(item, overWifi) }
     }
@@ -356,6 +425,7 @@ internal class LibraryManager(
         }
         if (back == null) {
             // Still in the updater after its 3 tries (§10.4)? Then it's on its hotspot again.
+            withContext(Dispatchers.IO) { rememberDidntStart(device.address, item.build) }
             throw Stop(InstallProblem.DIDNT_COME_BACK)
         }
         val build = back.info.buildId
@@ -412,12 +482,15 @@ internal class LibraryManager(
         if (cached.isFile && cached.length() == item.size) {
             val bytes = cached.readBytes()
             if (hex("SHA-256", bytes) == item.sha256) {
+                cached.setLastModified(System.currentTimeMillis())
                 progress(1f)
                 return bytes
             }
             cached.delete()
         }
-        cache.listFiles()?.forEach { if (it.name.endsWith(".bin")) it.delete() } // only ever keep one
+        // Keep the last few (one of them is what Roll Back goes to), the newest first.
+        cache.listFiles { f -> f.name.endsWith(".bin") }?.sortedByDescending { it.lastModified() }
+            ?.drop(KEEP_DOWNLOADS - 1)?.forEach { it.delete() }
         val bytes = try {
             httpGet(LibraryCatalog.resolve(catalogUrl, item.file), item.size + 1, item.size, progress, forInstall = true)
         } catch (e: IOException) {
@@ -505,6 +578,19 @@ internal class LibraryManager(
         private const val KEY_NAME = "name."
         private const val KEY_LAST = "last_hotspot"
         private const val KEY_CHECKED_AT = "checked_at"
+        private const val KEY_SEEN = "seen."
+        private const val KEY_SEEN_AT = "seen_at."
+        private const val KEY_RAN = "ran."
+        private const val KEY_DIDNT_START = "didnt_start."
+
+        /** How often "last seen" is written while the display stays connected. */
+        private const val SEEN_REFRESH_MS = 5 * 60_000L
+
+        /** Versions remembered per display. */
+        private const val MAX_RAN = 12
+
+        /** Program (and show) downloads kept in the cache. */
+        private const val KEEP_DOWNLOADS = 3
         private const val MAX_LIST_BYTES = 256L * 1024
         private const val MAX_PREVIEW_BYTES = 1024L * 1024
         private const val HTTP_TIMEOUT_MS = 20_000

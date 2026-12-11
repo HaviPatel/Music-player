@@ -55,9 +55,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.R
+import com.havi.musiclink.core.library.Rollback
 import com.havi.musiclink.core.model.BuildId
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallAction
 import com.havi.musiclink.core.model.InstallProblem
 import com.havi.musiclink.core.model.InstallState
@@ -104,6 +106,7 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
     val connection by musicLink.connection.collectAsStateWithLifecycle()
     val settings by musicLink.settings.collectAsStateWithLifecycle()
     val deviceShows by musicLink.deviceShows.collectAsStateWithLifecycle()
+    val displayPrograms by musicLink.displayPrograms.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
@@ -122,15 +125,21 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
     // (saveable: Android may recreate the activity while its permission question is open)
     var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingOverWifi by rememberSaveable { mutableStateOf(false) }
+    var pendingBuild by rememberSaveable { mutableStateOf<String?>(null) }
     // how the last install went (Try Again repeats it)
     var lastOverWifi by rememberSaveable { mutableStateOf(false) }
+    var lastBuild by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickingVersion by remember { mutableStateOf<LibraryItem?>(null) }
     val nearbyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pendingId?.let { id -> musicLink.installFromLibrary(id, pendingOverWifi) }
+        pendingId?.let { id -> musicLink.installFromLibrary(id, pendingOverWifi, pendingBuild) }
         pendingId = null
     }
-    fun startInstall(itemId: String, overWifi: Boolean = false) {
+
+    /** [build]: one of the item's earlier versions (Roll Back); null = its current one. */
+    fun startInstall(itemId: String, overWifi: Boolean = false, build: String? = null) {
         haptics.tap()
         lastOverWifi = overWifi
+        lastBuild = build
         // (a show goes over Bluetooth: no Wi-Fi permission needed)
         val isShow = library.items.firstOrNull { it.id == itemId }?.isShow == true
         val needsAsking = !isShow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -139,9 +148,10 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
         if (needsAsking) {
             pendingId = itemId
             pendingOverWifi = overWifi
+            pendingBuild = build
             nearbyLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
         } else {
-            musicLink.installFromLibrary(itemId, overWifi)
+            musicLink.installFromLibrary(itemId, overWifi, build)
         }
     }
 
@@ -162,6 +172,12 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
     // after Forget: this phone can still reach it there and install the program again.
     val rescue = remember(connection, install) { if (connected == null) musicLink.rescueDisplay() else null }
     val rescueProgram = programs.firstOrNull()
+    // What the display runs, or ran when last seen (docs/LIBRARY-ROLLBACK.md)
+    val shownDevice = connected?.device ?: settings.savedDevice ?: rescue
+    val seen = shownDevice?.let { displayPrograms[it.address] }
+    // Roll Back: over Bluetooth when connected, else over the Wi-Fi of a display stuck in its updater
+    val canRollBack = (canInstall || (connected == null && rescue != null)) && running == null
+    fun rollBack(entry: LibraryItem, to: LibraryItem) = startInstall(entry.id, overWifi = connected == null, build = to.build)
 
     LargeTitleScaffold(title = stringResource(R.string.library_title), modifier = modifier) {
         item(key = "display") {
@@ -183,8 +199,9 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
                     ),
                     onClick = if (connected == null) onShowDevices else null,
                 )
-                if (connected != null) {
-                    GroupedRow(title = stringResource(R.string.library_running), value = runningText(deviceBuild, library))
+                val programText = displayProgramText(connected != null, deviceBuild, seen, library)
+                if (programText != null) {
+                    GroupedRow(title = stringResource(R.string.library_running), value = programText)
                 }
             }
         }
@@ -204,6 +221,8 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
         }
         programs.forEach { entry ->
             item(key = "item/${entry.id}") {
+                val runs = if (connected != null) deviceBuild else seen?.build.orEmpty()
+                val back = Rollback.target(entry, runs, seen?.versionsOf(entry.id).orEmpty())
                 LibraryItemCard(
                     item = entry,
                     previewPath = library.previews[entry.id],
@@ -212,6 +231,21 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
                     enabled = canInstall && running == null,
                     onInstall = { startInstall(entry.id) },
                     onCancel = musicLink::cancelInstall,
+                    extra = back?.let { to ->
+                        {
+                            RollbackRow(
+                                version = to.version,
+                                ranHere = to.version in seen?.versionsOf(entry.id).orEmpty(),
+                                more = Rollback.others(entry, runs).size > 1,
+                                enabled = canRollBack,
+                                onRollBack = { rollBack(entry, to) },
+                                onMore = {
+                                    haptics.tap()
+                                    pickingVersion = entry
+                                },
+                            )
+                        }
+                    },
                 )
             }
         }
@@ -287,6 +321,28 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
         ),
     )
 
+    val picking = pickingVersion
+    IOSAlertDialog(
+        visible = picking != null,
+        title = stringResource(R.string.library_versions_title),
+        message = stringResource(R.string.library_versions_message, picking?.name ?: ""),
+        onDismissRequest = { pickingVersion = null },
+        actions = buildList {
+            if (picking != null) {
+                val runs = if (connected != null) deviceBuild else seen?.build.orEmpty()
+                Rollback.others(picking, runs).forEach { to ->
+                    add(
+                        AlertAction(stringResource(R.string.library_version_action, to.version)) {
+                            pickingVersion = null
+                            if (canRollBack) rollBack(picking, to)
+                        },
+                    )
+                }
+            }
+            add(AlertAction(stringResource(R.string.common_cancel), AlertActionStyle.Cancel) { pickingVersion = null })
+        },
+    )
+
     // ---- outcome ----------------------------------------------------------------------------
     val done = install as? InstallState.Done
     val doneItem = done?.let { d -> library.items.firstOrNull { it.id == d.itemId } }
@@ -298,7 +354,7 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
                 val saverNow = deviceShows?.screensaver == it.id
                 stringResource(if (saverNow) R.string.library_done_show_saver else R.string.library_done_show, it.name)
             } else {
-                stringResource(R.string.library_done_message, it.name, it.version)
+                stringResource(R.string.library_done_message, it.name, BuildId.from(done.build)?.version ?: it.version)
             }
         },
         onDismissRequest = musicLink::dismissInstall,
@@ -338,17 +394,18 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
             add(
                 AlertAction(stringResource(R.string.library_try_over_wifi)) {
                     musicLink.dismissInstall()
-                    startInstall(failedItem.id, overWifi = true)
+                    startInstall(failedItem.id, overWifi = true, build = lastBuild)
                 },
             )
         }
         // (not when only the Wi-Fi way can work: a Bluetooth retry would just say "not connected")
         if (failedItem != null && failed?.problem?.retryable() == true && !(inUpdater && offerWifi)) {
             val overWifi = lastOverWifi
+            val build = lastBuild
             add(
                 AlertAction(stringResource(R.string.library_try_again)) {
                     musicLink.dismissInstall()
-                    startInstall(failedItem.id, overWifi)
+                    startInstall(failedItem.id, overWifi, build)
                 },
             )
         }
@@ -649,6 +706,48 @@ private fun EmptyLibrary(library: LibraryState) {
                 )
             }
         }
+    }
+}
+
+/**
+ * The Display Program row: what a connected display runs, else what it ran when last seen ("…, 2
+ * hours ago"), or the version that didn't start after the last install; null = nothing known.
+ */
+@Composable
+private fun displayProgramText(connected: Boolean, deviceBuild: String, seen: DisplayProgram?, library: LibraryState): String? {
+    if (connected) return runningText(deviceBuild, library)
+    seen ?: return null
+    seen.didntStart?.let { failed ->
+        val version = BuildId.from(failed)?.version ?: failed
+        return stringResource(R.string.library_running_didnt_start, version)
+    }
+    if (seen.build.isEmpty()) return null
+    val what = runningText(seen.build, library)
+    if (seen.seenAt <= 0L) return what
+    val ago = DateUtils.getRelativeTimeSpanString(seen.seenAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+    return stringResource(R.string.library_running_seen, what, ago.replaceFirstChar { it.lowercase() })
+}
+
+/** Under a program's button: the earlier version Roll Back puts back, and the others. */
+@Composable
+private fun RollbackRow(version: String, ranHere: Boolean, more: Boolean, enabled: Boolean, onRollBack: () -> Unit, onMore: () -> Unit) {
+    val colors = AppleTheme.colors
+    val typography = AppleTheme.typography
+    Spacer(Modifier.height(8.dp))
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppleText(
+            text = stringResource(if (ranHere) R.string.library_rollback_ran else R.string.library_rollback_earlier, version),
+            style = typography.footnote,
+            color = colors.secondaryLabel,
+            modifier = Modifier.weight(1f),
+        )
+        if (more) PlainTextButton(text = stringResource(R.string.library_rollback_more), onClick = onMore, enabled = enabled)
+        Spacer(Modifier.width(12.dp))
+        PlainTextButton(text = stringResource(R.string.library_rollback), onClick = onRollBack, enabled = enabled)
     }
 }
 

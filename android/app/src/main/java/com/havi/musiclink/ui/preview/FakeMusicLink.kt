@@ -17,6 +17,7 @@ import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.ShowEntry
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
@@ -82,6 +83,7 @@ class FakeMusicLink(
     override val lyrics: StateFlow<LyricsStatus> = lyricsState.asStateFlow()
     override val library: StateFlow<LibraryState> = libraryState.asStateFlow()
     override val install: StateFlow<InstallState> = installState.asStateFlow()
+    override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = MutableStateFlow(emptyMap<String, DisplayProgram>()).asStateFlow()
     override val deviceShows: StateFlow<DeviceShows?> = showsState.asStateFlow()
     override val appUpdate: StateFlow<AppUpdateState> = appUpdateState.asStateFlow()
     private val aiLyricsState = MutableStateFlow(AiLyricsState())
@@ -163,9 +165,9 @@ class FakeMusicLink(
         libraryState.update { it.copy(checkedAt = System.currentTimeMillis(), error = null) }
     }
 
-    override fun installFromLibrary(itemId: String, overWifi: Boolean) {
+    override fun installFromLibrary(itemId: String, overWifi: Boolean, build: String?) {
         val item = libraryState.value.items.firstOrNull { it.id == itemId } ?: return
-        installState.value = InstallState.Done(item.id, item.build)
+        installState.value = InstallState.Done(item.id, build ?: item.build)
     }
 
     override fun cancelInstall() = Unit

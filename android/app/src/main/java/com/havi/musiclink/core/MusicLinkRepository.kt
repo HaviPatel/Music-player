@@ -37,6 +37,7 @@ import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
@@ -143,6 +144,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
     override val library: StateFlow<LibraryState> = libraryManager.state
     override val install: StateFlow<InstallState> = libraryManager.install
+    override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = libraryManager.seen
     override val deviceShows: StateFlow<DeviceShows?> = engine.shows
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
     override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
@@ -270,7 +272,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
 
     override fun refreshLibrary() = libraryManager.refresh()
 
-    override fun installFromLibrary(itemId: String, overWifi: Boolean) = libraryManager.install(itemId, overWifi)
+    override fun installFromLibrary(itemId: String, overWifi: Boolean, build: String?) = libraryManager.install(itemId, overWifi, build)
 
     override fun cancelInstall() = libraryManager.cancelInstall()
 

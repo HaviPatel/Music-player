@@ -253,6 +253,12 @@ ideas 1 and 4 and asked for an app "turn off" (only off: waking stays on BOOT).
   be found. App Library ▸ "Display Says Didn't Start?" (`LibraryManager.rescueDevice()`: the last
   display with a saved hotspot name + secret) installs over its Wi-Fi without Bluetooth, then
   reconnects (and saves the display again).
+- **Roll Back (docs/LIBRARY-ROLLBACK.md, Dec 11):** the release keeps up to 3 earlier versions per
+  program (build_library.py `--previous` carries them forward; library.json `broken` drops a version,
+  `keep` rebuilds a pinned version from its commit). Published `older` list; app card "Roll Back"
+  (`Rollback.target`: the newest earlier version the display ran, from `LibraryManager.seen`), over
+  Wi-Fi via the rescue display when stuck. Library ▸ "Display Program" shows the live build or the
+  last seen one / "1.6.0 didn't start". The phone keeps its last 3 program downloads.
 
 **Word timing (Dec 11, app only, no protocol change):** drawn lines' `at` (when each word is sung)
 comes from `core/lyrics/WordTiming.kt` instead of byte length: syllables per word (+1 for the held

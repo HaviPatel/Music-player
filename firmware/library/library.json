@@ -16,7 +16,9 @@
       "version": "1.6.1",
       "sketch": "examples/NowPlayingC3",
       "board": "pocket-c3",
-      "preview": "previews/nowplaying-c3.png"
+      "preview": "previews/nowplaying-c3.png",
+      "broken": ["1.6.0"],
+      "keep": [{"version": "1.5.0", "commit": "b7ef23249a796e2d8d943aa1391de68a75232955"}]
     },
     {
       "id": "xm5",

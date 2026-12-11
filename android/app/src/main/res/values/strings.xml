@@ -330,7 +330,9 @@
     <string name="library_title">Library</string>
     <string name="library_display_header">Your Display</string>
     <string name="library_no_display">No Display</string>
-    <string name="library_running">Running</string>
+    <string name="library_running">Display Program</string>
+    <string name="library_running_seen">%1$s, seen %2$s</string>
+    <string name="library_running_didnt_start">%1$s didn’t start</string>
     <string name="library_running_value">%1$s %2$s</string>
     <string name="library_running_local">%1$s %2$s (from your computer)</string>
     <string name="library_running_unknown">Unknown</string>
@@ -342,6 +344,13 @@
     <string name="library_update">Update</string>
     <string name="library_reinstall">Reinstall</string>
     <string name="library_installed">Installed</string>
+    <string name="library_rollback">Roll Back</string>
+    <string name="library_rollback_more">Other Versions</string>
+    <string name="library_rollback_earlier">Earlier version %1$s</string>
+    <string name="library_rollback_ran">%1$s worked on this display</string>
+    <string name="library_versions_title">Earlier Versions</string>
+    <string name="library_versions_message">Pick the %1$s version to put back on your display.</string>
+    <string name="library_version_action">Version %1$s</string>
     <string name="library_preview_description">%1$s on the display</string>
     <string name="library_step_downloading">Downloading…</string>
     <string name="library_step_asking">Getting the display ready…</string>
