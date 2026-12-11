@@ -1,0 +1,33 @@
+{
+  "comment": "What the Music Link app's Library offers: programs (built for a board) and shows (rendered by their script). firmware/scripts/build_library.py builds every item and writes the published list (GitHub release 'library').",
+  "boards": {
+    "pocket-c3": {
+      "name": "Pocket: ESP32-C3 SuperMini + 2.0\" ST7789",
+      "fqbn": "esp32:esp32:esp32c3",
+      "header": "boards/pocket-c3.h"
+    }
+  },
+  "items": [
+    {
+      "id": "nowplaying-c3",
+      "kind": "program",
+      "name": "Music player",
+      "summary": "The cover, song and artist from Apple Music, with lyrics, or eyes that bob to the music. BOOT plays and pauses, skips, and switches off; the app can switch it off too.",
+      "version": "1.6.5",
+      "sketch": "examples/NowPlayingC3",
+      "board": "pocket-c3",
+      "preview": "previews/nowplaying-c3.png",
+      "broken": ["1.6.0"],
+      "keep": [{"version": "1.5.0", "commit": "b7ef23249a796e2d8d943aa1391de68a75232955"}]
+    },
+    {
+      "id": "xm5",
+      "kind": "show",
+      "name": "XM5",
+      "summary": "Matte black over-ear headphones turning slowly on black. Plays as the screensaver when the music stops.",
+      "version": "1.0.0",
+      "render": "shows/xm5/render.py",
+      "frameMs": 90
+    }
+  ]
+}
