@@ -298,6 +298,14 @@ in Display ▸ Display Memory. Serial `mem` prints arena and font bytes. New cod
 `applySprites()`. Cost: ~13 KB of fonts + the arena stay held, so lyrics mode has a few KB less free than
 1.6.2 at best, but it no longer shrinks song by song. Not tried on the board yet.
 
+**View changes (Dec 11, display 1.6.5):** Album/Lyrics/Eyes and rotation changes no longer show the
+strip-by-strip redraw: `NowPlayingApp` dips the backlight to dark (120 ms, ease-in), draws the new view
+while dark, then brings it up (240 ms, ease-out), shaped by perceived lightness with gamma 2.2 to PWM
+(`Dip`, `startDip`/`tickDip`). A new cover in Album mode for the current song does the same
+(`coverDipWanted`, 100 ms out, blocking). Brightness changes from the phone glide via `updateBacklight`.
+Not while Eyes run, a show plays, idle or test pattern; no backlight pin = old behaviour. +1.3 KB flash,
+16 B RAM on the C3. Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
