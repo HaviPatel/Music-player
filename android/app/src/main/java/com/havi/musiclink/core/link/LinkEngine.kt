@@ -629,8 +629,11 @@ internal class LinkEngine(
             val display = _display.value
             val sent = lyricsQueued as? TrackLyrics
             val now = SystemClock.elapsedRealtime()
+            // (a display that ran short of memory gave up the room the pictures live in, §16: it
+            // draws the lines itself from then on, so don't spend the radio on pictures it drops)
+            val roomForLines = _memory.value?.recovered != true
             val showing = np != null && display != null && display.mode == DisplayMode.LYRICS && sent != null &&
-                sent.trackId == lastTrackId && !sessionCleared
+                sent.trackId == lastTrackId && !sessionCleared && roomForLines
             if (showing && linesFor !== sent) {
                 linesFor = sent
                 linesSent = LyricsFrames.sentLines(sent!!, info.maxLyricsBytes)
