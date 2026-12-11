@@ -19,6 +19,7 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_system.h>  // esp_reset_reason (low-battery guard)
+#include <math.h>
 #include <string.h>
 
 #include <functional>
@@ -482,6 +483,7 @@ class NowPlayingApp {
     }
 
     updateScreensaver();
+    tickDip();
     updateBacklight();
     if (saveDue_ && millis() - changedAt_ >= kSaveDelayMs) {  // debounced: slider drags write once
       saveDue_ = false;
@@ -831,21 +833,104 @@ class NowPlayingApp {
 #endif
   }
 
-  void updateBacklight() {
-    if (cfg_.backlightPin < 0) return;
+  // The level the backlight heads for now: the setting, or dimmed after a quiet while.
+  int backlightTarget() {
     const bool quiet = ui_.idle() || ui_.paused();
     // a screensaver still to come (or playing) keeps the backlight up; it dims after it
     const bool screensaverDue = ssId_[0] != '\0' && !ssDone_;
     bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() && !screensaverDue &&
                millis() - lastActivity_ >= cfg_.dimAfterS * 1000u;
     if (eyes_.running()) dim = cfg_.dimAfterS > 0 && eyes_.face().mood() == eyes::Mood::Sleepy;  // asleep: dim
-    const int target = dim ? cfg_.backlightDim : settings_.backlight;
+    return dim ? cfg_.backlightDim : settings_.backlight;
+  }
+
+  void updateBacklight() {
+    if (cfg_.backlightPin < 0 || dip_ != Dip::None) return;  // (a view change runs its own fade)
+    const int target = backlightTarget();
     if (target == backlightNow_ || millis() - lastFadeStep_ < 10) return;
     lastFadeStep_ = millis();
     const int diff = target - backlightNow_;
     int step = diff / 6;
     if (step == 0) step = diff > 0 ? 1 : -1;
     writeBacklight(backlightNow_ + step);
+  }
+
+  // ---- v1.6.5 view changes: Album / Lyrics / Eyes (and turning the screen) dip the backlight
+  // to dark, draw the new view while it's dark, and bring the light back up. The strip-by-strip
+  // redraw and the eyes' first frames are never seen, so a change reads as one soft cut instead
+  // of a wipe. The fade is shaped for the eye (perceived lightness, then gamma 2.2 to PWM):
+  // out eases in (gentle start, quick finish), in eases out (quick start, soft landing).
+  // Without a backlight pin the new view is drawn at once, as before.
+  enum class Dip : uint8_t { None, Out, Hold, In };
+  static constexpr uint32_t kDipOutMs = 120;  // to dark
+  static constexpr uint32_t kDipHoldMs = 20;  // dark, after the new view is drawn (an eyes frame lands)
+  static constexpr uint32_t kDipInMs = 240;   // back up
+
+  static int dipLevel(int peak, float lightness) {
+    if (lightness <= 0.0f || peak <= 0) return 0;
+    if (lightness >= 1.0f) return peak;
+    const int v = static_cast<int>(peak * powf(lightness, 2.2f) + 0.5f);
+    return v < 0 ? 0 : (v > peak ? peak : v);
+  }
+
+  // Does this change show? (Album <-> Eyes on a display without the eyes, say, doesn't.)
+  bool viewShows(const Settings& a, const Settings& b) const {
+    const bool eyesA = eyesWanted_ && a.mode == 2, eyesB = eyesWanted_ && b.mode == 2;
+    return a.rotation != b.rotation || a.flags != b.flags || uiMode(a.mode) != uiMode(b.mode) || eyesA != eyesB;
+  }
+
+  // Starts (or keeps running) a dip for a view change; false = draw it now instead.
+  bool startDip(bool turned) {
+    if (cfg_.backlightPin < 0 || ui_.testPattern()) return false;
+    dipTurned_ = dipTurned_ || turned;
+    if (dip_ == Dip::Out || dip_ == Dip::Hold) return true;  // already going dark: the newest view is drawn then
+    if (backlightNow_ <= 0) {  // already dark (just switched on, say): draw, then come up
+      applyDipView();
+      return true;
+    }
+    dip_ = Dip::Out;  // (also from half way up: it turns round from where it is)
+    dipFrom_ = backlightNow_;
+    dipAt_ = millis();
+    return true;
+  }
+
+  void applyDipView() {
+    writeBacklight(0);
+    ui_.setView(settings_.rotation, uiMode(settings_.mode), settings_.flags);
+    syncEyes(dipTurned_);
+    dipTurned_ = false;
+    dip_ = Dip::Hold;
+    dipAt_ = millis();
+  }
+
+  void tickDip() {
+    if (dip_ == Dip::None) return;
+    const uint32_t t = millis() - dipAt_;
+    switch (dip_) {
+      case Dip::Out: {
+        const float u = t >= kDipOutMs ? 1.0f : static_cast<float>(t) / kDipOutMs;
+        if (u < 1.0f) {
+          writeBacklight(dipLevel(dipFrom_, 1.0f - u * u));
+          return;
+        }
+        applyDipView();
+        return;
+      }
+      case Dip::Hold:
+        if (t >= kDipHoldMs) {
+          dip_ = Dip::In;
+          dipAt_ = millis();
+        }
+        return;
+      case Dip::In: {
+        const float u = t >= kDipInMs ? 1.0f : static_cast<float>(t) / kDipInMs;
+        const float v = 1.0f - u;
+        writeBacklight(dipLevel(backlightTarget(), 1.0f - v * v * v));
+        if (u >= 1.0f) dip_ = Dip::None;
+        return;
+      }
+      default: return;
+    }
   }
 
   // ---- Serial tuning ----
@@ -927,19 +1012,22 @@ class NowPlayingApp {
   void applySettings(const Settings& next) {
     const Settings prev = settings_;
     settings_ = next;
-    if (next.backlight != prev.backlight) writeBacklight(next.backlight);
+    if (next.backlight != prev.backlight && dip_ == Dip::None) writeBacklight(next.backlight);  // (a dip comes up to it)
     const bool toneChanged = next.tone.contrast != prev.tone.contrast || next.tone.black != prev.tone.black ||
                              next.tone.gamma != prev.tone.gamma || next.tone.saturation != prev.tone.saturation;
     const bool viewChanged = next.rotation != prev.rotation || next.mode != prev.mode || next.flags != prev.flags;
     const bool test = ui_.testPattern();
+    // a change that shows dips to dark and is drawn there (tickDip); otherwise it's drawn now
+    const bool goingDark = dip_ == Dip::Out || dip_ == Dip::Hold;  // (then the newest view is the one drawn)
+    const bool dipping = viewChanged && (viewShows(prev, next) || goingDark) && startDip(next.rotation != prev.rotation);
     if (toneChanged) ui_.setTone(next.tone, !viewChanged && !test);
-    if (viewChanged) ui_.setView(next.rotation, uiMode(next.mode), next.flags);  // redraws (unless the eyes are up)
+    if (viewChanged && !dipping) ui_.setView(next.rotation, uiMode(next.mode), next.flags);  // redraws (unless the eyes are up)
     if (test && (toneChanged || next.backlight != prev.backlight)) {
       char buf[64];
       caption(buf, sizeof buf);
       ui_.showTestPattern(true, buf);
     }
-    if (viewChanged) syncEyes(next.rotation != prev.rotation);  // into / out of the eyes, or turned
+    if (viewChanged && !dipping) syncEyes(next.rotation != prev.rotation);  // into / out of the eyes, or turned
     settingsChanged();
   }
 
@@ -1071,6 +1159,10 @@ class NowPlayingApp {
   uint32_t lastActivity_ = 0;
   int backlightNow_ = -1;
   uint32_t lastFadeStep_ = 0;
+  Dip dip_ = Dip::None;
+  uint32_t dipAt_ = 0;
+  int dipFrom_ = 0;
+  bool dipTurned_ = false;  // the pending view also turned the screen (the eyes restart at the new size)
   char lineBuf_[48] = {};
   size_t lineLen_ = 0;
   // v1.3 screensaver
