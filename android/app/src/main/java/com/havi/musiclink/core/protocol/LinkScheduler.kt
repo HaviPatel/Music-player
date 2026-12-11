@@ -21,7 +21,7 @@ class LinkScheduler(
     private val playbackFrame: () -> ByteArray?,
 ) {
     enum class Kind {
-        HELLO, UPDATE_MODE, POWER_OFF, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, COLORS, SET_DISPLAY, SHOW_CONTROL,
+        HELLO, UPDATE_MODE, POWER_OFF, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, COLORS, ENERGY, SET_DISPLAY, SHOW_CONTROL,
         ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS, LINE_ART, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
     }
 
@@ -35,6 +35,7 @@ class LinkScheduler(
     private var playbackPending = false
     private var tempo: ByteArray? = null
     private var colors: ByteArray? = null
+    private var energy: ByteArray? = null
     private var artClear: ByteArray? = null
     private var transfer: ArtTransfer? = null
     private var setDisplay: ByteArray? = null
@@ -51,7 +52,7 @@ class LinkScheduler(
 
     val isIdle: Boolean
         get() = hello == null && updateMode == null && powerOff == null && sessionClear == null && track == null &&
-            !playbackPending && tempo == null && colors == null &&
+            !playbackPending && tempo == null && colors == null && energy == null &&
             artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && lineArt.isEmpty() &&
             showControl.isEmpty() && show == null
 
@@ -115,6 +116,11 @@ class LinkScheduler(
         colors = frame
     }
 
+    /** §15: the newest SONG_ENERGY (tiny, once per song, a few seconds in; a new one replaces an unsent one). */
+    fun queueEnergy(frame: ByteArray) {
+        energy = frame
+    }
+
     /** No player session: everything else pending about the old session is moot. */
     fun queueSessionClear(frame: ByteArray) {
         sessionClear = frame
@@ -122,6 +128,7 @@ class LinkScheduler(
         playbackPending = false
         tempo = null
         colors = null
+        energy = null
         cancelArt()
         cancelLyrics()
         cancelLineArt()
@@ -169,6 +176,7 @@ class LinkScheduler(
         playbackPending = false
         tempo = null
         colors = null
+        energy = null
         artClear = null
         transfer = null
         setDisplay = null
@@ -210,6 +218,10 @@ class LinkScheduler(
         colors?.let {
             colors = null
             return Outgoing(Kind.COLORS, it)
+        }
+        energy?.let {
+            energy = null
+            return Outgoing(Kind.ENERGY, it)
         }
         setDisplay?.let {
             setDisplay = null

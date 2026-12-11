@@ -3,9 +3,11 @@ package com.havi.musiclink.core.protocol
 /** One lyric line; [startMs] is the line's start in the track, or [LyricLine.UNSYNCED]. */
 /**
  * One lyric line. [mood] (v1.5 §13): the feeling in its words ([LyricMoods], found on the phone
- * from the original text before romanizing), 0 = none.
+ * from the original text before romanizing), 0 = none. [energy] (v1.7 §15): how intense this part
+ * of the song is, from the AI ([com.havi.musiclink.core.lyrics.SongEnergy] 0 calm … 3 peak), −1 =
+ * not scored. Phone-only: it goes out as the song's energy map, not with the line.
  */
-data class LyricLine(val startMs: Long, val text: String, val mood: Int = 0) {
+data class LyricLine(val startMs: Long, val text: String, val mood: Int = 0, val energy: Int = -1) {
     companion object {
         const val UNSYNCED = 0xFFFF_FFFFL
     }

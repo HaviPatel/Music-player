@@ -89,6 +89,12 @@ def line_art_begin(tid, index, text_crc, w, h, bpp, size, words):
 
 def line_art_data(tid, index, offset, data): return u8(0x55) + u32(tid) + u16(index) + u32(offset) + data
 
+def song_energy(tid, flags, sections):
+    out = u8(0x14) + u32(tid) + u8(flags) + u8(len(sections))
+    for start_ms, level, ramp in sections:
+        out += u16(start_ms // 100) + u8(level | (0x80 if ramp else 0))
+    return out
+
 def lyrics_moods(tid, first, moods): return u8(0x53) + u32(tid) + u16(first) + u8(len(moods)) + bytes(moods)
 
 # v1.2 (§10): installs from the phone
@@ -186,6 +192,10 @@ def main():
         "line_art_begin": line_art_begin(tid, 2, crc32("Café ☕ 日本".encode("utf-8")), 240, 320, 4, 6,
                                          [(14, 120, 3, 2, 0), (-2, 160, 2, 2, 450)]),
         "line_art_data": line_art_data(tid, 2, 0, bytes([0x0F, 0x80, 0xFF, 0xF0, 0x7F, 0xF7])),
+        # v1.7 additions (PROTOCOL.md §15): a calm intro rising, a verse, a pre-chorus building into the chorus
+        "song_energy": song_energy(tid, 0b11, [(0, 15, True), (12300, 45, False), (45600, 45, True),
+                                               (52100, 100, False), (80000, 45, False)]),
+        "song_energy_empty": song_energy(tid, 0, []),
         # v1.2 additions (PROTOCOL.md §10)
         "update_mode": update_mode("Zt8sQ2mN4vXc7LpA"),
         "update_status_ready": update_status(0, "MusicLink-1A2B"),
@@ -239,6 +249,8 @@ def main():
                                + string("nowplaying-c3@1.5.0+3f2a1b0")),
         "info_example_v16": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.6") + u16(8192)
                                + string("nowplaying-c3@1.6.0+3f2a1b0") + u8(0b11) + u16(16384) + u16(240) + u16(320)),
+        "info_example_v17": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.7") + u16(8192)
+                               + string("nowplaying-c3@1.7.0+3f2a1b0") + u8(0b111) + u16(16384) + u16(240) + u16(320)),
         "show_file_hex": hx(show_file),
         "show_file_crc32": f"{crc32(show_file):08x}",
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],

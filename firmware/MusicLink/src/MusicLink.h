@@ -132,6 +132,9 @@ struct MusicLinkConfig {
   uint16_t lineArtBytes = 0;
   uint16_t screenWidth = 0;
   uint16_t screenHeight = 0;
+  // v1.7: the sketch wants each song's energy map (SONG_ENERGY, §15): energyAt() says how intense
+  // the song is right now. Sets INFO features2 bit 2.
+  bool energy = false;
 };
 
 // v1.6 §14.3: one drawn lyric line (copied out of the store; its pictures stay where they are).
@@ -243,6 +246,11 @@ class MusicLink {
   // The feeling of line `index` of the current lyrics (musiclink::LyricMood: 0 none, 1 love, 2 sad,
   // 3 happy, 4 party, 5 shine, 6 angry, 7 dizzy, 8 sleepy).
   uint8_t lyricMood(int index) const;
+
+  // ---- v1.7 song energy (config.energy) ----
+  // How intense the current song is at `positionMs` (0 calm .. 100 peak, ramps interpolated);
+  // -1 = no map for this song (yet).
+  int energyAt(uint32_t positionMs) const;
 
   // ---- v1.6 switching off and drawn lyrics ----
   // True once after the phone sent POWER_OFF (config.powerOff): switch off now.

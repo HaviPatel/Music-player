@@ -45,6 +45,8 @@ data class DeviceInfo(
     val supportsPowerOff: Boolean = false,
     /** INFO features2 bit1 (v1.6 §14): takes LINE_ART_* (the phone draws the full-screen lyric lines). */
     val supportsDrawnLyrics: Boolean = false,
+    /** INFO features2 bit2 (v1.7 §15): takes SONG_ENERGY (the eyes and lyric transitions follow the song). */
+    val supportsEnergy: Boolean = false,
     /** INFO trailing field (v1.6): bytes of each of the device's three line pictures. */
     val lineArtBytes: Int = 0,
     /** INFO trailing fields (v1.6): the screen at rotation 0 (rotations 1 and 3 swap them). */

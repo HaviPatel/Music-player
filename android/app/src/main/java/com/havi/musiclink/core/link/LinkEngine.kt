@@ -42,6 +42,9 @@ import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
 import com.havi.musiclink.core.protocol.TrackTempo
 import com.havi.musiclink.core.protocol.CoverColors
+import com.havi.musiclink.core.protocol.EnergyFrames
+import com.havi.musiclink.core.protocol.EnergyMap
+import com.havi.musiclink.core.lyrics.SongEnergy
 import com.havi.musiclink.core.protocol.UpdateStatusCode
 import com.havi.musiclink.core.protocol.Crc32
 import kotlinx.coroutines.CancellationException
@@ -342,6 +345,12 @@ internal class LinkEngine(
         private var colorsFor: Bitmap? = null  // (the artwork the last pick was made from, and its result)
         private var colorsPicked: CoverColors? = null
 
+        /** §15: the track [energySent] is about, how long it has been playing here, and how often it went out. */
+        private var energyTrack: Long? = null
+        private var energyWaitedMs = 0L
+        private var energySent: EnergyMap? = null
+        private var energySends = 0
+
         // SET_DISPLAY echo bookkeeping (each SET_DISPLAY is answered by one DISPLAY_STATE).
         private var displayEditsSent = displayEditCount.get()
         private var displayEchoesAwaited = 0
@@ -391,6 +400,7 @@ internal class LinkEngine(
             if (info.supportsDisplaySettings) scope.launch { sendDisplayEdits() }
             scope.launch { sendPowerOff() }
             if (drawsLyrics) scope.launch { drawLines() }
+            if (info.supportsEnergy) scope.launch { sendEnergy() }
             scope.launch { sendUpdateRequests() }
             scope.launch { handleShowCommands() }
             scope.launch {
@@ -419,6 +429,8 @@ internal class LinkEngine(
             dropLyrics()
             tempoQueued = null
             colorsQueued = null
+            energySent = null // (sent again once the song has played ENERGY_DELAY_MS here)
+            energySends = 0
             apply(nowPlaying.value)
         }
 
@@ -499,6 +511,54 @@ internal class LinkEngine(
             tempoQueued = found
             scheduler.queueTempo(PhoneFrames.tempo(found.trackId, found.bpm))
             log.d(TAG, if (found.bpm > 0) "Tempo ${"%.1f".format(found.bpm)} BPM" else "Tempo unknown")
+            wake()
+        }
+
+        /**
+         * §15: the song's energy map, once per song and a few seconds in, not in the burst of a song
+         * change (TRACK, artwork, lyrics) that already crowds the link while headphones share the radio.
+         * Sent again only if it changes (the AI's lyrics arrived later), at most [MAX_ENERGY_SENDS] times.
+         */
+        private suspend fun sendEnergy() {
+            while (true) {
+                delay(ENERGY_CHECK_MS)
+                try {
+                    updateEnergy(ENERGY_CHECK_MS)
+                } catch (e: RuntimeException) {
+                    log.w(TAG, "Couldn't work out the song's energy: ${e.message}")
+                }
+            }
+        }
+
+        private fun updateEnergy(elapsedMs: Long) {
+            val trackId = lastTrackId
+            if (sessionCleared || trackId == null) {
+                energyTrack = null
+                return
+            }
+            if (trackId != energyTrack) {
+                energyTrack = trackId
+                energyWaitedMs = 0
+                energySent = null
+                energySends = 0
+                return
+            }
+            energyWaitedMs += elapsedMs
+            if (energyWaitedMs < ENERGY_DELAY_MS) return
+            val songLyrics = lyrics.value?.takeIf { it.trackId == trackId }
+            if (songLyrics == null && energyWaitedMs < ENERGY_LYRICS_WAIT_MS) return // lyrics may still come
+            val np = current ?: return
+            val bpm = tempo.value?.takeIf { it.trackId == trackId }?.bpm ?: 0.0
+            val map = SongEnergy.build(trackId, songLyrics, np.durationMs, bpm)
+            if (map == energySent || energySends >= MAX_ENERGY_SENDS) return
+            energySent = map
+            energySends++
+            scheduler.queueEnergy(EnergyFrames.songEnergy(map))
+            log.d(
+                TAG,
+                "Song energy: ${map.sections.size} parts" +
+                    if (map.fromAi) " (AI)" else if (map.fromLyrics) " (from the lyrics)" else " (default)",
+            )
             wake()
         }
 
@@ -1067,6 +1127,13 @@ internal class LinkEngine(
 
         /** How often the drawn lyric lines are checked against the playback position. */
         const val LINE_ART_CHECK_MS = 200L
+
+        // §15 song energy: looked at every ENERGY_CHECK_MS, first sent after ENERGY_DELAY_MS on a song
+        // (later if the lyrics haven't come yet, up to ENERGY_LYRICS_WAIT_MS)
+        const val ENERGY_CHECK_MS = 500L
+        const val ENERGY_DELAY_MS = 3_000L
+        const val ENERGY_LYRICS_WAIT_MS = 8_000L
+        const val MAX_ENERGY_SENDS = 3
 
         /** After switching to lyrics (or new lyrics) before the first drawn line: the display switches first. */
         const val LINE_ART_SETTLE_MS = 600L

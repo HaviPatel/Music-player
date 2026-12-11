@@ -979,6 +979,11 @@ class Face {
     bpm_ = bpm;
     beatRunning_ = playing;
   }
+  // How intense the song is right now (PROTOCOL.md §15): 0 calm .. 1 peak, < 0 = not known (then
+  // the groove is exactly as without it). Eased over about a second. Calm: a small, slow bob (every
+  // other beat), fewer glances and notes. Peak: a big bob, the eyes swell on each beat, notes fly.
+  void setEnergy(float e) { energyTarget_ = e < 0 ? kNoEnergy : clampf(e, 0, 1); }
+  float energy() const { return energy_; }
 
   void update(float dt) {
     if (dt > 0.1f) dt = 0.1f;
@@ -1190,7 +1195,7 @@ class Face {
         }
         break;
       case Mood::Groove:
-        spawn_ = rnd(0.55f, 0.85f);
+        spawn_ = rnd(0.55f, 0.85f) * (1.35f - 0.7f * energy_);
         if ((p = spawn(Fx::Note))) {
           const float side = rnd() < 0.5f ? -1.0f : 1.0f;
           p->p = {cx_ + side * (gap_ + eyeW_ * rnd(0.05f, 0.35f)), cy_ - eyeH_ * rnd(0.55f, 0.7f)};
@@ -1233,7 +1238,10 @@ class Face {
     if (tintMode_ != Tint::Off) color2_ = mix(color2_, targetColor(true), kc);
     // the beat runs on between setBeat() calls; the groove fades in and out
     if (beatRunning_ && bpm_ > 0) beat_ += bpm_ / 60.0f * dt;
-    grooveAmp_.step(mood_ == Mood::Groove ? 1.0f : 0.0f, dt, 3.0f, 1.0f);
+    energy_ += (energyTarget_ - energy_) * (1 - expf(-dt / 0.8f));
+    // half time when calm (eased, so the bob never jumps)
+    halfTime_ += ((energy_ < 0.3f ? 1.0f : 0.0f) - halfTime_) * (1 - expf(-dt / 0.6f));
+    grooveAmp_.step(mood_ == Mood::Groove ? 0.6f + 0.8f * energy_ : 0.0f, dt, 3.0f, 1.0f);
     swayT_ += dt;
 
     // ---- glances (where to look) ----
@@ -1252,6 +1260,7 @@ class Face {
         }
         if (mood_ == Mood::Bored) gazeY_ = gazeY_ * 0.4f + 0.25f;  // looking around, a little down
         nextGlance_ = mood_ == Mood::Bored ? rnd(2.5f, 5.5f) : rnd(1.1f, 3.2f);
+        if (mood_ == Mood::Groove) nextGlance_ *= 1.5f - energy_;  // calm: fewer, peak: more
       }
     } else if (!manualGaze_) {
       gazeX_ = gazeY_ = 0;
@@ -1384,20 +1393,32 @@ class Face {
     if (h < 1.5f) h = 1.5f;
     // the groove: a bounce per beat, landing (squashed) right on it, swaying left and right
     float gdx = 0, gdy = 0, grot = 0;
-    const float amp = clampf(grooveAmp_.x, 0, 1.2f);
+    const float amp = clampf(grooveAmp_.x, 0, 1.45f);
     if (amp > 0.001f) {
       if (bpm_ > 0) {
-        const float per = bpm_ > 135 ? 2.0f : 1.0f;  // fast songs: every other beat
-        const float b = beat_ / per;
-        const float ph = b - floorf(b);
-        const float up = fsin(kPi * ph);
-        float land = ph < 0.16f ? 1 - ph / 0.16f : 0;
-        if (ph > 0.9f) land += (ph - 0.9f) / 0.1f * 0.5f;  // a little dip just before
+        // fast songs: every other beat; calm parts too (halfTime_, eased between the two)
+        const float per = bpm_ > 135 ? 2.0f : 1.0f;
+        float up = 0, land = 0, side = 0;
+        for (int k = 0; k < 2; ++k) {
+          const float wgt = k == 0 ? 1 - halfTime_ : halfTime_;
+          if (wgt < 0.001f) continue;
+          const float b = beat_ / (k == 0 ? per : 2.0f);
+          const float ph = b - floorf(b);
+          float l = ph < 0.16f ? 1 - ph / 0.16f : 0;
+          if (ph > 0.9f) l += (ph - 0.9f) / 0.1f * 0.5f;  // a little dip just before
+          up += wgt * fsin(kPi * ph);
+          land += wgt * l;
+          side += wgt * fsin(kPi * b);
+        }
         gdy = -eyeH_ * 0.075f * up * amp;
         h *= 1 - 0.1f * land * amp;
         w *= 1 + 0.05f * land * amp;
-        gdx = eyeW_ * 0.055f * fsin(kPi * b) * amp;
-        grot = 0.045f * fsin(kPi * b) * amp;
+        // peak: the eyes swell a little as each beat lands (a glow pulse)
+        const float swell = energy_ > 0.7f ? 0.2f * (energy_ - 0.7f) * land * amp : 0;
+        w *= 1 + swell;
+        h *= 1 + swell;
+        gdx = eyeW_ * 0.055f * side * amp;
+        grot = 0.045f * side * amp;
       } else {  // tempo unknown: sway, no fake beat
         gdx = eyeW_ * 0.05f * fsin(swayT_ * 2 * kPi * 0.25f) * amp;
         gdy = eyeH_ * 0.015f * fsin(swayT_ * 2 * kPi * 0.5f) * amp;
@@ -1488,6 +1509,9 @@ class Face {
   Particle parts_[20];
   float beat_ = 0, bpm_ = 0, swayT_ = 0;
   bool beatRunning_ = false;
+  // §15 song energy: 0.5 (kNoEnergy) without a map gives exactly the groove from before
+  static constexpr float kNoEnergy = 0.5f;
+  float energyTarget_ = kNoEnergy, energy_ = kNoEnergy, halfTime_ = 0;
   Spring grooveAmp_;
   uint32_t rng_ = 1;
 };
@@ -1506,6 +1530,7 @@ struct MusicState {
   bool playing = false;
   uint32_t positionMs = 0;  // live position
   uint16_t bpmX100 = 0;     // the song's tempo x100, 0 = unknown
+  int8_t energy = -1;       // how intense the song is right now, 0..100 (§15), -1 = unknown
 };
 
 class MusicDirector {
@@ -1559,6 +1584,15 @@ class MusicDirector {
       mood = idle < boredAfterS ? Mood::Neutral : (idle < sleepyAfterS ? Mood::Bored : Mood::Sleepy);
     }
     face.setMood(mood);
+    face.setEnergy(m.energy < 0 ? -1 : m.energy / 100.0f);
+    // a jump into a peak (a chorus after a quiet part): a quick happy hop, now and then
+    if (m.energy >= 0 && m.energy < 50) lowAt_ = nowS;
+    if (m.playing && m.energy >= 80 && lastEnergy_ < 80 && lastEnergy_ >= 0 && nowS - lowAt_ < 6 &&
+        nowS - poppedAt_ > 20 && nreact_ == 0) {
+      react(Mood::Happy, 0.5f, nowS, true);
+      poppedAt_ = nowS;
+    }
+    lastEnergy_ = m.energy;
     const float bpm = m.bpmX100 / 100.0f;
     face.setBeat(bpm > 0 ? m.positionMs / 1000.0f * bpm / 60.0f : 0, bpm, m.playing);
   }
@@ -1580,6 +1614,8 @@ class MusicDirector {
   Reaction react_[3] = {};
   int nreact_ = 0;
   float stoppedAt_ = 0;
+  float lowAt_ = -100, poppedAt_ = -100;
+  int lastEnergy_ = -1;
   bool hadTrack_ = false, playing_ = false;
   uint32_t lastTrack_ = 0;
 };

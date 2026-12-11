@@ -372,6 +372,42 @@ bool parseLyricsMoods(const uint8_t* f, size_t len, LyricsMoodsFrame& out) {
 }
 
 // ---------------------------------------------------------------------------
+// v1.7 §15 song energy
+// ---------------------------------------------------------------------------
+bool parseSongEnergy(const uint8_t* f, size_t len, SongEnergy& out) {
+  if (!isType(f, len, FrameType::SongEnergy) || len < 7) return false;
+  const uint8_t count = f[6];
+  if (len < 7u + 3u * count) return false;
+  out.trackId = rd32(f + 1);
+  out.flags = f[5];
+  out.count = count < kMaxEnergySections ? count : kMaxEnergySections;
+  for (uint8_t i = 0; i < out.count; ++i) {
+    out.startDs[i] = rd16(f + 7 + 3 * i);
+    out.level[i] = f[9 + 3 * i];
+  }
+  return true;
+}
+
+int SongEnergy::levelAt(uint32_t positionMs) const {
+  if (count == 0) return -1;
+  const uint32_t ds = positionMs / 100;
+  int i = 0;  // the last section that has started (before the first one: the first)
+  while (i + 1 < count && startDs[i + 1] <= ds) ++i;
+  auto lv = [this](int k) {
+    const int v = level[k] & 0x7F;
+    return v > kMaxEnergyLevel ? static_cast<int>(kMaxEnergyLevel) : v;
+  };
+  const int here = lv(i);
+  if (!(level[i] & kEnergyRamp) || i + 1 >= count || ds < startDs[i]) return here;
+  const uint32_t span = static_cast<uint32_t>(startDs[i + 1] - startDs[i]);
+  if (span == 0) return here;
+  // (in ms for a smooth ramp; positionMs / 100 alone would step every tenth of a second)
+  const int32_t into = static_cast<int32_t>(positionMs - static_cast<uint32_t>(startDs[i]) * 100u);
+  const int32_t whole = static_cast<int32_t>(span * 100u);
+  return here + static_cast<int>(static_cast<int64_t>(lv(i + 1) - here) * into / whole);
+}
+
+// ---------------------------------------------------------------------------
 // v1.6 §14 switching off, drawn lyrics
 // ---------------------------------------------------------------------------
 bool parsePowerOff(const uint8_t* f, size_t len) { return isType(f, len, FrameType::PowerOff); }
@@ -1081,6 +1117,11 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
     case FrameType::LyricsMoods: {
       LyricsMoodsFrame m;
       if ((ok = parseLyricsMoods(f, len, m))) listener_.onLyricsMoods(m);
+      break;
+    }
+    case FrameType::SongEnergy: {
+      SongEnergy e;  // (~150 bytes)
+      if ((ok = parseSongEnergy(f, len, e))) listener_.onSongEnergy(e);
       break;
     }
     case FrameType::PowerOff:

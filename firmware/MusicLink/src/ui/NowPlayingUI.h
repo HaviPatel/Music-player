@@ -264,6 +264,12 @@ class NowPlayingUI {
   }
   bool memoryLent() const { return lent_; }
 
+  // v1.7 §15: how intense the song is now (0 calm .. 100 peak, -1 unknown). The full-screen
+  // lyrics' word pop-in, stagger and fade-out take 1.5x as long when calm (softer) and 0.75x at a
+  // peak (snappy), where sung words also lift a little higher. Taken at each line change, so a
+  // transition never changes speed half way. Unknown: the timings from before.
+  void setEnergy(int level) { kEnergy_ = level; }
+
   // v1.5 §13: the cover's colours (picked on the phone) for the full-screen lyrics: a dark
   // gradient of them behind, the words tinted with them. off: grey on black, as before.
   void setLyricColors(bool on, const uint8_t main[3], const uint8_t second[3]) {
@@ -2370,6 +2376,20 @@ class NowPlayingUI {
     }
   }
 
+  // §15: the transition timings for a line starting at energy `level` (see setEnergy).
+  void kPace(int level) {
+    float sc = 1.0f;
+    kLift_ = 4.0f;
+    if (level >= 0) {
+      const float e = level > 100 ? 1.0f : level / 100.0f;
+      sc = e <= 0.5f ? 1.5f - e : 1.0f - 0.5f * (e - 0.5f);
+      if (e > 0.7f) kLift_ = 4.0f + 10.0f * (e - 0.7f);
+    }
+    kPopMs_ = static_cast<uint32_t>(kKPopMs * sc);
+    kStaggerMs_ = static_cast<uint32_t>(kKStaggerMs * sc);
+    kOutMs_ = static_cast<uint32_t>(kKOutMs * sc);
+  }
+
   // Everything to draw at `now` / playback position `pos`.
   // When word k of block b is sung (ms in the song).
   static uint32_t kWordAt(const KBlock& b, int k) {
@@ -2396,10 +2416,10 @@ class NowPlayingUI {
     const uint32_t since = now - kChangeAt_;
     // the outgoing block: shrinks (one font size down), drifts up, fades
     if (kOldActive_) {
-      if (since >= kKOutMs) {
+      if (since >= kOutMs_) {
         kOldActive_ = false;
       } else if (kOld_.gap) {  // the dots fade out while the first words come in
-        const float p = static_cast<float>(since) / kKOutMs;
+        const float p = static_cast<float>(since) / kOutMs_;
         for (int k = 0; k < 3; ++k) {
           const int r = 6;
           KDraw& d = out[n++];
@@ -2408,7 +2428,7 @@ class NowPlayingUI {
                static_cast<uint8_t>(160.0f * (1.0f - p)), 3, static_cast<int8_t>(k), 0, 0};
         }
       } else if (kOld_.art != nullptr) {  // a drawn line: its pictures shrink smoothly
-        float p = static_cast<float>(since) / kKOutMs;
+        float p = static_cast<float>(since) / kOutMs_;
         p = p * p * (3 - 2 * p);
         const float sc = 1.0f - 0.3f * p;
         for (int k = 0; k < kOld_.n; ++k) {
@@ -2423,7 +2443,7 @@ class NowPlayingUI {
                kOld_.greyAtEnd[k], static_cast<uint8_t>(255.0f * (1.0f - p))};
         }
       } else {
-        float p = static_cast<float>(since) / kKOutMs;
+        float p = static_cast<float>(since) / kOutMs_;
         p = p * p * (3 - 2 * p);
         for (int k = 0; k < kOld_.n; ++k) {
           const KWord& w = kOld_.w[k];
@@ -2446,7 +2466,7 @@ class NowPlayingUI {
       for (int k = 0; k < 3; ++k) {
         const float ph = ((now % 1600u) / 1600.0f - k / 6.0f) * 6.2832f;
         const float pulse = 0.5f + 0.5f * cosf(ph);
-        float in = static_cast<float>(static_cast<int32_t>(since) - 120 - 60 * k) / kKPopMs;
+        float in = static_cast<float>(static_cast<int32_t>(since) - 120 - 60 * k) / kPopMs_;
         in = in < 0 ? 0 : (in > 1 ? 1 : in);
         const int r = 5 + static_cast<int>(3 * pulse + 0.5f);
         KDraw& d = out[n++];
@@ -2463,7 +2483,7 @@ class NowPlayingUI {
     for (int k = 0; k < kCur_.n; ++k) {
       const KWord& w = kCur_.w[k];
       // cascade in
-      float q = static_cast<float>(static_cast<int32_t>(since) - 80 - static_cast<int32_t>(kKStaggerMs) * k) / kKPopMs;
+      float q = static_cast<float>(static_cast<int32_t>(since) - 80 - static_cast<int32_t>(kStaggerMs_) * k) / kPopMs_;
       if (q <= 0) continue;
       q = q > 1 ? 1 : q;
       float dy = 10.0f * (1.0f - easeOutBack(q));
@@ -2472,9 +2492,9 @@ class NowPlayingUI {
       int16_t lit = kKLitAll;
       if (k <= sungLast) {
         const uint32_t at = kWordAt(kCur_, k);
-        float s = static_cast<float>(pos - at) / kKPopMs;
+        float s = static_cast<float>(pos - at) / kPopMs_;
         s = s > 1 ? 1 : s;
-        dy -= 4.0f * sinf(3.1416f * s);
+        dy -= kLift_ * sinf(3.1416f * s);
         grey = k == sungLast ? 255.0f : 200.0f;
         if (k == sungLast) {
           const uint32_t end = kSweepEnd(kCur_, k);
@@ -2663,6 +2683,7 @@ class NowPlayingUI {
       }
       kLayout(kCur_, target);
       kChangeAt_ = now;
+      kPace(kEnergy_);
     }
     if (!kFull_ && now - kLastFrame_ < kKFrameMs) return;
     kLastFrame_ = now;
@@ -2899,6 +2920,9 @@ class NowPlayingUI {
   KDraw kPrev_[kKMaxDraw] = {};
   int kPrevN_ = 0;
   uint32_t kChangeAt_ = 0, kLastFrame_ = 0;
+  int kEnergy_ = -1;  // §15 (setEnergy)
+  uint32_t kPopMs_ = kKPopMs, kStaggerMs_ = kKStaggerMs, kOutMs_ = kKOutMs;  // kPace()
+  float kLift_ = 4.0f;
   uint32_t kArtVersion_ = 0;  // lineArtVersion() last looked at (v1.6)
   bool kOldActive_ = false, kFull_ = true, kRelayout_ = false;
   int kFh_[kKFonts] = {59, 44, 36, 26};

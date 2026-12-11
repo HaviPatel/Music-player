@@ -415,6 +415,7 @@ class NowPlayingApp {
     lc.eyes = eyesWanted_;
     lc.colors = true;  // v1.5: cover colours (eyes, lyrics) and the feelings in the lyrics (eyes)
     lc.powerOff = powerOffMs_ > 0;  // v1.6: the phone can switch it off (the same as holding BOOT)
+    lc.energy = true;  // v1.7: each song's energy map (the eyes and the lyric transitions follow it)
     // v1.6 drawn lyrics: the phone draws the lyric lines; they live in the paused-cover copy,
     // which the full-screen lyrics don't use.
     if (cfg_.maxLyricsBytes > 0) {
@@ -489,7 +490,9 @@ class NowPlayingApp {
       eyesFrame();
       return;
     }
-    ui_.update(link_.positionMs(), link_.durationMs());
+    const uint32_t pos = link_.positionMs();
+    ui_.setEnergy(link_.energyAt(pos));  // v1.7: the lyric transitions follow the song
+    ui_.update(pos, link_.durationMs());
     if (!ui_.animating()) delay(2);
   }
 
@@ -719,6 +722,7 @@ class NowPlayingApp {
     m.playing = ui_.playing();  // (what the screen shows: includes the button's instant feedback)
     m.positionMs = link_.positionMs();
     m.bpmX100 = link_.tempoX100();
+    m.energy = static_cast<int8_t>(link_.energyAt(m.positionMs));  // v1.7 (-1 = no map)
     // v1.5: the cover's colour (feelings keep their own: love pink, sad blue, angry red...)
     if (colors_.valid) {
       eyes_.face().setTint(eyes::RGB{colors_.main[0] / 255.0f, colors_.main[1] / 255.0f, colors_.main[2] / 255.0f},

@@ -53,6 +53,7 @@ enum class FrameType : uint8_t {
   Playback = 0x11,
   Tempo = 0x12,        // v1.4 §12
   CoverColors = 0x13,  // v1.5 §13
+  SongEnergy = 0x14,   // v1.7 §15
   ArtBegin = 0x20,
   ArtChunk = 0x21,
   ArtEnd = 0x22,
@@ -121,6 +122,7 @@ enum FeatureBits : uint8_t {
 enum Feature2Bits : uint8_t {
   kFeature2PowerOff = 1u << 0,     // POWER_OFF (§14.2)
   kFeature2DrawnLyrics = 1u << 1,  // LINE_ART_* (§14.3)
+  kFeature2Energy = 1u << 2,       // v1.7: SONG_ENERGY (§15)
 };
 
 const char* toString(PlayState s);
@@ -290,6 +292,25 @@ struct LyricsMoodsFrame {
 bool parseCoverColors(const uint8_t* frame, size_t len, CoverColorsFrame& out);
 // Fails unless all `count` moods are present.
 bool parseLyricsMoods(const uint8_t* frame, size_t len, LyricsMoodsFrame& out);
+
+// v1.7 §15: how intense each part of the song is (the eyes and lyric transitions follow it).
+constexpr uint8_t kMaxEnergySections = 48;
+constexpr uint8_t kEnergyFromLyrics = 0x01;  // SONG_ENERGY flags bit0
+constexpr uint8_t kEnergyFromAi = 0x02;      // bit1
+constexpr uint8_t kEnergyRamp = 0x80;        // a section's level byte, bit7
+constexpr uint8_t kMaxEnergyLevel = 100;
+struct SongEnergy {
+  uint32_t trackId = 0;
+  uint8_t flags = 0;
+  uint8_t count = 0;  // 0 = no map
+  uint16_t startDs[kMaxEnergySections] = {};  // section starts, tenths of a second
+  uint8_t level[kMaxEnergySections] = {};     // bits 0-6 level 0..100, bit7 ramp to the next section
+  // The level (0..100) at `positionMs`: the section it falls in, rising or falling evenly to the
+  // next section's level when the section ramps; -1 without a map.
+  int levelAt(uint32_t positionMs) const;
+};
+// Takes the first kMaxEnergySections sections; fails unless all `count` are present.
+bool parseSongEnergy(const uint8_t* frame, size_t len, SongEnergy& out);
 // ---------------------------------------------------------------------------
 // v1.6 §14.3 drawn lyrics: the phone draws each lyric line's words as small pictures
 // ---------------------------------------------------------------------------
@@ -665,6 +686,8 @@ class ReceiverListener {
   // v1.5 §13: the cover's colours, and feelings for some lyric lines.
   virtual void onCoverColors(const CoverColorsFrame&) {}
   virtual void onLyricsMoods(const LyricsMoodsFrame&) {}
+  // v1.7 §15: a song's energy map (the frame, parsed; copy what you keep).
+  virtual void onSongEnergy(const SongEnergy&) {}
   // v1.6 §14: switch off; one drawn lyric line starts / continues.
   virtual void onPowerOff() {}
   virtual void onLineArtBegin(const LineArtBeginFrame&) {}

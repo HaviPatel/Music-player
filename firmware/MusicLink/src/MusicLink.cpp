@@ -284,6 +284,8 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   uint32_t rxColorsVersion = 0;
   uint8_t* moods = nullptr;  // kMaxLyricsLines feelings for the lyrics of moodsTrack (cfg.colors)
   uint32_t moodsTrack = 0;
+  // v1.7
+  SongEnergy rxEnergy;  // the last map (energyAt() checks it's this track's)
   // v1.6
   bool powerOffRequested = false;
   LineArtStore lineArt;  // its memory is lent by the sketch (setLineArtMemory)
@@ -790,6 +792,12 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     Lock l(stateMutex);
     if (lyrics.addLines(f)) pushEventLocked(EvType::Lyrics);
   }
+  void onSongEnergy(const SongEnergy& e) override {
+    if (!cfg.energy) return;
+    Lock l(stateMutex);
+    rxEnergy = e;
+    hostLog("%sSONG_ENERGY %lu parts for track #%08lx", "", e.count, e.trackId);
+  }
   void onTempo(uint32_t trackId, uint16_t bpmX100) override {
     if (!cfg.eyes) return;
     Lock l(stateMutex);
@@ -987,7 +995,8 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   info.firmwareName = d->fwName;
   info.buildId = config.buildId;  // encodeInfo copies it (cut to 63 bytes)
   info.features2 = static_cast<uint8_t>((config.powerOff ? kFeature2PowerOff : 0) |
-                                        (config.lineArtBytes > 0 ? kFeature2DrawnLyrics : 0));
+                                        (config.lineArtBytes > 0 ? kFeature2DrawnLyrics : 0) |
+                                        (config.energy ? kFeature2Energy : 0));
   info.lineArtBytes = config.lineArtBytes;
   info.screenWidth = config.screenWidth;
   info.screenHeight = config.screenHeight;
@@ -1379,6 +1388,14 @@ uint8_t MusicLink::lyricMood(int index) const {
   Lock l(impl_->stateMutex);
   if (impl_->moodsTrack != impl_->lyrics.trackId()) return 0;
   return impl_->moods[index];
+}
+
+// ---- v1.7 song energy ----
+int MusicLink::energyAt(uint32_t positionMs) const {
+  if (impl_ == nullptr || !impl_->hasTrack) return -1;
+  Lock l(impl_->stateMutex);
+  if (impl_->rxEnergy.trackId != impl_->track.id) return -1;
+  return impl_->rxEnergy.levelAt(positionMs);
 }
 
 bool MusicLink::takePowerOffRequest() {

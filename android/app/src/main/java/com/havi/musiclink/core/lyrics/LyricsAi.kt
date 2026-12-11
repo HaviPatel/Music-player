@@ -10,16 +10,18 @@ import com.havi.musiclink.core.protocol.LyricLine
  *  * its **feeling by meaning** (the eyes' reaction, v1.5 §13), where the word lists only see words
  *    ("neend na aaye" is longing, not sleepy; a sad line without "dard" is still sad), and
  *  * for lines not in Latin letters, the **romanization fans type** (Hinglish, Roman Urdu, romanized
- *    Punjabi, Korean, Japanese...), where the rules and word lists guess.
+ *    Punjabi, Korean, Japanese...), where the rules and word lists guess, and
+ *  * how **intense** that part of the song is, 0 calm … 3 peak (v1.7 §15: [SongEnergy] turns it into
+ *    the song's energy map, so the eyes and the lyric transitions follow the song).
  *
  * Talks the OpenAI-style chat API of OpenRouter ("sk-or-..." keys) or NVIDIA's own API ("nvapi-...").
- * Only what's needed is asked: a chorus once ([plan]), short answers ("12|sad|tere bina"), the
+ * Only what's needed is asked: a chorus once ([plan]), short answers ("12|sad|1|tere bina"), the
  * model's thinking switched off, one request for most songs ([chunks]). Whatever the answer gets
  * wrong or leaves out is filled from the word-list version ([merge]), so it can only help.
  */
 object LyricsAi {
     /** Bump when the prompt or the parsing changes, so saved answers are asked again. */
-    const val PROMPT_VERSION = 1
+    const val PROMPT_VERSION = 2
 
     const val MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 
@@ -86,7 +88,7 @@ object LyricsAi {
         You prepare song lyrics for a tiny music display. It can only draw Latin letters, and it shows a pair of animated eyes that react to the feeling of the line being sung.
 
         For every numbered input line, write one output line:
-        number|feeling|romanized
+        number|feeling|energy|romanized
 
         feeling: what that line itself expresses, judged by its meaning in the song (not by single words). Exactly one of:
         love: romance, desire, devotion, longing for a lover, sweet talk to a lover
@@ -100,6 +102,13 @@ object LyricsAi {
         none: no clear feeling (most lines: storytelling, filler, plain statements)
         Choose the strongest one; when a line is unclear, use none. Only about a third of lines should get a feeling. Negation and context matter: "can't sleep without you" is love or sad, not sleepy.
 
+        energy: how intense the music is likely to be where this line is sung, judged from its place in the song (verse, pre-chorus, chorus, bridge, outro) and its words. Exactly one digit:
+        0: calm (soft intro or verse, quiet bridge, fading outro)
+        1: steady (a normal verse)
+        2: building (rising towards a chorus or a drop, pre-chorus)
+        3: peak (chorus, hook, drop, the loudest and fullest part)
+        Repeated chorus or hook lines are usually 3, the lines right before them often 2.
+
         romanized: only for lines not written in Latin letters (Devanagari, Urdu, Gurmukhi or any other script). Write the line in Latin letters exactly the way fans type it in comments (Hinglish, Roman Urdu, romanized Punjabi, standard romanization for other languages): plain ASCII, no accents; everyday spellings like main, mein, hai, hain, nahi, kya, tera, mera, dil, pyaar, ishq, zindagi, aankhon, raat, yaad, khuda; drop the silent a (dil, not dila); keep English words in English. Do not translate and do not add or remove words. For lines already in Latin letters leave it empty.
 
         Output only these lines, one per input line, in the same order, nothing else.
@@ -110,10 +119,10 @@ object LyricsAi {
         3. Chalo sab milke naacho
         4. میں گھر سے نکلا
         Example output:
-        1|sad|
-        2|sad|teri yaadon mein khoya hoon
-        3|party|
-        4|none|main ghar se nikla
+        1|sad|1|
+        2|sad|2|teri yaadon mein khoya hoon
+        3|party|3|
+        4|none|0|main ghar se nikla
     """.trimIndent()
 
     fun userPrompt(plan: Plan, chunk: Chunk, title: String, artist: String): String = buildString {
@@ -128,7 +137,7 @@ object LyricsAi {
     fun maxTokens(plan: Plan, chunk: Chunk): Int {
         var tokens = 64
         for (i in chunk.first until chunk.end) {
-            tokens += if (plan.needsRoman[i]) 12 + plan.lines[i].length else 8
+            tokens += if (plan.needsRoman[i]) 14 + plan.lines[i].length else 10
         }
         return minOf(tokens * 3 / 2, 8000)
     }
@@ -164,9 +173,13 @@ object LyricsAi {
 
     // ---- what comes back -----------------------------------------------------------------------
 
-    /** The answers so far: per distinct line, its feeling (-1 = no answer) and romanization (null = none). */
+    /**
+     * The answers so far: per distinct line, its feeling (-1 = no answer), energy ([SongEnergy] 0–3,
+     * -1 = none) and romanization (null = none).
+     */
     class Answer(size: Int) {
         val moods = IntArray(size) { -1 }
+        val energies = IntArray(size) { -1 }
         val romans = arrayOfNulls<String>(size)
 
         /** Distinct lines that got a feeling. */
@@ -206,7 +219,8 @@ object LyricsAi {
     }
 
     /**
-     * Takes what it can from the model's text for [chunk] into [into]: "n|feeling|romanized" lines,
+     * Takes what it can from the model's text for [chunk] into [into]: "n|feeling|energy|romanized"
+     * lines (the energy may be missing: "n|feeling|romanized" still counts),
      * forgiving about thinking tags, code fences, bullets and spacing; a line number outside the
      * chunk, an unknown feeling or an implausible romanization is ignored. Returns the lines taken.
      */
@@ -221,7 +235,19 @@ object LyricsAi {
             val mood = moodOf(m.groupValues[2]) ?: continue
             if (into.moods[i] >= 0) continue // (a repeated number: the first one counts)
             into.moods[i] = mood
-            if (plan.needsRoman[i]) into.romans[i] = acceptRoman(plan.lines[i], m.groupValues[3])
+            val rest = m.groupValues[3]
+            val bar = rest.indexOf('|')
+            val roman: String
+            if (bar >= 0) {
+                into.energies[i] = energyOf(rest.substring(0, bar)) ?: -1
+                roman = rest.substring(bar + 1)
+            } else {
+                // one field: the energy (romanization left out) or the romanization (energy left out)
+                val energy = energyOf(rest)
+                if (energy != null) into.energies[i] = energy
+                roman = if (energy != null) "" else rest
+            }
+            if (plan.needsRoman[i]) into.romans[i] = acceptRoman(plan.lines[i], roman)
             taken++
         }
         return taken
@@ -238,6 +264,15 @@ object LyricsAi {
         "angry", "anger", "rage" -> LyricMoods.ANGRY
         "dizzy", "drunk", "crazy" -> LyricMoods.DIZZY
         "sleepy", "sleep", "tired" -> LyricMoods.SLEEPY
+        else -> null
+    }
+
+    /** The energy's value ([SongEnergy] 0 calm … 3 peak), accepting the names too; null if it isn't one. */
+    fun energyOf(word: String): Int? = when (word.trim().trim('*').trim().lowercase()) {
+        "0", "calm", "soft", "quiet", "low" -> SongEnergy.CALM
+        "1", "steady", "verse", "medium", "mid" -> SongEnergy.STEADY
+        "2", "building", "build", "rising", "pre-chorus" -> SongEnergy.BUILDING
+        "3", "peak", "chorus", "high", "drop" -> SongEnergy.PEAK
         else -> null
     }
 
@@ -282,6 +317,7 @@ object LyricsAi {
                 base.copy(
                     text = roman ?: base.text,
                     mood = answer.moods[u].takeIf { it >= 0 } ?: base.mood,
+                    energy = answer.energies[u].takeIf { it >= 0 } ?: base.energy,
                 )
             }
         }
@@ -321,6 +357,6 @@ object LyricsAi {
     private val SPACES = Regex("""\s+""")
     private val THINK = Regex("""<think>[\s\S]*?(</think>|$)""")
 
-    /** "12|sad|tere bina", "12. | Sad |", "**12|love|...**", "- 12|none" */
+    /** "12|sad|1|tere bina", "12|sad|tere bina", "12. | Sad | 2 |", "**12|love|3|...**", "- 12|none" */
     private val LINE = Regex("""^[-*•>\s]*\**\s*(\d{1,3})\s*[.):]?\s*\|\s*\**([A-Za-z\-]*)\**\s*(?:\|(.*?))?\**$""")
 }

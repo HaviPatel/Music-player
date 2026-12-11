@@ -7,7 +7,7 @@ import com.havi.musiclink.core.protocol.LyricLine
 /**
  * The lyrics caches' text format (LyricsService's "lyrics3", LyricsAiService's "lyrics-ai"):
  * line 1 "SYNCED|PLAIN|NONE <savedAtMillis> [R]" (R = romanized), then "startMs<TAB>mood<TAB>text"
- * per line (mood: LyricMoods).
+ * per line (mood: LyricMoods; "mood,energy" when the AI scored the line's energy, SongEnergy 0–3).
  */
 object LyricsCacheFile {
     fun encode(body: LyricsBody, savedAt: Long): String = buildString {
@@ -15,7 +15,9 @@ object LyricsCacheFile {
         if (body.converted) append(" R")
         append('\n')
         for (line in body.lines) {
-            append(line.startMs).append('\t').append(line.mood).append('\t')
+            append(line.startMs).append('\t').append(line.mood)
+            if (line.energy >= 0) append(',').append(line.energy)
+            append('\t')
             append(line.text.replace('\n', ' ').replace('\r', ' ')).append('\n')
         }
     }
@@ -32,7 +34,14 @@ object LyricsCacheFile {
                 lines = lines.drop(1).filter { it.isNotEmpty() }.map { line ->
                     val tab = line.indexOf('\t')
                     val tab2 = line.indexOf('\t', tab + 1)
-                    LyricLine(line.substring(0, tab).toLong(), line.substring(tab2 + 1), line.substring(tab + 1, tab2).toInt())
+                    val moodField = line.substring(tab + 1, tab2)
+                    val comma = moodField.indexOf(',')
+                    LyricLine(
+                        startMs = line.substring(0, tab).toLong(),
+                        text = line.substring(tab2 + 1),
+                        mood = (if (comma < 0) moodField else moodField.substring(0, comma)).toInt(),
+                        energy = if (comma < 0) -1 else moodField.substring(comma + 1).toInt().coerceIn(-1, SongEnergy.PEAK),
+                    )
                 },
             ).takeIf { it.found }
             else -> null
