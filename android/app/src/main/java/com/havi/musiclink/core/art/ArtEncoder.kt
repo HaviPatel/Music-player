@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import com.havi.musiclink.core.model.ArtFormat
-import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.protocol.ArtMath
 import com.havi.musiclink.core.protocol.Crc32
@@ -32,7 +31,7 @@ internal class EncodedArt(
 
 /** Produces the wire image for a device; null when artwork can't be sent (format NONE, or it doesn't fit). */
 internal fun interface ArtworkEncoder {
-    suspend fun encode(source: Bitmap, info: DeviceInfo, quality: ArtQuality): EncodedArt?
+    suspend fun encode(source: Bitmap, info: DeviceInfo): EncodedArt?
 }
 
 /**
@@ -49,7 +48,6 @@ internal class ArtEncoder : ArtworkEncoder {
         val height: Int,
         val maxBytes: Int,
         val deviceQuality: Int,
-        val phoneQuality: Int,
     )
 
     private class CacheEntry(source: Bitmap, val params: Params, val result: EncodedArt?) {
@@ -58,7 +56,7 @@ internal class ArtEncoder : ArtworkEncoder {
 
     private val cache = ArrayDeque<CacheEntry>()
 
-    override suspend fun encode(source: Bitmap, info: DeviceInfo, quality: ArtQuality): EncodedArt? {
+    override suspend fun encode(source: Bitmap, info: DeviceInfo): EncodedArt? {
         if (!info.wantsArtwork) return null
         val params = Params(
             format = info.artFormat,
@@ -66,7 +64,6 @@ internal class ArtEncoder : ArtworkEncoder {
             height = info.artHeight,
             maxBytes = info.maxArtBytes,
             deviceQuality = info.jpegQuality,
-            phoneQuality = quality.jpegQuality,
         )
         synchronized(cache) {
             cache.firstOrNull { it.source.get() === source && it.params == params }?.let { return it.result }
@@ -85,7 +82,7 @@ internal class ArtEncoder : ArtworkEncoder {
         try {
             when (params.format) {
                 ArtFormat.JPEG -> {
-                    for (q in ArtMath.jpegQualityLadder(params.deviceQuality, params.phoneQuality)) {
+                    for (q in ArtMath.jpegQualityLadder(params.deviceQuality, phoneQuality = 0)) {
                         ensureActive()
                         val out = ByteArrayOutputStream(params.maxBytes.coerceIn(1024, 256 * 1024))
                         if (!image.compress(Bitmap.CompressFormat.JPEG, q, out)) return@withContext null

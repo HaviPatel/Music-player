@@ -79,7 +79,7 @@ internal class EngineSession(
     private var imageCount = 0
 
     /** Stands in for ArtEncoder (Android graphics): bitmap -> prepared wire bytes, same contract. */
-    private val encoder = ArtworkEncoder { source, inf, _ ->
+    private val encoder = ArtworkEncoder { source, inf ->
         // The real encoder never returns more than INFO.maxArtBytes (steps quality down, then gives up).
         images[source]?.takeIf { it.size <= inf.maxArtBytes }?.let {
             EncodedArt(inf.artFormat, inf.artWidth, inf.artHeight, it, Crc32.of(it), 85, Bitmap("preview"))

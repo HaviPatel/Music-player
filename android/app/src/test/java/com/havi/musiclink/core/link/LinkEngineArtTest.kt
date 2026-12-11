@@ -94,7 +94,7 @@ class LinkEngineArtTest {
     // Only bitmap identity matters to the engine; the fake encoder maps each bitmap to image bytes.
     private val images = IdentityHashMap<Bitmap, ByteArray>()
     private var encodeCalls = 0
-    private val encoder = ArtworkEncoder { source, info, _ ->
+    private val encoder = ArtworkEncoder { source, info ->
         encodeCalls++
         images[source]?.let { EncodedArt(info.artFormat, info.artWidth, info.artHeight, it, Crc32.of(it), 85, source) }
     }
@@ -328,7 +328,7 @@ class LinkEngineArtTest {
 
     @Test
     fun encoderFailureFallsBackToArtClear() = runTest {
-        val failing = LinkEngine(CoreLog(), nowPlaying, settings, { _, _, _ -> throw IllegalStateException("boom") }) { _, _ -> }
+        val failing = LinkEngine(CoreLog(), nowPlaying, settings, { _, _ -> throw IllegalStateException("boom") }) { _, _ -> }
         nowPlaying.value = track("Blinding Lights", bitmap(image(100, seed = 9)))
         val transport = GatedTransport(mtu = 247)
         val frames = Frames(transport)

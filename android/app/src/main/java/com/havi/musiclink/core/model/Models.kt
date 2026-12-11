@@ -164,14 +164,6 @@ data class PermissionStatus(
 
 enum class SourceFilter { APPLE_MUSIC, ANY_PLAYER }
 
-/** Used when the device leaves JPEG quality to the phone (INFO.jpegQuality == 0). */
-enum class ArtQuality(val jpegQuality: Int) {
-    AUTO(0),
-    HIGH(92),
-    BALANCED(80),
-    SMALL(60),
-}
-
 /** Lyrics lookup state for the current track (shown in the app). */
 enum class LyricsStatus {
     UNKNOWN,
@@ -191,7 +183,6 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val sourceFilter: SourceFilter = SourceFilter.APPLE_MUSIC,
     val sendArtwork: Boolean = true,
-    val artQuality: ArtQuality = ArtQuality.AUTO,
     val startOnBoot: Boolean = true,
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,

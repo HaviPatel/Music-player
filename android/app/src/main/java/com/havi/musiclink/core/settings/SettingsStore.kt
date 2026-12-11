@@ -47,7 +47,6 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
         val SOURCE_FILTER = stringPreferencesKey("source_filter")
         val SEND_ARTWORK = booleanPreferencesKey("send_artwork")
-        val ART_QUALITY = stringPreferencesKey("art_quality")
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
         val SHOW_ALL_DEVICES = booleanPreferencesKey("show_all_devices")
         val HAPTICS = booleanPreferencesKey("haptics")
@@ -155,8 +154,6 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             autoReconnect = this[Keys.AUTO_RECONNECT] ?: defaults.autoReconnect,
             sourceFilter = enumOrDefault(this[Keys.SOURCE_FILTER], defaults.sourceFilter),
             sendArtwork = this[Keys.SEND_ARTWORK] ?: defaults.sendArtwork,
-            // The quality picker left Settings on Dec 11; Auto (best that fits the display) always.
-            artQuality = defaults.artQuality,
             startOnBoot = this[Keys.START_ON_BOOT] ?: defaults.startOnBoot,
             showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
             haptics = this[Keys.HAPTICS] ?: defaults.haptics,
@@ -183,7 +180,6 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.AUTO_RECONNECT] = s.autoReconnect
         this[Keys.SOURCE_FILTER] = s.sourceFilter.name
         this[Keys.SEND_ARTWORK] = s.sendArtwork
-        this[Keys.ART_QUALITY] = s.artQuality.name
         this[Keys.START_ON_BOOT] = s.startOnBoot
         this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
         this[Keys.HAPTICS] = s.haptics

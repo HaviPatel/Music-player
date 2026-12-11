@@ -12,7 +12,6 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.ArtFormat
-import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.LinkStats
@@ -294,7 +293,7 @@ internal class LinkEngine(
     /** The show install the current session is sending (link thread only). */
     private var showInFlight: ShowInstall? = null
 
-    private data class ArtInput(val trackId: Long, val source: Bitmap?, val send: Boolean, val quality: ArtQuality)
+    private data class ArtInput(val trackId: Long, val source: Bitmap?, val send: Boolean)
 
     private class InFlight(val transfer: ArtTransfer, val art: EncodedArt, val retried: Boolean) {
         /** When ART_BEGIN / ART_END were written (elapsedRealtime), 0 until then. */
@@ -421,7 +420,7 @@ internal class LinkEngine(
             scope.launch { sendUpdateRequests() }
             scope.launch { handleShowCommands() }
             scope.launch {
-                settings.map { it.sendArtwork to it.artQuality }.distinctUntilChanged().collect { updateArt() }
+                settings.map { it.sendArtwork }.distinctUntilChanged().collect { updateArt() }
             }
             scope.launch {
                 while (true) {
@@ -862,7 +861,7 @@ internal class LinkEngine(
             if (!artworkEnabled) return
             val s = settings.value
             val source = np.artwork
-            val input = ArtInput(trackId, source, s.sendArtwork, s.artQuality)
+            val input = ArtInput(trackId, source, s.sendArtwork)
             if (input == artInput) return
             artInput = input
             encodeJob?.cancel()
@@ -874,7 +873,7 @@ internal class LinkEngine(
             }
             encodeJob = scope.launch {
                 val encoded = try {
-                    artEncoder.encode(source, info, s.artQuality)
+                    artEncoder.encode(source, info)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
