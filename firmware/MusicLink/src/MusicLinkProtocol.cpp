@@ -372,6 +372,113 @@ bool parseLyricsMoods(const uint8_t* f, size_t len, LyricsMoodsFrame& out) {
 }
 
 // ---------------------------------------------------------------------------
+// v1.6 §14 switching off, drawn lyrics
+// ---------------------------------------------------------------------------
+bool parsePowerOff(const uint8_t* f, size_t len) { return isType(f, len, FrameType::PowerOff); }
+
+uint32_t lineArtWordBytes(uint16_t w, uint16_t h, uint8_t bpp) {
+  return (static_cast<uint32_t>(w) * bpp + 7u) / 8u * h;
+}
+
+bool parseLineArtBegin(const uint8_t* f, size_t len, LineArtBeginFrame& out) {
+  if (!isType(f, len, FrameType::LineArtBegin) || len < 21) return false;
+  const uint8_t n = f[20];
+  if (n == 0 || n > kLineArtMaxWords || len < 21u + 10u * n) return false;
+  LineArtBeginFrame b;
+  b.trackId = rd32(f + 1);
+  b.index = rd16(f + 5);
+  b.textCrc = rd32(f + 7);
+  b.width = rd16(f + 11);
+  b.height = rd16(f + 13);
+  b.bpp = f[15];
+  b.size = rd32(f + 16);
+  b.wordCount = n;
+  for (uint8_t i = 0; i < n; ++i) {
+    const uint8_t* w = f + 21 + 10 * i;
+    b.words[i].x = static_cast<int16_t>(rd16(w));
+    b.words[i].y = static_cast<int16_t>(rd16(w + 2));
+    b.words[i].w = rd16(w + 4);
+    b.words[i].h = rd16(w + 6);
+    b.words[i].at = rd16(w + 8);
+  }
+  out = b;
+  return true;
+}
+
+bool parseLineArtData(const uint8_t* f, size_t len, LineArtDataFrame& out) {
+  if (!isType(f, len, FrameType::LineArtData) || len < 11) return false;
+  out.trackId = rd32(f + 1);
+  out.index = rd16(f + 5);
+  out.offset = rd32(f + 7);
+  out.data = f + 11;
+  out.length = len - 11;
+  return true;
+}
+
+void LineArtStore::setMemory(uint8_t* p, size_t n) {
+  mem_ = p != nullptr && slotBytes_ > 0 && n >= kLineArtSlots * static_cast<size_t>(slotBytes_) ? p : nullptr;
+  clear();
+}
+
+void LineArtStore::clear() {
+  for (Slot& s : slots_) {
+    s.used = false;
+    s.received = 0;
+  }
+  ++version_;
+}
+
+bool LineArtStore::begin(const LineArtBeginFrame& b) {
+  Slot& s = slots_[b.index % kLineArtSlots];
+  const bool had = s.used;
+  s.used = false;
+  s.received = 0;
+  if (had) ++version_;
+  if (mem_ == nullptr || (b.bpp != 2 && b.bpp != 4) || b.size == 0 || b.size > slotBytes_ || b.wordCount == 0 ||
+      b.wordCount > kLineArtMaxWords || b.width == 0 || b.height == 0)
+    return false;
+  uint32_t total = 0;
+  for (uint8_t i = 0; i < b.wordCount; ++i) {
+    const LineArtWord& w = b.words[i];
+    if (w.w == 0 || w.h == 0 || w.w > b.width || w.h > kLineArtMaxWordH || w.h > b.height) return false;
+    total += lineArtWordBytes(w.w, w.h, b.bpp);
+  }
+  if (total != b.size) return false;
+  s.head = b;
+  s.used = true;
+  return true;
+}
+
+bool LineArtStore::add(const LineArtDataFrame& d) {
+  if (mem_ == nullptr) return false;
+  const size_t i = d.index % kLineArtSlots;
+  Slot& s = slots_[i];
+  if (!s.used || s.head.trackId != d.trackId || s.head.index != d.index || s.complete()) return false;
+  if (d.offset != s.received || d.length > s.head.size - s.received) {
+    s.used = false;  // out of order or too much: this line won't be whole
+    s.received = 0;
+    ++version_;
+    return false;
+  }
+  memcpy(slotData(i) + s.received, d.data, d.length);
+  s.received += static_cast<uint32_t>(d.length);
+  if (s.complete()) ++version_;
+  return true;
+}
+
+const LineArtStore::Slot* LineArtStore::find(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width,
+                                             uint16_t height, const uint8_t** data) const {
+  if (mem_ == nullptr) return nullptr;
+  const size_t i = index % kLineArtSlots;
+  const Slot& s = slots_[i];
+  if (!s.complete() || s.head.trackId != trackId || s.head.index != index || s.head.textCrc != textCrc ||
+      s.head.width != width || s.head.height != height)
+    return nullptr;
+  if (data != nullptr) *data = slotData(i);
+  return &s;
+}
+
+// ---------------------------------------------------------------------------
 // v1.2 §10 installs from the phone
 // ---------------------------------------------------------------------------
 bool parseUpdateMode(const uint8_t* f, size_t len, UpdateModeFrame& out) {
@@ -577,8 +684,11 @@ size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   const char* build = info.buildId != nullptr ? info.buildId : "";
   const size_t b = utf8TruncatedLength(build, kMaxBuildIdBytes);
   // §10.1: a buildId needs maxLyricsBytes in front of it, so it is then always sent
-  const bool lyricsField = info.maxLyricsBytes > 0 || b > 0;
-  const size_t total = 12 + 1 + n + (lyricsField ? 2 : 0) + (b > 0 ? 1 + b : 0);
+  const bool v16 = info.features2 != 0 || info.lineArtBytes != 0 || info.screenWidth != 0 ||
+                   info.screenHeight != 0;  // §14.1: after buildId (then always sent, maybe "")
+  const bool buildField = b > 0 || v16;
+  const bool lyricsField = info.maxLyricsBytes > 0 || buildField;
+  const size_t total = 12 + 1 + n + (lyricsField ? 2 : 0) + (buildField ? 1 + b : 0) + (v16 ? 7 : 0);
   if (out == nullptr || cap < total) return 0;
   out[0] = info.protocolVersion;
   out[1] = static_cast<uint8_t>(info.artFormat);
@@ -590,9 +700,16 @@ size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   out[12] = static_cast<uint8_t>(n);
   memcpy(out + 13, name, n);
   if (lyricsField) wr16(out + 13 + n, info.maxLyricsBytes);
-  if (b > 0) {
+  if (buildField) {
     out[15 + n] = static_cast<uint8_t>(b);
     memcpy(out + 16 + n, build, b);
+  }
+  if (v16) {
+    uint8_t* p = out + 16 + n + b;
+    p[0] = info.features2;
+    wr16(p + 1, info.lineArtBytes);
+    wr16(p + 3, info.screenWidth);
+    wr16(p + 5, info.screenHeight);
   }
   return total;
 }
@@ -964,6 +1081,19 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
     case FrameType::LyricsMoods: {
       LyricsMoodsFrame m;
       if ((ok = parseLyricsMoods(f, len, m))) listener_.onLyricsMoods(m);
+      break;
+    }
+    case FrameType::PowerOff:
+      if ((ok = parsePowerOff(f, len))) listener_.onPowerOff();
+      break;
+    case FrameType::LineArtBegin: {
+      LineArtBeginFrame b;
+      if ((ok = parseLineArtBegin(f, len, b))) listener_.onLineArtBegin(b);
+      break;
+    }
+    case FrameType::LineArtData: {
+      LineArtDataFrame d;
+      if ((ok = parseLineArtData(f, len, d))) listener_.onLineArtData(d);
       break;
     }
     case FrameType::UpdateMode: {

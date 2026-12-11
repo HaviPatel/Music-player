@@ -537,3 +537,72 @@ each lyric line (the eyes show it while the line is sung: heart eyes for "pyaar"
 * Only sent to devices with INFO bit7.
 
 Golden vectors: `cover_colors`, `cover_colors_none`, `lyrics_moods`, `info_example_v15`.
+
+## 14. Switching off and drawn lyrics (v1.6, backward compatible)
+
+`protocolVersion` stays **1**. Two additions: the phone can switch the display off, and the phone can
+draw the full-screen lyrics itself (with its own fonts, any script) and send the words as small
+pictures that the device only moves, fades and colours.
+
+Why pictures of words and not whole frames: one 240×320 frame is 150 KB (RGB565), several times the
+free memory of an ESP32-C3, and Bluetooth carries a few of them per second at best. A line of words
+as 4-bit pictures is 3–12 KB and goes out once, a line ahead. The device keeps animating on its own
+clock (cascade in, light up as sung, fade out), so the lyrics stay in time with the music, and the
+font work (measuring and drawing glyphs, the slow part, worst on a line change) is gone.
+
+### 14.1 INFO additions
+New trailing fields after `buildId` (a device that sends them always sends `maxLyricsBytes` and
+`buildId` before them; `buildId` may be the empty string):
+
+| Field | Type | Notes |
+|---|---|---|
+| `features2` | u8 | bit0 **POWER_OFF** (§14.2), bit1 **DRAWN_LYRICS** (§14.3) |
+| `lineArtBytes` | u16 | the size of each of the device's three line slots (§14.3); 0 = no drawn lyrics |
+| `screenWidth` | u16 | the panel in rotation 0 (portrait), pixels |
+| `screenHeight` | u16 | |
+
+In rotations 1 and 3 (§9.2) the screen is `screenHeight` wide and `screenWidth` tall.
+
+### 14.2 Switching off
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x41` | phone → ESP32 | **POWER_OFF** | *(empty)* |
+
+* The device switches off as if its BOOT button were held: backlight off, panel asleep, Bluetooth
+  off. Only the device itself switches it on again (BOOT). The connection drops.
+* Only sent to devices with `features2` bit0, and only when the user asks.
+
+### 14.3 Drawn lyrics
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x54` | phone → ESP32 | **LINE_ART_BEGIN** | `trackId u32`, `index u16`, `textCrc u32`, `width u16`, `height u16`, `bpp u8`, `size u32`, `wordCount u8`, then `wordCount` × (`x i16`, `y i16`, `w u16`, `h u16`, `at u16`) |
+| `0x55` | phone → ESP32 | **LINE_ART_DATA** | `trackId u32`, `index u16`, `offset u32`, `data[…]` |
+
+* One line of the current lyrics (§9.3) as it appears in full-screen lyrics mode (`mode` 1):
+  `index` is the line, `textCrc` the CRC-32 (§7) of its text exactly as sent in `LYRICS_LINES`,
+  `width` × `height` the screen it was laid out for (after rotation, §14.1).
+* Each word (1–24; a longer line joins its last words) is a picture `w` × `h` with its top-left
+  corner at (`x`, `y`) on that screen. `at` is when it is sung, in 1/1000 of the time from the line's
+  start to the next line's start. `bpp` 4 or 2: each pixel is how much ink covers it (0 none,
+  15 or 3 full); rows are row-major, each padded to a whole byte, the first pixel in the high bits.
+  The words' pictures follow each other in the data; `size` is their total in bytes.
+* The device keeps three **slots**; line `index` goes to slot `index % 3`, so the line on screen,
+  the one fading out and the next one never share a slot. `LINE_ART_BEGIN` empties its slot and
+  starts the line; it is ignored (the slot stays empty) when `size` exceeds `lineArtBytes`, a word
+  is empty or larger than the screen, or the sizes don't add up. `LINE_ART_DATA` must continue
+  exactly where the line's data stopped (`offset` = bytes received), else the slot is emptied. The
+  line is complete when `size` bytes have arrived.
+* The device draws a line from its slot only when it is complete and `trackId`, `index`,
+  `textCrc` and `width` × `height` all match the lyrics and screen it has now. Otherwise it draws
+  the line with its own fonts, as before. So a missing or stale picture never shows wrong words.
+* The phone sends drawn lyrics only to devices with `features2` bit1 and while the device is in
+  full-screen lyrics mode (it knows from `DISPLAY_STATE`): the line on screen and the next one, each
+  once. It keeps a copy of what each slot holds, sends a line again only when its slot holds
+  something else (after a seek, say), and starts afresh on a new connection, new lyrics, or a change
+  of mode or rotation. Drawn lyrics go after the lyrics text and before artwork chunks.
+* A line whose pictures don't fit `lineArtBytes` at 4 bits is sent at 2 bits; if that doesn't fit
+  either it is not sent.
+
+Golden vectors: `power_off`, `line_art_begin`, `line_art_data`, `info_example_v16`.

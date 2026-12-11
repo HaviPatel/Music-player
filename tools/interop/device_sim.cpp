@@ -316,6 +316,49 @@ class Device final : public ReceiverListener {
     snprintf(h, sizeof h, "M %08x %u %u", tempoTrack_, static_cast<unsigned>(tempoBpm_), tempoCount_);
     return h;
   }
+  // v1.6 §14, as MusicLink::Impl does it (with cfg.powerOff / cfg.lineArtBytes): POWER_OFF is a flag
+  // the sketch picks up; drawn lines go into the store in the memory the UI lends.
+  void onPowerOff() override {
+    log(Json("power_off"));
+    ++powerOffs_;
+  }
+  void onLineArtBegin(const LineArtBeginFrame& b) override {
+    const bool ok = lineArt_.begin(b);
+    log(Json("line_art_begin").u32hex("trackId", b.trackId).num("index", b.index).num("bpp", b.bpp).num("size", b.size)
+            .num("words", b.wordCount).num("ok", ok ? 1 : 0));
+    if (!ok) ++lineArtRefused_;
+  }
+  void onLineArtData(const LineArtDataFrame& d) override {
+    if (!lineArt_.add(d)) {
+      log(Json("line_art_data_refused").u32hex("trackId", d.trackId).num("index", d.index).num("offset", d.offset));
+      ++lineArtRefused_;
+    }
+  }
+  // The UI lends 3 x slotBytes while full-screen lyrics show (0: takes it back).
+  void lendLineArt(uint16_t slotBytes) {
+    lineArt_.setMemory(nullptr, 0);
+    lineArt_.configure(slotBytes);
+    lineArtMem_.assign(static_cast<size_t>(slotBytes) * kLineArtSlots, 0);
+    lineArt_.setMemory(slotBytes ? lineArtMem_.data() : nullptr, lineArtMem_.size());
+  }
+  std::string powerOffLine() const { return "O " + std::to_string(powerOffs_); }
+  // "A found bpp words size crc32(pixels) x,y,w,h,at;..." for line `index` of `trackId`.
+  std::string lineArtLine(uint32_t trackId, uint16_t index, uint32_t crc, uint16_t w, uint16_t h) const {
+    const uint8_t* px = nullptr;
+    const LineArtStore::Slot* sl = lineArt_.find(trackId, index, crc, w, h, &px);
+    if (sl == nullptr) return "A 0 " + std::to_string(lineArtRefused_);
+    char head[96];
+    snprintf(head, sizeof head, "A 1 %u %u %u %08x ", static_cast<unsigned>(sl->head.bpp), static_cast<unsigned>(sl->head.wordCount),
+             static_cast<unsigned>(sl->head.size), crc32(px, sl->head.size));
+    std::string out = head;
+    for (unsigned k = 0; k < sl->head.wordCount; ++k) {
+      const LineArtWord& wd = sl->head.words[k];
+      char wb[64];
+      snprintf(wb, sizeof wb, "%d,%d,%u,%u,%u;", wd.x, wd.y, wd.w, wd.h, wd.at);
+      out += wb;
+    }
+    return out;
+  }
   // v1.2 §10, as MusicLink::Impl + NowPlayingC3 do it: a bad secret is answered at once by the
   // glue (BAD_SECRET); a good one reaches the sketch, which (with an updater) answers READY.
   void onUpdateMode(const UpdateModeFrame& u) override {
@@ -452,6 +495,9 @@ class Device final : public ReceiverListener {
   bool haveReported_ = false;
   DisplaySettings reported_;  // the settings "in effect" (defaults until a SET_DISPLAY)
   LyricsStore lyrics_;
+  LineArtStore lineArt_;
+  std::vector<uint8_t> lineArtMem_;
+  unsigned powerOffs_ = 0, lineArtRefused_ = 0;
   CoverColorsFrame colors_;
   unsigned colorsCount_ = 0;
   uint8_t moods_[kMaxLyricsLines] = {};
@@ -633,6 +679,42 @@ int main(int argc, char** argv) {
         const size_t n = encodeInfo(f, sizeof f, info);
         out.push_back("I " + toHex(f, n));
       }
+    } else if (t[0] == "INFO16" && t.size() == 14 && fromHex(t[7], bytes)) {
+      // INFO12's fields, then features2 lineArtBytes screenWidth screenHeight (v1.6 §14.1)
+      const std::string name(bytes.begin(), bytes.end());
+      Bytes buildBytes;
+      if (!fromHex(t[9], buildBytes)) {
+        out.push_back("E bad build id hex");
+      } else {
+        const std::string build(buildBytes.begin(), buildBytes.end());
+        DeviceInfo info;
+        info.artFormat = static_cast<ArtFormat>(strtoul(t[1].c_str(), nullptr, 10));
+        info.artWidth = static_cast<uint16_t>(strtoul(t[2].c_str(), nullptr, 10));
+        info.artHeight = static_cast<uint16_t>(strtoul(t[3].c_str(), nullptr, 10));
+        info.maxArtBytes = static_cast<uint32_t>(strtoul(t[4].c_str(), nullptr, 10));
+        info.features = static_cast<uint8_t>(strtoul(t[5].c_str(), nullptr, 10));
+        info.jpegQuality = static_cast<uint8_t>(strtoul(t[6].c_str(), nullptr, 10));
+        info.firmwareName = name.c_str();
+        info.maxLyricsBytes = static_cast<uint16_t>(strtoul(t[8].c_str(), nullptr, 10));
+        info.buildId = build.c_str();
+        info.features2 = static_cast<uint8_t>(strtoul(t[10].c_str(), nullptr, 10));
+        info.lineArtBytes = static_cast<uint16_t>(strtoul(t[11].c_str(), nullptr, 10));
+        info.screenWidth = static_cast<uint16_t>(strtoul(t[12].c_str(), nullptr, 10));
+        info.screenHeight = static_cast<uint16_t>(strtoul(t[13].c_str(), nullptr, 10));
+        uint8_t f[kMaxInfoSize];
+        const size_t n = encodeInfo(f, sizeof f, info);
+        out.push_back("I " + toHex(f, n));
+      }
+    } else if (t[0] == "LEND" && t.size() == 2) {
+      device.lendLineArt(static_cast<uint16_t>(strtoul(t[1].c_str(), nullptr, 10)));
+    } else if (t[0] == "POWEROFFS") {
+      out.push_back(device.powerOffLine());
+    } else if (t[0] == "LINEART" && t.size() == 6) {
+      out.push_back(device.lineArtLine(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 16)),
+                                       static_cast<uint16_t>(strtoul(t[2].c_str(), nullptr, 10)),
+                                       static_cast<uint32_t>(strtoul(t[3].c_str(), nullptr, 16)),
+                                       static_cast<uint16_t>(strtoul(t[4].c_str(), nullptr, 10)),
+                                       static_cast<uint16_t>(strtoul(t[5].c_str(), nullptr, 10))));
     } else if (t[0] == "REPORT") {
       device.report();
     } else if (t[0] == "LYRICS") {

@@ -86,6 +86,14 @@ class MusicLinkLyricsSource : public LyricsSource {
     link_.lyricsLine(index, b, sizeof b, &st);
     return st;
   }
+  void lendArtMemory(uint8_t* p, size_t n) override { link_.setLineArtMemory(p, n); }
+  bool lineArt(uint32_t trackId, int index, uint32_t textCrc, int width, int height, MusicLinkLineArt& out,
+               const uint8_t*& pixels) const override {
+    if (index < 0 || index > 0xFFFF || width <= 0 || height <= 0) return false;
+    return link_.lineArt(trackId, static_cast<uint16_t>(index), textCrc, static_cast<uint16_t>(width),
+                         static_cast<uint16_t>(height), out, pixels);
+  }
+  uint32_t lineArtVersion() const override { return link_.lineArtVersion(); }
 
  private:
   MusicLink& link_;
@@ -406,6 +414,14 @@ class NowPlayingApp {
     lc.shows = showsWanted_;
     lc.eyes = eyesWanted_;
     lc.colors = true;  // v1.5: cover colours (eyes, lyrics) and the feelings in the lyrics (eyes)
+    lc.powerOff = powerOffMs_ > 0;  // v1.6: the phone can switch it off (the same as holding BOOT)
+    // v1.6 drawn lyrics: the phone draws the lyric lines; they live in the paused-cover copy,
+    // which the full-screen lyrics don't use.
+    if (cfg_.maxLyricsBytes > 0) {
+      lc.lineArtBytes = ui_.lineArtSlotBytes();
+      lc.screenWidth = static_cast<uint16_t>(ui_.width0());
+      lc.screenHeight = static_cast<uint16_t>(ui_.height0());
+    }
     const bool ok = link_.begin(lc);
     bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
@@ -441,6 +457,8 @@ class NowPlayingApp {
       case nptui::GestureButton::HOLD: powerOff(); break;  // returns only through a restart
       default: break;
     }
+    // v1.6: "Turn off display" in the app: the same as holding BOOT (BOOT switches it back on)
+    if (link_.takePowerOffRequest() && powerOffMs_ > 0) powerOff();
     if (play_.pressed()) {
       wake();
       togglePlayPause();

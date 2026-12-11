@@ -108,6 +108,13 @@ interface MusicLinkFacade {
     /** True if this phone can reach [device]'s update-mode Wi-Fi (it installed something on it before). */
     fun knowsUpdateHotspot(device: BleDevice): Boolean
 
+    /**
+     * Switches the connected display off (screen dark, Bluetooth off; its BOOT button wakes it).
+     * Only for displays with [com.havi.musiclink.core.model.DeviceInfo.supportsPowerOff]; does
+     * nothing when none is connected.
+     */
+    fun turnOffDisplay()
+
     /** Removes show [showId] from the display. */
     fun deleteShow(showId: String)
 

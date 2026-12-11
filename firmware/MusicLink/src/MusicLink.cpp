@@ -284,6 +284,9 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   uint32_t rxColorsVersion = 0;
   uint8_t* moods = nullptr;  // kMaxLyricsLines feelings for the lyrics of moodsTrack (cfg.colors)
   uint32_t moodsTrack = 0;
+  // v1.6
+  bool powerOffRequested = false;
+  LineArtStore lineArt;  // its memory is lent by the sketch (setLineArtMemory)
   PendingShowStatus pendingShow;     // the newest SHOW_STATUS the stack had no buffer for
   int8_t pendingIdx = -1;    // completed image waiting for loop()
   int8_t loopOwnedIdx = -1;  // image handed to the sketch
@@ -757,6 +760,22 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     hostLog("%sCOVER_COLORS for track #%08lx: %06lx", c.hasColors() ? "" : "(no colour) ", c.trackId,
             (static_cast<uint32_t>(c.main[0]) << 16) | (static_cast<uint32_t>(c.main[1]) << 8) | c.main[2]);
   }
+  void onPowerOff() override {
+    if (!cfg.powerOff) return;
+    Lock l(stateMutex);
+    powerOffRequested = true;
+    hostLog("POWER_OFF");
+  }
+  void onLineArtBegin(const LineArtBeginFrame& b) override {
+    if (cfg.lineArtBytes == 0) return;
+    Lock l(stateMutex);
+    lineArt.begin(b);
+  }
+  void onLineArtData(const LineArtDataFrame& f) override {
+    if (cfg.lineArtBytes == 0) return;
+    Lock l(stateMutex);
+    lineArt.add(f);
+  }
   void onLyricsMoods(const LyricsMoodsFrame& m) override {
     if (!cfg.colors || moods == nullptr) return;
     Lock l(stateMutex);
@@ -915,6 +934,9 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   // ---- v1.5 lyric feelings: one byte a line, allocated once ----
   if (config.colors && d->lyrics.ready()) d->moods = static_cast<uint8_t*>(calloc(kMaxLyricsLines, 1));
 
+  // ---- v1.6 drawn lyrics: the slots' memory comes later (setLineArtMemory) ----
+  d->lineArt.configure(config.lineArtBytes);
+
   // ---- v1.3 shows store ----
   if (config.shows) {
     d->showFlash = new (std::nothrow) EspShowFlash();
@@ -963,6 +985,11 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   info.jpegQuality = config.jpegQuality > 100 ? 100 : config.jpegQuality;
   info.firmwareName = d->fwName;
   info.buildId = config.buildId;  // encodeInfo copies it (cut to 63 bytes)
+  info.features2 = static_cast<uint8_t>((config.powerOff ? kFeature2PowerOff : 0) |
+                                        (config.lineArtBytes > 0 ? kFeature2DrawnLyrics : 0));
+  info.lineArtBytes = config.lineArtBytes;
+  info.screenWidth = config.screenWidth;
+  info.screenHeight = config.screenHeight;
   uint8_t infoBuf[kMaxInfoSize];
   const size_t infoLen = encodeInfo(infoBuf, sizeof infoBuf, info);
   d->infoChr->setValue(infoBuf, infoLen);
@@ -1351,6 +1378,36 @@ uint8_t MusicLink::lyricMood(int index) const {
   Lock l(impl_->stateMutex);
   if (impl_->moodsTrack != impl_->lyrics.trackId()) return 0;
   return impl_->moods[index];
+}
+
+bool MusicLink::takePowerOffRequest() {
+  if (impl_ == nullptr) return false;
+  Lock l(impl_->stateMutex);
+  const bool asked = impl_->powerOffRequested;
+  impl_->powerOffRequested = false;
+  return asked;
+}
+
+void MusicLink::setLineArtMemory(uint8_t* p, size_t n) {
+  if (impl_ == nullptr) return;
+  Lock l(impl_->stateMutex);
+  impl_->lineArt.setMemory(p, n);
+}
+
+bool MusicLink::lineArt(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width, uint16_t height,
+                        MusicLinkLineArt& out, const uint8_t*& pixels) const {
+  if (impl_ == nullptr) return false;
+  Lock l(impl_->stateMutex);
+  const LineArtStore::Slot* s = impl_->lineArt.find(trackId, index, textCrc, width, height, &pixels);
+  if (s == nullptr) return false;
+  out = s->head;
+  return true;
+}
+
+uint32_t MusicLink::lineArtVersion() const {
+  if (impl_ == nullptr) return 0;
+  Lock l(impl_->stateMutex);
+  return impl_->lineArt.version();
 }
 
 bool MusicLink::requestSync() {

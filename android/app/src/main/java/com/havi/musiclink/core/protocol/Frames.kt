@@ -80,6 +80,9 @@ object PhoneFrames {
 
     fun sessionClear(): ByteArray = FrameBuilder(FrameType.SESSION_CLEAR).build()
 
+    /** §14.2: switch the display off (as its own power button does; it comes back on with that button). */
+    fun powerOff(): ByteArray = FrameBuilder(FrameType.POWER_OFF).build()
+
     /** §10.2: hand over to the Wi-Fi updater; [secret] is its hotspot password and upload key. */
     fun updateMode(secret: String): ByteArray {
         require(UpdateSecrets.isValid(secret)) { "secret must be 8-63 characters of A-Z a-z 0-9" }
@@ -206,7 +209,14 @@ object DeviceInfoCodec {
         // §9.1: optional trailing u16 after the name (absent on v1.0 firmware).
         val maxLyricsBytes = if (intact && reader.remaining >= 2) reader.u16() else 0
         // §10.1: optional trailing buildId after that (absent before v1.2).
-        val buildId = if (intact) reader.strOrNull().orEmpty() else ""
+        val buildIdField = if (intact) reader.strOrNull() else null
+        val buildId = buildIdField.orEmpty()
+        // §14.1 (v1.6): features2, lineArtBytes, screen width and height after the buildId.
+        val v16 = buildIdField != null && reader.remaining >= 7
+        val features2 = if (v16) reader.u8() else 0
+        val lineArtBytes = if (v16) reader.u16() else 0
+        val screenWidth = if (v16) reader.u16() else 0
+        val screenHeight = if (v16) reader.u16() else 0
         return DeviceInfo(
             protocolVersion = version,
             artFormat = format,
@@ -225,6 +235,11 @@ object DeviceInfoCodec {
             supportsShows = features and 0x20 != 0,
             supportsEyes = features and 0x40 != 0,
             supportsColors = features and 0x80 != 0,
+            supportsPowerOff = features2 and 0x01 != 0,
+            supportsDrawnLyrics = features2 and 0x02 != 0,
+            lineArtBytes = lineArtBytes,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
         )
     }
 
@@ -242,9 +257,16 @@ object DeviceInfoCodec {
             .u8(features)
             .u8(info.jpegQuality)
             .str(info.firmwareName)
+        val features2 = (if (info.supportsPowerOff) 0x01 else 0) or (if (info.supportsDrawnLyrics) 0x02 else 0)
+        val v16 = features2 != 0 || info.lineArtBytes > 0 || info.screenWidth > 0 || info.screenHeight > 0
         // §10.1: a buildId needs maxLyricsBytes (then always sent, 0 = none) in front of it.
-        if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty()) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))
-        if (info.buildId.isNotEmpty()) builder.str(info.buildId, Protocol.MAX_BUILD_ID_BYTES)
+        if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty() || v16) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))
+        // §14.1: the v1.6 fields need the buildId (then always sent, "" = unknown) in front of them.
+        if (info.buildId.isNotEmpty() || v16) builder.str(info.buildId, Protocol.MAX_BUILD_ID_BYTES)
+        if (v16) {
+            builder.u8(features2).u16(info.lineArtBytes.coerceIn(0, 0xFFFF))
+                .u16(info.screenWidth.coerceIn(0, 0xFFFF)).u16(info.screenHeight.coerceIn(0, 0xFFFF))
+        }
         return builder.build()
     }
 }

@@ -41,7 +41,20 @@ data class DeviceInfo(
     val supportsEyes: Boolean = false,
     /** INFO features bit7 (v1.5 §13): wants COVER_COLORS and LYRICS_MOODS. */
     val supportsColors: Boolean = false,
+    /** INFO features2 bit0 (v1.6 §14): POWER_OFF switches it off (it comes back on with its own button). */
+    val supportsPowerOff: Boolean = false,
+    /** INFO features2 bit1 (v1.6 §14): takes LINE_ART_* (the phone draws the full-screen lyric lines). */
+    val supportsDrawnLyrics: Boolean = false,
+    /** INFO trailing field (v1.6): bytes of each of the device's three line pictures. */
+    val lineArtBytes: Int = 0,
+    /** INFO trailing fields (v1.6): the screen at rotation 0 (rotations 1 and 3 swap them). */
+    val screenWidth: Int = 0,
+    val screenHeight: Int = 0,
 ) {
+    /** The device takes drawn lyrics and said how big its slots and screen are. */
+    val canDrawLyrics: Boolean
+        get() = supportsDrawnLyrics && supportsLyrics && lineArtBytes > 0 && screenWidth > 0 && screenHeight > 0
+
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0
 }

@@ -77,10 +77,13 @@ object FrameType {
 
     // v1.1 (§9)
     const val SET_DISPLAY = 0x40
+    const val POWER_OFF = 0x41 // v1.6 §14
     const val LYRICS_BEGIN = 0x50
     const val LYRICS_LINES = 0x51
     const val LYRICS_NONE = 0x52
     const val LYRICS_MOODS = 0x53 // v1.5 §13
+    const val LINE_ART_BEGIN = 0x54 // v1.6 §14
+    const val LINE_ART_DATA = 0x55 // v1.6 §14
 
     // v1.2 (§10)
     const val UPDATE_MODE = 0x60

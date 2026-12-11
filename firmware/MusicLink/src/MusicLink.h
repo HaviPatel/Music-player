@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.5.0"
+#define MUSICLINK_VERSION "1.6.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 5
+#define MUSICLINK_VERSION_MINOR 6
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -122,7 +122,20 @@ struct MusicLinkConfig {
   // v1.5: the sketch wants the cover's colours and the feelings in the lyrics (COVER_COLORS,
   // LYRICS_MOODS, §13): sets INFO bit 7.
   bool colors = false;
+  // v1.6: the phone may switch the device off (POWER_OFF, §14.2): takePowerOffRequest() tells
+  // the sketch, which switches off its own way. Sets INFO features2 bit 0.
+  bool powerOff = false;
+  // v1.6: drawn lyrics (LINE_ART_*, §14.3): the phone draws each lyric line's words as small
+  // pictures. lineArtBytes = each of the three line slots' size; the sketch lends the memory
+  // (setLineArtMemory) while it shows full-screen lyrics. 0 = off. screenWidth / screenHeight:
+  // the panel in rotation 0 (the phone lays the lines out for it). Sets INFO features2 bit 1.
+  uint16_t lineArtBytes = 0;
+  uint16_t screenWidth = 0;
+  uint16_t screenHeight = 0;
 };
+
+// v1.6 §14.3: one drawn lyric line (copied out of the store; its pictures stay where they are).
+using MusicLinkLineArt = musiclink::LineArtBeginFrame;
 
 // v1.5 §13: the colours the phone picked from the current cover.
 struct MusicLinkCoverColors {
@@ -230,6 +243,19 @@ class MusicLink {
   // The feeling of line `index` of the current lyrics (musiclink::LyricMood: 0 none, 1 love, 2 sad,
   // 3 happy, 4 party, 5 shine, 6 angry, 7 dizzy, 8 sleepy).
   uint8_t lyricMood(int index) const;
+
+  // ---- v1.6 switching off and drawn lyrics ----
+  // True once after the phone sent POWER_OFF (config.powerOff): switch off now.
+  bool takePowerOffRequest();
+  // Lends memory for the three line slots (at least 3 x config.lineArtBytes; nullptr takes it
+  // back). Either way the stored lines are dropped.
+  void setLineArtMemory(uint8_t* p, size_t n);
+  // The complete drawn line `index` if it is for this track, text (CRC-32 of the line as
+  // received) and screen size: copies its words into `out` and points `pixels` at their pictures
+  // (valid until setLineArtMemory() or a new line in the same slot, index % 3).
+  bool lineArt(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width, uint16_t height,
+               MusicLinkLineArt& out, const uint8_t*& pixels) const;
+  uint32_t lineArtVersion() const;  // changes when a line arrives or lines are dropped
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and

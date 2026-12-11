@@ -8,6 +8,7 @@ import com.havi.musiclink.core.art.EncodedArt
 import com.havi.musiclink.core.ble.LinkSetup
 import com.havi.musiclink.core.ble.LinkTransport
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.ArtQuality
@@ -22,6 +23,8 @@ import com.havi.musiclink.core.protocol.ArtTransfer
 import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.protocol.DeviceMessage
 import com.havi.musiclink.core.protocol.DisplayCodec
+import com.havi.musiclink.core.protocol.LineArtFrames
+import com.havi.musiclink.core.protocol.LineArtPainter
 import com.havi.musiclink.core.protocol.LinkScheduler
 import com.havi.musiclink.core.protocol.LyricsFrames
 import com.havi.musiclink.core.protocol.PacketReader
@@ -78,6 +81,8 @@ internal class LinkEngine(
     private val tempo: StateFlow<TrackTempo?> = MutableStateFlow(null),
     /** §13: the colours of a cover (the app: [com.havi.musiclink.core.art.coverColorsOf]); null = can't tell. */
     private val coverColors: (Bitmap) -> CoverColors? = { null },
+    /** §14: draws full-screen lyric lines for devices that take them (null: the device draws them itself). */
+    private val lineArtPainter: LineArtPainter? = null,
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
@@ -97,6 +102,16 @@ internal class LinkEngine(
     val display: StateFlow<DisplaySettings?> = _display.asStateFlow()
 
     private val displayEdits = Channel<Unit>(Channel.CONFLATED)
+    private val powerOffRequests = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * §14.2: switches the connected display off (as holding its BOOT button does; it comes back on
+     * with that button). Thread-safe; ignored without a session whose device supports it.
+     */
+    fun powerOffDisplay() {
+        powerOffRequests.trySend(Unit)
+    }
+
     private val displayEditCount = AtomicLong()
 
     /**
@@ -220,7 +235,9 @@ internal class LinkEngine(
     /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
     suspend fun runSession(transport: LinkTransport, setup: LinkSetup): String {
         // A resync asked for while disconnected is covered by the full sync below: drain it.
-        while (resyncRequests.tryReceive().isSuccess || displayEdits.tryReceive().isSuccess) {
+        while (resyncRequests.tryReceive().isSuccess || displayEdits.tryReceive().isSuccess ||
+            powerOffRequests.tryReceive().isSuccess
+        ) {
             // drain
         }
         // Install requests from before this link belong to a link that is gone.
@@ -303,6 +320,21 @@ internal class LinkEngine(
         /** What was queued as lyrics for [lastTrackId]: the [TrackLyrics] object, or [LYRICS_OFF]. */
         private var lyricsQueued: Any? = null
 
+        /** §14: the phone draws the full-screen lyric lines for this device. */
+        private val drawsLyrics = info.canDrawLyrics && info.supportsDisplaySettings && lineArtPainter != null
+        private val lineArtChunk = LineArtFrames.dataChunk(setup.mtu)
+
+        /** What each of the device's three line slots holds (as far as we sent it), by [com.havi.musiclink.core.protocol.LineArt.key]. */
+        private val artSlots = arrayOfNulls<String>(LineArtFrames.SLOTS)
+
+        /** The lyrics, mode and screen the slots were filled for; a change empties them. */
+        private var artContext: Any? = null
+
+        /** No lines before this (elapsedRealtime): the device lends the memory once it has switched to lyrics. */
+        private var artFrom = 0L
+        private var linesFor: TrackLyrics? = null
+        private var linesSent: List<String> = emptyList()
+
         /** The TEMPO queued for [lastTrackId] (§12). */
         private var tempoQueued: TrackTempo? = null
         private var colorsQueued: Pair<Long, CoverColors>? = null
@@ -356,6 +388,8 @@ internal class LinkEngine(
                 }
             }
             if (info.supportsDisplaySettings) scope.launch { sendDisplayEdits() }
+            scope.launch { sendPowerOff() }
+            if (drawsLyrics) scope.launch { drawLines() }
             scope.launch { sendUpdateRequests() }
             scope.launch { handleShowCommands() }
             scope.launch {
@@ -492,6 +526,87 @@ internal class LinkEngine(
         private fun dropLyrics() {
             lyricsQueued = null
             scheduler.cancelLyrics()
+        }
+
+        /** §14.2: POWER_OFF when asked (the device then goes away, as with its BOOT button). */
+        private suspend fun sendPowerOff() {
+            for (request in powerOffRequests) {
+                if (!info.supportsPowerOff) {
+                    log.w(TAG, "This display can't be switched off from the phone")
+                    continue
+                }
+                log.i(TAG, "Switching the display off")
+                scheduler.queuePowerOff(PhoneFrames.powerOff())
+                wake()
+            }
+        }
+
+        /**
+         * §14: keeps the device's three line slots holding the current and the next lyric line, drawn
+         * here, while it shows full-screen lyrics. Line i goes in slot i % 3, so the next line never
+         * overwrites the one fading out.
+         */
+        private suspend fun drawLines() {
+            while (true) {
+                delay(LINE_ART_CHECK_MS)
+                try {
+                    updateLines()
+                } catch (e: RuntimeException) {
+                    log.w(TAG, "Couldn't draw a lyric line: ${e.message}")
+                }
+            }
+        }
+
+        private fun updateLines() {
+            val np = current
+            val display = _display.value
+            val sent = lyricsQueued as? TrackLyrics
+            val now = SystemClock.elapsedRealtime()
+            val showing = np != null && display != null && display.mode == DisplayMode.LYRICS && sent != null &&
+                sent.trackId == lastTrackId && !sessionCleared
+            val context = if (showing) Triple(sent, display!!.rotation, info.maxLyricsBytes) else null
+            if (context != artContext) {
+                if (artContext != null || context != null) scheduler.cancelLineArt()
+                artSlots.fill(null)
+                artContext = context
+                artFrom = now + LINE_ART_SETTLE_MS
+            }
+            if (!showing || now < artFrom) return
+            val lyrics = sent!!
+            if (linesFor !== lyrics) {
+                linesFor = lyrics
+                linesSent = LyricsFrames.sentLines(lyrics, info.maxLyricsBytes)
+            }
+            val lines = linesSent
+            if (lines.isEmpty()) return
+            val pos = np!!.livePositionMs(now)
+            val at = lineAt(lyrics, lines.size, pos, np.durationMs)
+            val portrait = display!!.rotation % 2 == 0
+            val w = if (portrait) info.screenWidth else info.screenHeight
+            val h = if (portrait) info.screenHeight else info.screenWidth
+            for (index in intArrayOf(maxOf(at, 0), maxOf(at, 0) + 1)) {
+                if (index >= lines.size) continue
+                val text = lines[index]
+                if (text.isBlank()) continue
+                val slot = index % LineArtFrames.SLOTS
+                val key = "${lyrics.trackId}:$index:${LineArtFrames.textCrc(text)}:${w}x$h"
+                if (artSlots[slot] == key) continue
+                artSlots[slot] = key // (also when it can't be drawn: the device then draws it itself)
+                val art = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
+                scheduler.queueLineArt(LineArtFrames.frames(art, lineArtChunk))
+                wake()
+            }
+        }
+
+        /** The line the device highlights at [pos]: as its lyrics view works it out (§9.3). */
+        private fun lineAt(lyrics: TrackLyrics, count: Int, pos: Long, durationMs: Long): Int {
+            if (lyrics.synced) {
+                var at = -1
+                for (i in 0 until count) if (lyrics.lines[i].startMs <= pos) at = i else break
+                return at
+            }
+            val dur = if (durationMs > 0) durationMs else count * 4000L
+            return (pos * count / dur).toInt().coerceIn(0, count - 1)
         }
 
         /** Sends the newest local display edit at most every [DISPLAY_SEND_INTERVAL_MS] (slider drags). */
@@ -939,6 +1054,12 @@ internal class LinkEngine(
         const val DISPLAY_ECHO_TIMEOUT_MS = 2_000L
         const val UPDATE_REPLY_TIMEOUT_MS = 8_000L
         const val SHOW_START_TIMEOUT_MS = 5_000L
+
+        /** How often the drawn lyric lines are checked against the playback position. */
+        const val LINE_ART_CHECK_MS = 200L
+
+        /** After switching to lyrics (or new lyrics) before the first drawn line: the display switches first. */
+        const val LINE_ART_SETTLE_MS = 600L
 
         /** Marker for "lyrics are off: LYRICS_NONE was queued". */
         val LYRICS_OFF = Any()

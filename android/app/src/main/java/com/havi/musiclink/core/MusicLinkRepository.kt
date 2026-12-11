@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
+import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
 import com.havi.musiclink.core.ble.BluetoothEnvironment
@@ -101,6 +102,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         lyrics = lyricsService.current,
         tempo = tempoService.current,
         coverColors = ::coverColorsOf,
+        lineArtPainter = LyricLinePainter.create(app),
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(
@@ -275,6 +277,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun dismissInstall() = libraryManager.dismissInstall()
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = libraryManager.knowsHotspot(device)
+
+    override fun turnOffDisplay() = engine.powerOffDisplay()
 
     override fun deleteShow(showId: String) = engine.deleteShow(showId)
 

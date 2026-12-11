@@ -59,10 +59,13 @@ enum class FrameType : uint8_t {
   ArtClear = 0x23,
   SessionClear = 0x30,
   SetDisplay = 0x40,   // v1.1 §9.2
+  PowerOff = 0x41,     // v1.6 §14.2
   LyricsBegin = 0x50,  // v1.1 §9.3
   LyricsLines = 0x51,
   LyricsNone = 0x52,
   LyricsMoods = 0x53,  // v1.5 §13
+  LineArtBegin = 0x54, // v1.6 §14.3
+  LineArtData = 0x55,
   UpdateMode = 0x60,   // v1.2 §10
   ShowBegin = 0x70,    // v1.3 §11
   ShowChunk = 0x71,
@@ -112,6 +115,12 @@ enum FeatureBits : uint8_t {
   kFeatureShows = 1u << 5,            // v1.3: SHOW_* / SHOWS (§11)
   kFeatureEyes = 1u << 6,             // v1.4: SET_DISPLAY mode 2 (eyes) and TEMPO (§12)
   kFeatureColors = 1u << 7,           // v1.5: COVER_COLORS and LYRICS_MOODS (§13)
+};
+
+// v1.6 §14.1: INFO features2 bits (a trailing byte after buildId).
+enum Feature2Bits : uint8_t {
+  kFeature2PowerOff = 1u << 0,     // POWER_OFF (§14.2)
+  kFeature2DrawnLyrics = 1u << 1,  // LINE_ART_* (§14.3)
 };
 
 const char* toString(PlayState s);
@@ -281,6 +290,74 @@ struct LyricsMoodsFrame {
 bool parseCoverColors(const uint8_t* frame, size_t len, CoverColorsFrame& out);
 // Fails unless all `count` moods are present.
 bool parseLyricsMoods(const uint8_t* frame, size_t len, LyricsMoodsFrame& out);
+// ---------------------------------------------------------------------------
+// v1.6 §14.3 drawn lyrics: the phone draws each lyric line's words as small pictures
+// ---------------------------------------------------------------------------
+constexpr size_t kLineArtMaxWords = 24;
+constexpr size_t kLineArtSlots = 3;  // line i lives in slot i % 3
+constexpr uint16_t kLineArtMaxWordH = 160;
+struct LineArtWord {
+  int16_t x = 0, y = 0;  // top-left on the screen the line was laid out for
+  uint16_t w = 0, h = 0;
+  uint16_t at = 0;  // sung at this 1/1000 of the line
+};
+struct LineArtBeginFrame {
+  uint32_t trackId = 0;
+  uint16_t index = 0;
+  uint32_t textCrc = 0;  // CRC-32 of the line's text as sent in LYRICS_LINES
+  uint16_t width = 0, height = 0;  // the screen it was laid out for
+  uint8_t bpp = 0;  // 4 or 2
+  uint32_t size = 0;
+  uint8_t wordCount = 0;
+  LineArtWord words[kLineArtMaxWords];
+};
+struct LineArtDataFrame {
+  uint32_t trackId = 0;
+  uint16_t index = 0;
+  uint32_t offset = 0;
+  const uint8_t* data = nullptr;  // inside the frame
+  size_t length = 0;
+};
+// Fails for a wrong type, a short frame, 0 or more than 24 words, or words missing.
+bool parseLineArtBegin(const uint8_t* frame, size_t len, LineArtBeginFrame& out);
+bool parseLineArtData(const uint8_t* frame, size_t len, LineArtDataFrame& out);
+// Bytes of one word's picture (rows padded to a whole byte).
+uint32_t lineArtWordBytes(uint16_t w, uint16_t h, uint8_t bpp);
+bool parsePowerOff(const uint8_t* frame, size_t len);
+
+// The three slots of drawn lyric lines, in a buffer the owner lends (it can be taken back at any
+// time, e.g. when the screen needs it for something else). Not thread-safe: the owner locks.
+class LineArtStore {
+ public:
+  struct Slot {
+    LineArtBeginFrame head;
+    uint32_t received = 0;
+    bool used = false;  // a line was started here (and passed the checks)
+    bool complete() const { return used && received == head.size; }
+  };
+  // slotBytes: the data capacity of each slot (INFO lineArtBytes).
+  void configure(uint16_t slotBytes) { slotBytes_ = slotBytes; }
+  uint16_t slotBytes() const { return slotBytes_; }
+  // Lends `n` bytes (at least 3 x slotBytes for the store to work; less = nothing is kept).
+  // nullptr takes it back. Either way the slots are emptied.
+  void setMemory(uint8_t* p, size_t n);
+  bool hasMemory() const { return mem_ != nullptr; }
+  void clear();
+  bool begin(const LineArtBeginFrame& b);  // false: refused (the slot is emptied anyway)
+  bool add(const LineArtDataFrame& d);     // false: not this slot's line, or out of order (emptied)
+  // The complete line `index` if it matches; its words' pictures follow each other at *data.
+  const Slot* find(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width, uint16_t height,
+                   const uint8_t** data) const;
+  uint32_t version() const { return version_; }  // +1 whenever a line completes or slots empty
+
+ private:
+  uint8_t* slotData(size_t s) const { return mem_ + s * slotBytes_; }
+  uint8_t* mem_ = nullptr;
+  uint16_t slotBytes_ = 0;
+  Slot slots_[kLineArtSlots];
+  uint32_t version_ = 0;
+};
+
 // Iterates the lines of a parsed LYRICS_LINES frame: start with pos = 0. `text` is NOT
 // NUL-terminated (textLen bytes).
 bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen);
@@ -447,7 +524,7 @@ class LyricsStore {
 constexpr size_t kCommandFrameSize = 6;
 constexpr size_t kArtStatusFrameSize = 6;
 constexpr size_t kSyncRequestFrameSize = 1;
-constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2 + 1 + kMaxBuildIdBytes;
+constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2 + 1 + kMaxBuildIdBytes + 7;
 
 size_t encodeCommand(uint8_t* out, size_t cap, Command cmd, int32_t arg = 0);
 size_t encodeArtStatus(uint8_t* out, size_t cap, uint32_t artId, ArtStatus status);
@@ -466,6 +543,10 @@ struct DeviceInfo {
   // v1.2: appended after maxLyricsBytes (which is then always sent) when not empty (§10.1);
   // cut to 63 bytes on a code point.
   const char* buildId = nullptr;
+  // v1.6 §14.1: appended after buildId (then always sent, maybe "") when features2 != 0.
+  uint8_t features2 = 0;      // Feature2Bits
+  uint16_t lineArtBytes = 0;  // each line slot's size (drawn lyrics)
+  uint16_t screenWidth = 0, screenHeight = 0;  // the panel in rotation 0
 };
 size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info);
 
@@ -584,6 +665,10 @@ class ReceiverListener {
   // v1.5 §13: the cover's colours, and feelings for some lyric lines.
   virtual void onCoverColors(const CoverColorsFrame&) {}
   virtual void onLyricsMoods(const LyricsMoodsFrame&) {}
+  // v1.6 §14: switch off; one drawn lyric line starts / continues.
+  virtual void onPowerOff() {}
+  virtual void onLineArtBegin(const LineArtBeginFrame&) {}
+  virtual void onLineArtData(const LineArtDataFrame&) {}
   // v1.2 §10.
   virtual void onUpdateMode(const UpdateModeFrame&) {}
 

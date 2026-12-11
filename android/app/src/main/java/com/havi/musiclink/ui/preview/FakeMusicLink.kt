@@ -176,6 +176,8 @@ class FakeMusicLink(
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = true
 
+    override fun turnOffDisplay() = Unit
+
     override fun deleteShow(showId: String) {
         showsState.update { s ->
             s?.copy(items = s.items.filterNot { it.id == showId }, screensaver = if (s.screensaver == showId) "" else s.screensaver)

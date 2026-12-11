@@ -5,10 +5,11 @@ package com.havi.musiclink.core.protocol
  * coroutine context.
  *
  * Instead of a FIFO it keeps one slot per kind of message, which gives the spec's rules for free:
- * - **priority**: HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, show settings (SHOW_DELETE,
- *   SET_SCREENSAVER), ART_CLEAR, then lyrics and artwork: a transfer that hasn't started goes first (§9.3
- *   "TRACK, PLAYBACK, artwork, then lyrics"), but once its ART_BEGIN is out, lyrics frames overtake its
- *   chunks (control > lyrics > art); a show transfer (§11) only gets the link when nothing else wants it;
+ * - **priority**: HELLO, UPDATE_MODE, POWER_OFF, SESSION_CLEAR, TRACK, PLAYBACK, SET_DISPLAY, show settings
+ *   (SHOW_DELETE, SET_SCREENSAVER), ART_CLEAR, then lyrics and artwork: a transfer that hasn't started goes first
+ *   (§9.3 "TRACK, PLAYBACK, artwork, then lyrics"), but once its ART_BEGIN is out, lyrics frames overtake its
+ *   chunks (control > lyrics > art); drawn lyric lines (§14) go after the lyrics and before any artwork, since a
+ *   line is due when it starts; a show transfer (§11) only gets the link when nothing else wants it;
  * - **coalescing**: only the newest pending TRACK, PLAYBACK and SET_DISPLAY exist, and only one
  *   track's lyrics;
  * - **supersession**: a new artwork job drops the unsent remainder of the old one.
@@ -20,14 +21,15 @@ class LinkScheduler(
     private val playbackFrame: () -> ByteArray?,
 ) {
     enum class Kind {
-        HELLO, UPDATE_MODE, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, COLORS, SET_DISPLAY, SHOW_CONTROL, ART_CLEAR, ART_BEGIN,
-        ART_CHUNK, ART_END, LYRICS, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
+        HELLO, UPDATE_MODE, POWER_OFF, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, COLORS, SET_DISPLAY, SHOW_CONTROL,
+        ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS, LINE_ART, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
     }
 
     class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null, val show: ShowTransfer? = null)
 
     private var hello: ByteArray? = null
     private var updateMode: ByteArray? = null
+    private var powerOff: ByteArray? = null
     private var sessionClear: ByteArray? = null
     private var track: ByteArray? = null
     private var playbackPending = false
@@ -37,6 +39,7 @@ class LinkScheduler(
     private var transfer: ArtTransfer? = null
     private var setDisplay: ByteArray? = null
     private val lyrics = ArrayDeque<ByteArray>()
+    private val lineArt = ArrayDeque<ByteArray>()
     private val showControl = ArrayDeque<ByteArray>()
     private var show: ShowTransfer? = null
 
@@ -47,10 +50,10 @@ class LinkScheduler(
     val activeShow: ShowTransfer? get() = show
 
     val isIdle: Boolean
-        get() = hello == null && updateMode == null && sessionClear == null && track == null && !playbackPending &&
-            tempo == null && colors == null &&
-            artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && showControl.isEmpty() &&
-            show == null
+        get() = hello == null && updateMode == null && powerOff == null && sessionClear == null && track == null &&
+            !playbackPending && tempo == null && colors == null &&
+            artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && lineArt.isEmpty() &&
+            showControl.isEmpty() && show == null
 
     /** SHOW_DELETE / SET_SCREENSAVER, in order (small; they are never coalesced). */
     fun queueShowControl(frame: ByteArray) {
@@ -75,6 +78,21 @@ class LinkScheduler(
     /** §10: UPDATE_MODE goes out right after any HELLO (the newest one if asked twice). */
     fun queueUpdateMode(frame: ByteArray) {
         updateMode = frame
+    }
+
+    /** §14.2: POWER_OFF, right after any HELLO / UPDATE_MODE. */
+    fun queuePowerOff(frame: ByteArray) {
+        powerOff = frame
+    }
+
+    /** §14.3: one drawn line (LINE_ART_BEGIN + its LINE_ART_DATA), after the lines already queued. */
+    fun queueLineArt(frames: List<ByteArray>) {
+        lineArt.addAll(frames)
+    }
+
+    /** Drops the drawn lines not sent yet (the device's slots are being reset). */
+    fun cancelLineArt() {
+        lineArt.clear()
     }
 
     /** Replaces any pending TRACK; a pending SESSION_CLEAR is obsolete once a track exists. */
@@ -106,6 +124,7 @@ class LinkScheduler(
         colors = null
         cancelArt()
         cancelLyrics()
+        cancelLineArt()
     }
 
     /** Replaces any pending SET_DISPLAY (only the newest settings matter). */
@@ -144,6 +163,7 @@ class LinkScheduler(
     fun clear() {
         hello = null
         updateMode = null
+        powerOff = null
         sessionClear = null
         track = null
         playbackPending = false
@@ -153,6 +173,7 @@ class LinkScheduler(
         transfer = null
         setDisplay = null
         lyrics.clear()
+        lineArt.clear()
         showControl.clear()
         show = null
     }
@@ -165,6 +186,10 @@ class LinkScheduler(
         updateMode?.let {
             updateMode = null
             return Outgoing(Kind.UPDATE_MODE, it)
+        }
+        powerOff?.let {
+            powerOff = null
+            return Outgoing(Kind.POWER_OFF, it)
         }
         sessionClear?.let {
             sessionClear = null
@@ -199,6 +224,7 @@ class LinkScheduler(
         if (lyrics.isNotEmpty() && (pendingTransfer == null || pendingTransfer.isStarted)) {
             return Outgoing(Kind.LYRICS, lyrics.removeFirst())
         }
+        lineArt.removeFirstOrNull()?.let { return Outgoing(Kind.LINE_ART, it) }
         transfer?.let { current ->
             val outgoing = current.nextFrame()
             if (current.isComplete) transfer = null

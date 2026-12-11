@@ -4,7 +4,7 @@
 #
 #   bash tools/interop/run.sh               # build + run everything; exit != 0 on any failure
 #   bash tools/interop/run.sh --fetch       # same, with the pinned kotlinc + coroutines (downloaded into build/deps once)
-#   bash tools/interop/run.sh raw|engine|d2p|v11|v12  # only one part of the Kotlin side (check.py still runs)
+#   bash tools/interop/run.sh raw|engine|d2p|v11|v12|v16  # only one part of the Kotlin side (check.py still runs)
 #
 # Needs: g++ (or $CXX), python3, curl + unzip (for --fetch), a JDK (17+), kotlinc (2.x) and the
 # kotlinx-coroutines-core-jvm and kotlinx-coroutines-test-jvm jars. See README.md for how they are found;
@@ -27,8 +27,8 @@ PART=""
 for a in "$@"; do
   case "$a" in
     --fetch) FETCH=1 ;;
-    raw|engine|d2p|v11|v12) PART="$a" ;;
-    *) echo "usage: $0 [--fetch] [raw|engine|d2p|v11|v12]" >&2; exit 2 ;;
+    raw|engine|d2p|v11|v12|v16) PART="$a" ;;
+    *) echo "usage: $0 [--fetch] [raw|engine|d2p|v11|v12|v16]" >&2; exit 2 ;;
   esac
 done
 
@@ -123,6 +123,7 @@ KT_SOURCES=(
   "$APP/model/DeviceInfo.kt" "$APP/model/Models.kt" "$APP/model/Library.kt"
   "$APP/CoreLog.kt"
   "$APP/link/LinkEngine.kt"
+  "$APP/lyrics/LineArtLayout.kt"
   "$GEN/LinkTransport.kt" "$GEN/ArtworkEncoder.kt"
   "$HERE"/kotlin/src/*.kt
 )

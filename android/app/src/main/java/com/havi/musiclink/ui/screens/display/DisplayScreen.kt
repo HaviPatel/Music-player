@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -30,9 +33,12 @@ import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.ui.LocalMusicLink
 import com.havi.musiclink.ui.components.ActionRow
+import com.havi.musiclink.ui.components.AlertAction
+import com.havi.musiclink.ui.components.AlertActionStyle
 import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.CheckmarkRow
 import com.havi.musiclink.ui.components.GroupedSection
+import com.havi.musiclink.ui.components.IOSAlertDialog
 import com.havi.musiclink.ui.components.IOSSegmentedControl
 import com.havi.musiclink.ui.components.IOSSlider
 import com.havi.musiclink.ui.components.LargeTitleScaffold
@@ -78,6 +84,9 @@ fun DisplayScreen(
     }
 
     val connected = connection as? ConnectionState.Connected
+    // §14.2: only firmware that can switch itself off gets the button.
+    val canTurnOff = connected?.info?.supportsPowerOff == true
+    var confirmOff by remember { mutableStateOf(false) }
     val unavailableNote = when {
         enabled -> null
         connected != null && !connected.info.supportsDisplaySettings ->
@@ -289,7 +298,33 @@ fun DisplayScreen(
                 )
             }
         }
+        if (canTurnOff) {
+            item(key = "power") {
+                GroupedSection(footer = stringResource(R.string.display_turn_off_footer)) {
+                    ActionRow(
+                        title = stringResource(R.string.display_turn_off),
+                        color = colors.systemRed,
+                        onClick = { confirmOff = true },
+                    )
+                }
+            }
+        }
     }
+
+    IOSAlertDialog(
+        visible = confirmOff && canTurnOff,
+        title = stringResource(R.string.display_turn_off_title),
+        message = stringResource(R.string.display_turn_off_message),
+        onDismissRequest = { confirmOff = false },
+        actions = listOf(
+            AlertAction(stringResource(R.string.common_cancel), AlertActionStyle.Cancel) { confirmOff = false },
+            AlertAction(stringResource(R.string.display_turn_off_confirm), AlertActionStyle.Destructive) {
+                confirmOff = false
+                haptics.success()
+                musicLink.turnOffDisplay()
+            },
+        ),
+    )
 }
 
 /**

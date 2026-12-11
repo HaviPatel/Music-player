@@ -60,6 +60,21 @@ struct LyricsSource {
   virtual bool line(int index, char* buf, size_t cap) const = 0;
   // Start of line `index` in ms (0xFFFFFFFF for unsynced lyrics).
   virtual uint32_t startMs(int index) const = 0;
+  // v1.6 drawn lyrics (optional). Memory the UI lends while the full-screen lyrics show, for the
+  // phone's pictures of the lines; nullptr takes it back (the pictures are dropped).
+  virtual void lendArtMemory(uint8_t* p, size_t n) {
+    (void)p;
+    (void)n;
+  }
+  // The phone's picture of line `index` (whose text has CRC-32 textCrc) drawn for a width x height
+  // screen, if it has fully arrived. pixels: the words' pictures one after the other.
+  virtual bool lineArt(uint32_t trackId, int index, uint32_t textCrc, int width, int height, MusicLinkLineArt& out,
+                       const uint8_t*& pixels) const {
+    (void)trackId, (void)index, (void)textCrc, (void)width, (void)height, (void)out, (void)pixels;
+    return false;
+  }
+  // Changes whenever a picture arrives or the pictures are dropped.
+  virtual uint32_t lineArtVersion() const { return 0; }
 };
 }  // namespace nptui
 
@@ -107,6 +122,7 @@ class NowPlayingUI {
     buildLut();
     setTheme(nptui::kNeutral, false);
     shownScale_ = kPausedScale;
+    lyArtLend();
     return static_cast<uint16_t>(artSize_);
   }
 
@@ -132,18 +148,26 @@ class NowPlayingUI {
     computeLayout();
     lyColBuild();  // (the lyrics gradient spans the new height)
     applySprites();
+    lyArtLend();  // (full-screen lyrics: the paused-cover copy holds the phone's line pictures)
     setTheme(themeBase_, themeFromArt_);  // per-row colours for the new height
     lyInvalidate();
     redraw();
   }
   uint8_t rotation() const { return rotation_; }
+  // The size the UI draws at (the panel, capped), now and at rotation 0 (v1.6 INFO screen size).
+  int width() const { return W_; }
+  int height() const { return H_; }
+  int width0() const { return (rotation_ & 1) ? H_ : W_; }
+  int height0() const { return (rotation_ & 1) ? W_ : H_; }
   uint8_t mode() const { return mode_; }
   uint8_t flags() const { return flags_; }
 
   // v1.1 lyrics: where to read them, and "they changed" (from MusicLink's lyrics callbacks).
   void setLyricsSource(nptui::LyricsSource* src) {
+    lyArtReclaim();
     lySrc_ = src;
     lyInvalidate();
+    lyArtLend();
   }
   void lyricsChanged() {
     lyInvalidate();
@@ -164,12 +188,20 @@ class NowPlayingUI {
   bool decoderOk() const { return jpeg_ != nullptr && band_ != nullptr; }
   bool coverCopyOk() const { return copy_ != nullptr; }
   // Bytes this UI holds on the heap besides the text sprites (for the [mem] log).
-  uint32_t coverCopyBytes() const { return copy_ ? copyBytes() : 0; }
+  uint32_t coverCopyBytes() const { return copy_ || copyArt_ ? copyBytes() : 0; }
+  // v1.6: bytes for each of the phone's three line pictures (INFO lineArtBytes): a third of the
+  // paused-cover copy, which holds them while the full-screen lyrics show. 0 = no copy.
+  uint16_t lineArtSlotBytes() const {
+    if (copy_ == nullptr && copyArt_ == nullptr) return 0;
+    const uint32_t b = copyBytes() / musiclink::kLineArtSlots;
+    return static_cast<uint16_t>(b > 0xFFFFu ? 0xFFFFu : b);
+  }
   uint32_t decoderBytes() const {
     return (jpeg_ ? static_cast<uint32_t>(sizeof(JPEGDEC)) : 0) + (band_ ? bandBytes() : 0);
   }
   // Gives the paused-size copy back to the heap (animation then decodes every frame).
   void releaseCoverCopy() {
+    lyArtReclaim();
     free(copy_);
     copy_ = nullptr;
     copyValid_ = false;
@@ -186,6 +218,7 @@ class NowPlayingUI {
   LentMemory lendMemory() {
     LentMemory l;
     if (lent_ || !showMode_) return l;
+    lyArtReclaim();
     lent_ = true;
     int k = 0;
     if (jpeg_ != nullptr) {
@@ -220,6 +253,7 @@ class NowPlayingUI {
     copyLent_ = nullptr;
     copyValid_ = false;
     if (artValid_) setTheme(dominantColor(), true);  // (a cover that came while it was lent)
+    lyArtLend();
   }
   bool memoryLent() const { return lent_; }
 
@@ -1957,10 +1991,11 @@ class NowPlayingUI {
   static constexpr int kKMaxDraw = 2 * kKMaxWords + 3;
   static constexpr uint32_t kKPopMs = 180, kKStaggerMs = 40, kKOutMs = 320, kKFrameMs = 30;
 
+  static constexpr uint8_t kArtFont = 7;  // KDraw::font of a word drawn from the phone's picture
   struct KWord {
     uint8_t start, len;  // in KBlock::text
     uint8_t font;        // 0 Bold48, 1 Bold36, 2 Bold28, 3 SemiBold20
-    int16_t x, y, w;     // top-left (screen) and width
+    int16_t x, y, w, h;  // top-left (screen), width and height
     uint16_t at;         // when it is sung, in 1/1000 of the line
   };
   struct KBlock {
@@ -1972,6 +2007,11 @@ class NowPlayingUI {
     uint32_t t0 = 0, t1 = 0;  // line start / next line start (ms)
     int16_t cx = 0, cy = 0;   // block centre
     uint8_t greyAtEnd[kKMaxWords] = {};
+    // v1.6: the phone's picture of the line (nullptr = drawn here with our fonts). The words'
+    // alpha pictures (bpp 4 or 2) follow each other; artOff: where each word's starts.
+    const uint8_t* art = nullptr;
+    uint8_t bpp = 0;
+    uint32_t artOff[kKMaxWords] = {};
   };
   struct KDraw {
     int16_t x, y, w, h;
@@ -2072,6 +2112,91 @@ class NowPlayingUI {
   }
   int kRowH(int f) const { return kFh_[f] * (f == 3 ? 100 : 84) / 100; }  // tight poster leading
 
+  // v1.6 drawn lyrics: while the full-screen lyrics show, the paused-cover copy (only the cover
+  // view draws from it) is lent to the lyrics source for the phone's pictures of the lines.
+  void lyArtLend() {
+    const bool want = lyricsFull() && !lent_ && lySrc_ != nullptr;
+    if (!want) {
+      lyArtReclaim();
+    } else if (copyArt_ == nullptr && copy_ != nullptr) {
+      copyArt_ = copy_;
+      copy_ = nullptr;
+      copyValid_ = false;
+      artSrc_ = lySrc_;
+      artSrc_->lendArtMemory(reinterpret_cast<uint8_t*>(copyArt_), copyBytes());
+    }
+  }
+  void lyArtReclaim() {
+    if (copyArt_ == nullptr) return;
+    if (artSrc_ != nullptr) artSrc_->lendArtMemory(nullptr, 0);
+    artSrc_ = nullptr;
+    copy_ = copyArt_;
+    copyArt_ = nullptr;
+    copyValid_ = false;
+    kCur_.art = nullptr;  // (the pictures are gone: words fall back to our fonts)
+    kOld_.art = nullptr;
+    kOldActive_ = false;
+    kRelayout_ = true;
+  }
+
+  // Line `index` from the phone's picture, if it has arrived for this screen and this text.
+  const uint8_t* kArtFind(int index, const char* raw, MusicLinkLineArt& a) const {
+    if (copyArt_ == nullptr || index < 0 || raw[0] == '\0') return nullptr;
+    const uint8_t* px = nullptr;
+    const uint32_t crc = musiclink::crc32(raw, strlen(raw));
+    if (!lySrc_->lineArt(lySrc_->info().trackId, index, crc, W_, H_, a, px) || px == nullptr) return nullptr;
+    if (a.wordCount == 0 || a.wordCount > kKMaxWords || (a.bpp != 2 && a.bpp != 4)) return nullptr;
+    return px;
+  }
+  // Same, as a const lookup of the picture alone (nullptr: none).
+  const uint8_t* kArtNow(int index) const {
+    char raw[kLyTextCap];
+    MusicLinkLineArt a;
+    if (index < 0 || !lySrc_->line(index, raw, sizeof raw)) return nullptr;
+    return kArtFind(index, raw, a);
+  }
+  bool kArtLayout(KBlock& b, int index, const char* raw) {
+    MusicLinkLineArt a;
+    const uint8_t* px = kArtFind(index, raw, a);
+    if (px == nullptr) return false;
+    uint32_t off = 0;
+    for (int k = 0; k < a.wordCount; ++k) {
+      const musiclink::LineArtWord& s = a.words[k];
+      KWord& w = b.w[k];
+      w.start = 0;
+      w.len = 0;
+      w.font = kArtFont;
+      w.x = s.x;
+      w.y = s.y;
+      w.w = static_cast<int16_t>(s.w);
+      w.h = static_cast<int16_t>(s.h);
+      w.at = s.at > 1000 ? 1000 : s.at;
+      b.artOff[k] = off;
+      off += musiclink::lineArtWordBytes(s.w, s.h, a.bpp);
+    }
+    if (off > a.size) return false;
+    b.n = a.wordCount;
+    b.art = px;
+    b.bpp = a.bpp;
+    b.gap = false;
+    return true;
+  }
+  // A picture arrived or the pictures were dropped: switch the shown lines to what is there now.
+  void kArtCheck() {
+    if (kOldActive_ && kOld_.art != nullptr) {
+      if (kArtNow(kOld_.index) != kOld_.art) {
+        kOld_.art = nullptr;  // its slot got reused: let it go (it was fading out anyway)
+        kOldActive_ = false;
+        kFull_ = true;
+      }
+    }
+    if (kCur_.index < 0 || (kCur_.gap && kCur_.art == nullptr)) return;
+    if (kArtNow(kCur_.index) != kCur_.art) {
+      kLayout(kCur_, kCur_.index);  // (keeps the timing: the cascade carries on)
+      kFull_ = true;
+    }
+  }
+
   void kReset() {
     kCur_.index = -100;
     kOldActive_ = false;
@@ -2092,15 +2217,19 @@ class NowPlayingUI {
     b.index = index;
     b.n = 0;
     b.text[0] = '\0';
+    b.art = nullptr;
+    char raw[kLyTextCap];
+    raw[0] = '\0';
     if (index >= 0) {
-      char raw[kLyTextCap];
       if (lySrc_->line(index, raw, sizeof raw)) displayText(raw, b.text, sizeof b.text);
+      else raw[0] = '\0';
     }
     b.t0 = kStart(index);
     b.t1 = index + 1 < lyCount_ ? kStart(index + 1) : b.t0 + 4000u;
     if (b.t1 <= b.t0) b.t1 = b.t0 + 1500u;
     b.cx = static_cast<int16_t>(W_ / 2);
     b.cy = static_cast<int16_t>(H_ * 46 / 100);
+    if (b.text[0] != '\0' && kArtLayout(b, index, raw)) return;  // v1.6: the phone drew it
     // words
     const char* t = b.text;
     const int len = static_cast<int>(strlen(t));
@@ -2215,6 +2344,7 @@ class NowPlayingUI {
       const int yOff = f < 3 ? -(kFh_[f] - kRowH(f)) / 2 : 0;
       for (int k = rowFirst[r]; k < rowFirst[r + 1]; ++k) {
         b.w[k].font = static_cast<uint8_t>(f);
+        b.w[k].h = static_cast<int16_t>(kFh_[f]);
         b.w[k].x = static_cast<int16_t>(x);
         b.w[k].y = static_cast<int16_t>(y + yOff);
         x += b.w[k].w + space;
@@ -2239,6 +2369,21 @@ class NowPlayingUI {
           d = {static_cast<int16_t>(W_ / 2 - 30 + 30 * k - r), static_cast<int16_t>(kOld_.cy - r - 20.0f * p),
                static_cast<int16_t>(2 * r + 1), static_cast<int16_t>(2 * r + 1), 0,
                static_cast<uint8_t>(160.0f * (1.0f - p)), 3, static_cast<int8_t>(k), 0, 0};
+        }
+      } else if (kOld_.art != nullptr) {  // a drawn line: its pictures shrink smoothly
+        float p = static_cast<float>(since) / kKOutMs;
+        p = p * p * (3 - 2 * p);
+        const float sc = 1.0f - 0.3f * p;
+        for (int k = 0; k < kOld_.n; ++k) {
+          const KWord& w = kOld_.w[k];
+          const float ww = w.w * sc, hh = w.h * sc;
+          const float mx = kOld_.cx + (w.x + w.w / 2.0f - kOld_.cx) * sc;
+          const float my = kOld_.cy + (w.y + w.h / 2.0f - kOld_.cy) * sc - 46.0f * p;
+          KDraw& d = out[n++];
+          d = {static_cast<int16_t>(mx - ww / 2.0f), static_cast<int16_t>(my - hh / 2.0f),
+               static_cast<int16_t>(ww + 0.5f), static_cast<int16_t>(hh + 0.5f), kArtFont,
+               static_cast<uint8_t>(kOld_.greyAtEnd[k] * (1.0f - p)), 1, static_cast<int8_t>(k),
+               kOld_.greyAtEnd[k], static_cast<uint8_t>(255.0f * (1.0f - p))};
         }
       } else {
         float p = static_cast<float>(since) / kKOutMs;
@@ -2296,7 +2441,7 @@ class NowPlayingUI {
         grey = 72.0f + (target - 72.0f) * (k == sungLast ? s : 1.0f);
       }
       KDraw& d = out[n++];
-      d = {w.x, static_cast<int16_t>(w.y + dy), w.w, static_cast<int16_t>(kFh_[w.font]), w.font,
+      d = {w.x, static_cast<int16_t>(w.y + dy), w.w, w.h, w.font,
            static_cast<uint8_t>(grey * q), 0, static_cast<int8_t>(k), static_cast<uint8_t>(grey), static_cast<uint8_t>(255.0f * q)};
     }
     return n;
@@ -2318,6 +2463,13 @@ class NowPlayingUI {
         memset(buf, 0, static_cast<size_t>(lyBandW_) * lyBandH_ * 2);
       }
       lyBand_.setTextDatum(0);
+      for (int i = 0; i < n; ++i) {  // v1.6: words the phone drew
+        const KDraw& d = items[i];
+        if (d.font != kArtFont || d.block >= 2 || d.grey < 4 || d.y + d.h <= top || d.y >= top + lyBandH_) continue;
+        const KBlock& b = d.block == 0 ? kCur_ : kOld_;
+        if (b.art == nullptr) continue;
+        kBlitArt(buf, top, d, b, lyColOn_ ? lyColInk(d) : tft_.color565(d.grey, d.grey, d.grey));
+      }
       for (int f = 0; f < kKFonts; ++f) {
         for (int i = 0; i < n; ++i) {
           const KDraw& d = items[i];
@@ -2342,12 +2494,48 @@ class NowPlayingUI {
     tft_.endWrite();
   }
 
+  // One word's picture (alpha, b.bpp bits), scaled to d.w x d.h, in colour c over strip rows
+  // [top, top + lyBandH_) of buf (byte-swapped RGB565, as the sprite keeps it).
+  void kBlitArt(uint16_t* buf, int top, const KDraw& d, const KBlock& b, uint16_t c) const {
+    const KWord& w = b.w[d.word];
+    const int sw = w.w, sh = w.h, bpp = b.bpp;
+    if (sw <= 0 || sh <= 0 || d.w <= 0 || d.h <= 0) return;
+    const uint8_t* pic = b.art + b.artOff[d.word];
+    const int stride = (sw * bpp + 7) / 8, maxA = (1 << bpp) - 1;
+    const int cr = c >> 11, cg = (c >> 5) & 63, cb = c & 31;
+    const int y0 = d.y > top ? d.y : top;
+    const int y1 = d.y + d.h < top + lyBandH_ ? d.y + d.h : top + lyBandH_;
+    const int x0 = d.x > 0 ? d.x : 0;
+    const int x1 = d.x + d.w < lyBandW_ ? d.x + d.w : lyBandW_;
+    for (int y = y0; y < y1; ++y) {
+      const uint8_t* row = pic + static_cast<size_t>((y - d.y) * sh / d.h) * stride;
+      uint16_t* out = buf + static_cast<size_t>(y - top) * lyBandW_;
+      for (int x = x0; x < x1; ++x) {
+        const int bit = (x - d.x) * sw / d.w * bpp;
+        const int v = (row[bit >> 3] >> (8 - bpp - (bit & 7))) & maxA;
+        if (v == 0) continue;
+        const int a = v * 256 / maxA;
+        const uint16_t p = static_cast<uint16_t>((out[x] >> 8) | (out[x] << 8));
+        const int r = (p >> 11) + ((cr - (p >> 11)) * a >> 8);
+        const int g = ((p >> 5) & 63) + ((cg - ((p >> 5) & 63)) * a >> 8);
+        const int bl = (p & 31) + ((cb - (p & 31)) * a >> 8);
+        const uint16_t q = static_cast<uint16_t>(r << 11 | g << 5 | bl);
+        out[x] = static_cast<uint16_t>((q >> 8) | (q << 8));
+      }
+    }
+  }
+
   static bool kSame(const KDraw& a, const KDraw& b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.font == b.font && a.grey == b.grey;
   }
 
   void kUpdate(uint32_t now, uint32_t pos) {
     if (lyBandW_ == 0 || lySrc_ == nullptr) return;
+    const uint32_t av = lySrc_->lineArtVersion();
+    if (av != kArtVersion_) {
+      kArtVersion_ = av;
+      if (kCur_.index != -100) kArtCheck();
+    }
     const MusicLinkLyricsInfo li = lySrc_->info();
     if (li.version != lyVersion_ || kRelayout_) {
       const bool had = lyCount_ > 0;
@@ -2610,6 +2798,7 @@ class NowPlayingUI {
   KDraw kPrev_[kKMaxDraw] = {};
   int kPrevN_ = 0;
   uint32_t kChangeAt_ = 0, kLastFrame_ = 0;
+  uint32_t kArtVersion_ = 0;  // lineArtVersion() last looked at (v1.6)
   bool kOldActive_ = false, kFull_ = true, kRelayout_ = false;
   int kFh_[kKFonts] = {59, 44, 36, 26};
   bool fontsLoaded_ = false;
@@ -2658,6 +2847,8 @@ class NowPlayingUI {
   void* jpegMem_ = nullptr;      // the decoder's memory (jpeg_ lives in it unless lent)
   uint8_t* bandLent_ = nullptr;  // band_ / copy_ while lent (lendMemory .. returnMemory)
   uint16_t* copyLent_ = nullptr;
+  uint16_t* copyArt_ = nullptr;                 // copy_ while it holds the line pictures (v1.6)
+  nptui::LyricsSource* artSrc_ = nullptr;       // who has it
   bool lent_ = false;
   // v1.5 cover colours for the lyrics
   bool lyColOn_ = false;

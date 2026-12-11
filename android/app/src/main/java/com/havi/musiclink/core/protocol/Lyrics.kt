@@ -79,6 +79,10 @@ object LyricsFrames {
         return frames
     }
 
+    /** The texts of the lines [build] sends, as the device keeps them (cut to 120 bytes, the ones that fit). */
+    fun sentLines(lyrics: TrackLyrics, maxLyricsBytes: Int): List<String> =
+        fit(lyrics.lines, maxLyricsBytes).map { LineArtFrames.sentText(it.first.text) }
+
     /** Lines to send with their encoded text sizes. */
     private fun fit(lines: List<LyricLine>, maxLyricsBytes: Int): List<Pair<LyricLine, Int>> {
         val out = ArrayList<Pair<LyricLine, Int>>()

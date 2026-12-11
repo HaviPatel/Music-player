@@ -346,6 +346,17 @@ struct Recorder : ReceiverListener {
     moods.assign(m.moods, m.moods + m.count);
     events.push_back("lyrics_moods");
   }
+  void onPowerOff() override { events.push_back("power_off"); }
+  LineArtBeginFrame lineArt;
+  size_t lineArtBytes = 0;
+  void onLineArtBegin(const LineArtBeginFrame& f) override {
+    lineArt = f;
+    events.push_back("line_art_begin");
+  }
+  void onLineArtData(const LineArtDataFrame& d) override {
+    lineArtBytes += d.length;
+    events.push_back("line_art_data");
+  }
 };
 
 static void feedFrames(Receiver& rx, const std::vector<Bytes>& frames) {
@@ -1388,7 +1399,7 @@ TEST(v12_info_with_build_id) {
   info.firmwareName = longName.c_str();
   info.buildId = longBuild.c_str();
   n = encodeInfo(buf, sizeof buf, info);
-  CHECK_EQ(n, kMaxInfoSize);
+  CHECK_EQ(n, kMaxInfoSize - 7);  // (+7 with the v1.6 fields)
   CHECK_EQ(buf[12 + 1 + kMaxStringBytes + 2], kMaxBuildIdBytes);
 }
 
@@ -2150,6 +2161,146 @@ TEST(v15_cover_colors_and_lyric_moods) {
   uint8_t ib[kMaxInfoSize];
   const size_t in = encodeInfo(ib, sizeof ib, info);
   CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v15"));
+}
+
+TEST(v16_power_off_and_line_art_frames) {
+  const uint32_t tid = VU32("track_id.id");
+  CHECK(parsePowerOff(frameVec("power_off").data(), 1));
+  CHECK(!parsePowerOff(frameVec("tempo").data(), frameVec("tempo").size()));
+
+  const Bytes bf = frameVec("line_art_begin");
+  LineArtBeginFrame b;
+  CHECK(parseLineArtBegin(bf.data(), bf.size(), b));
+  CHECK_EQ(b.trackId, tid);
+  CHECK_EQ(b.index, 2u);
+  const char* text = "Caf\xC3\xA9 \xE2\x98\x95 \xE6\x97\xA5\xE6\x9C\xAC";
+  CHECK_EQ(b.textCrc, crc32(text, strlen(text)));
+  CHECK_EQ(b.width, 240u);
+  CHECK_EQ(b.height, 320u);
+  CHECK_EQ(b.bpp, 4u);
+  CHECK_EQ(b.size, 6u);
+  CHECK_EQ(b.wordCount, 2u);
+  CHECK_EQ(b.words[0].x, 14);
+  CHECK_EQ(b.words[0].w, 3u);
+  CHECK_EQ(b.words[1].x, -2);  // (may start off screen)
+  CHECK_EQ(b.words[1].y, 160);
+  CHECK_EQ(b.words[1].at, 450u);
+  CHECK(!parseLineArtBegin(bf.data(), bf.size() - 1, b));  // a word cut short
+  CHECK_EQ(lineArtWordBytes(3, 2, 4), 4u);
+  CHECK_EQ(lineArtWordBytes(2, 2, 4), 2u);
+  CHECK_EQ(lineArtWordBytes(5, 3, 2), 6u);
+
+  const Bytes df = frameVec("line_art_data");
+  LineArtDataFrame d;
+  CHECK(parseLineArtData(df.data(), df.size(), d));
+  CHECK_EQ(d.index, 2u);
+  CHECK_EQ(d.offset, 0u);
+  CHECK_EQ(d.length, 6u);
+  CHECK_EQ(d.data[0], 0x0Fu);
+
+  Recorder rec;
+  Receiver rx(rec);
+  feedFrames(rx, {frameVec("power_off"), bf, df});
+  CHECK(rec.events == std::vector<std::string>({"power_off", "line_art_begin", "line_art_data"}));
+  CHECK_EQ(rec.lineArtBytes, 6u);
+  CHECK_EQ(rx.stats().malformedFrames, 0u);
+
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics | kFeatureUpdateMode |
+                  kFeatureShows | kFeatureEyes | kFeatureColors;
+  info.firmwareName = "MusicLink C3 1.6";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.6.0+3f2a1b0";
+  info.features2 = kFeature2PowerOff | kFeature2DrawnLyrics;
+  info.lineArtBytes = 16384;
+  info.screenWidth = 240;
+  info.screenHeight = 320;
+  uint8_t ib[kMaxInfoSize];
+  const size_t in = encodeInfo(ib, sizeof ib, info);
+  CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v16"));
+  CHECK_EQ(encodeInfo(ib, in - 1, info), 0u);
+  // the largest INFO still fits
+  const std::string longName(300, 'n'), longBuild(100, 'b');
+  info.firmwareName = longName.c_str();
+  info.buildId = longBuild.c_str();
+  CHECK_EQ(encodeInfo(ib, sizeof ib, info), kMaxInfoSize);
+  // no buildId: an empty one is sent in front of the v1.6 fields
+  info.firmwareName = "x";
+  info.buildId = nullptr;
+  const size_t n2 = encodeInfo(ib, sizeof ib, info);
+  CHECK_EQ(n2, 12u + 2u + 2u + 1u + 7u);
+  CHECK_EQ(ib[16], 0u);
+  CHECK_EQ(ib[17], 3u);
+}
+
+TEST(v16_line_art_store) {
+  LineArtStore st;
+  st.configure(8);
+  std::vector<uint8_t> mem(24);
+  const Bytes bf = frameVec("line_art_begin"), df = frameVec("line_art_data");
+  LineArtBeginFrame b;
+  LineArtDataFrame d;
+  CHECK(parseLineArtBegin(bf.data(), bf.size(), b));
+  CHECK(parseLineArtData(df.data(), df.size(), d));
+  CHECK(!st.begin(b));  // no memory lent yet
+  st.setMemory(mem.data(), 23);  // too little for three slots
+  CHECK(!st.hasMemory());
+  st.setMemory(mem.data(), mem.size());
+  CHECK(st.hasMemory());
+  CHECK(st.begin(b));
+  const uint8_t* px = nullptr;
+  CHECK(st.find(b.trackId, 2, b.textCrc, 240, 320, &px) == nullptr);  // not complete yet
+  LineArtDataFrame half = d;
+  half.length = 4;
+  CHECK(st.add(half));
+  LineArtDataFrame rest = d;
+  rest.offset = 4;
+  rest.data = d.data + 4;
+  rest.length = 2;
+  const uint32_t v = st.version();
+  CHECK(st.add(rest));
+  CHECK(st.version() != v);
+  const LineArtStore::Slot* s = st.find(b.trackId, 2, b.textCrc, 240, 320, &px);
+  CHECK(s != nullptr);
+  CHECK(px == mem.data() + 2 * 8);  // slot 2 % 3
+  CHECK(Bytes(px, px + 6) == Bytes({0x0F, 0x80, 0xFF, 0xF0, 0x7F, 0xF7}));
+  CHECK(!st.add(rest));  // already complete
+  // any mismatch: drawn by the device itself
+  CHECK(st.find(b.trackId + 1, 2, b.textCrc, 240, 320, &px) == nullptr);
+  CHECK(st.find(b.trackId, 5, b.textCrc, 240, 320, &px) == nullptr);  // (same slot, other line)
+  CHECK(st.find(b.trackId, 2, b.textCrc ^ 1, 240, 320, &px) == nullptr);  // the text changed
+  CHECK(st.find(b.trackId, 2, b.textCrc, 320, 240, &px) == nullptr);      // rotated since
+  // out-of-order data empties the slot
+  CHECK(st.begin(b));
+  CHECK(!st.add(rest));
+  CHECK(!st.add(half));
+  CHECK(st.find(b.trackId, 2, b.textCrc, 240, 320, &px) == nullptr);
+  // refused lines: too big, a bad size total, a bad depth, an empty word
+  LineArtBeginFrame big = b;
+  big.words[0].w = 9;  // 9x2 @4 bpp = 10 bytes + 2 = 12 > 8
+  big.size = 12;
+  CHECK(!st.begin(big));
+  LineArtBeginFrame wrong = b;
+  wrong.size = 5;
+  CHECK(!st.begin(wrong));
+  LineArtBeginFrame depth = b;
+  depth.bpp = 8;
+  CHECK(!st.begin(depth));
+  LineArtBeginFrame empty = b;
+  empty.words[1].h = 0;
+  CHECK(!st.begin(empty));
+  // 2 bpp works; taking the memory back empties everything
+  LineArtBeginFrame two = b;
+  two.bpp = 2;
+  two.size = 2 + 2;  // 3x2 -> 1 byte a row, 2x2 -> 1 byte a row
+  CHECK(st.begin(two));
+  st.setMemory(nullptr, 0);
+  CHECK(!st.hasMemory());
+  CHECK(st.find(b.trackId, 2, b.textCrc, 240, 320, &px) == nullptr);
 }
 
 int main() {

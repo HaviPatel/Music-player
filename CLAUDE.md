@@ -226,6 +226,23 @@ Follows `MusicLinkFacade.display`; any mode change slides the lens with the rend
 as ~30 fps partial updates at 0.75 scale, then one full update. Taps go through
 WidgetActionReceiver → `updateDisplay`; while disconnected the buttons open the app.
 
+**Lyrics ahead, drawn lyrics, switch off (Dec 10, v1.6, NowPlayingC3 1.6.0):** the user picked
+ideas 1 and 4 and asked for an app "turn off" (only off: waking stays on BOOT).
+- Lyrics ahead (app only): `core/media/UpNext.kt` reads the player's queue; LyricsService looks up
+  and AI-improves the next song while the current one plays (cache only, nothing sent early).
+- Drawn lyrics (PROTOCOL.md §14.3): full 240x320 RGB565 frames (150 KB) don't fit BLE or the C3's
+  RAM, so the phone draws each word of the current and next line as a 4-bit (else 2-bit) alpha
+  picture (`core/art/LyricLinePainter.kt`, layout `core/lyrics/LineArtLayout.kt` = firmware
+  kLayout), LINE_ART_BEGIN 0x54 + LINE_ART_DATA 0x55, only in LYRICS mode and 600 ms after a
+  mode/lyrics/rotation change. Device: `LineArtStore` (3 slots, line i in slot i%3) in the UI's
+  paused-cover copy, lent while full-screen lyrics show (`lyArtLend/lyArtReclaim`); NowPlayingUI
+  only moves, fades and tints the pictures, and falls back to its own fonts when one is missing.
+- Switch off (§14.2): POWER_OFF 0x41 → `NowPlayingApp::powerOff()` (same path as holding BOOT);
+  app Display tab ▸ Turn Off Display (with a confirm), shown when INFO features2 bit0 is set.
+- INFO v1.6: features2, lineArtBytes, screenWidth/Height after buildId (sent when any is set).
+- Tests: firmware host `v16_*`, interop `run.sh v16`, app ProtocolV16Test / LineArtLayoutTest.
+  Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
