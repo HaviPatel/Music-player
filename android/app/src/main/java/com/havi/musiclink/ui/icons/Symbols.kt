@@ -203,16 +203,6 @@ object Symbols {
         }
     }
 
-    /** `xmark` */
-    val Xmark: ImageVector by lazy {
-        symbol("xmark") {
-            stroke(
-                "M6,6 L18,18 M18,6 L6,18",
-                width = 2.3f,
-            )
-        }
-    }
-
     /** `bluetooth` */
     val Bluetooth: ImageVector by lazy {
         symbol("bluetooth") {
@@ -271,20 +261,6 @@ object Symbols {
             fill(
                 "M11.95,10.3 H12.05 A1,1 0 0 1 13.05,11.3 V16.3 A1,1 0 0 1 12.05,17.3 H11.95 A1,1 0 0 1 " +
                 "10.95,16.3 V11.3 A1,1 0 0 1 11.95,10.3 Z",
-            )
-        }
-    }
-
-    /** `xmark.circle.fill` */
-    val XmarkCircleFill: ImageVector by lazy {
-        symbol("xmark.circle.fill") {
-            fill(
-                "M1.5,12 A10.5,10.5 0 1 1 22.5,12 A10.5,10.5 0 1 1 1.5,12 Z M13.99,8.38 Q14.72,7.65 15.45,8.38 " +
-                "L15.62,8.55 Q16.35,9.28 15.62,10.01 L13.63,12 L15.62,13.99 Q16.35,14.72 15.62,15.45 L15.45,15.62 " +
-                "Q14.72,16.35 13.99,15.62 L12,13.63 L10.01,15.62 Q9.28,16.35 8.55,15.62 L8.38,15.45 Q7.65,14.72 " +
-                "8.38,13.99 L10.37,12 L8.38,10.01 Q7.65,9.28 8.38,8.55 L8.55,8.38 Q9.28,7.65 10.01,8.38 L12,10.37 " +
-                "Z",
-                evenOdd = true,
             )
         }
     }
