@@ -52,6 +52,9 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,6 +87,8 @@ internal class LinkEngine(
     private val coverColors: (Bitmap) -> CoverColors? = { null },
     /** §14: draws full-screen lyric lines for devices that take them (null: the device draws them itself). */
     private val lineArtPainter: LineArtPainter? = null,
+    /** How the bulky frames share the radio with headphones while music plays (null: as fast as the link goes). */
+    private val pacing: BulkPacing? = null,
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
@@ -101,6 +106,10 @@ internal class LinkEngine(
 
     /** The device's screen settings (DISPLAY_STATE, plus optimistic local edits); null without a session that supports them. */
     val display: StateFlow<DisplaySettings?> = _display.asStateFlow()
+
+    /** Modes picked on the device itself (its button), not sent from this phone. */
+    private val _devicePicks = MutableSharedFlow<DisplayMode>(extraBufferCapacity = 4)
+    val devicePicks: SharedFlow<DisplayMode> = _devicePicks.asSharedFlow()
 
     private val displayEdits = Channel<Unit>(Channel.CONFLATED)
     private val powerOffRequests = Channel<Unit>(Channel.CONFLATED)
@@ -321,6 +330,10 @@ internal class LinkEngine(
         /** What was queued as lyrics for [lastTrackId]: the [TrackLyrics] object, or [LYRICS_OFF]. */
         private var lyricsQueued: Any? = null
 
+        /** [pacing]: no bulky frames until the quiet time after a song change is over. */
+        private var bulkHeld = false
+        private var quietJob: Job? = null
+
         /** §14: the phone draws the full-screen lyric lines for this device. */
         private val drawsLyrics = info.canDrawLyrics && info.supportsDisplaySettings && lineArtPainter != null
         private val lineArtChunk = LineArtFrames.dataChunk(setup.mtu)
@@ -445,6 +458,7 @@ internal class LinkEngine(
             sessionCleared = false
             val trackId = TrackIds.of(np.title, np.artist, np.album)
             if (trackId != lastTrackId) {
+                if (lastTrackId != null && np.isPlaying) quietAfterTrackChange()
                 // The previous track's artwork must not finish arriving under the new title.
                 dropArt()
                 dropLyrics() // the device clears its lyrics on a new TRACK (§9.3)
@@ -468,6 +482,24 @@ internal class LinkEngine(
             updateColors(np)
             wake()
         }
+
+        /**
+         * [pacing]: a song just changed, which is when the headphones need the radio most. The new
+         * title and play state go out now; the cover, lyrics and drawn lines wait a moment.
+         */
+        private fun quietAfterTrackChange() {
+            val p = pacing ?: return
+            bulkHeld = true
+            quietJob?.cancel()
+            quietJob = scope.launch {
+                delay(p.quietAfterTrackMs)
+                bulkHeld = false
+                wake()
+            }
+        }
+
+        /** Music playing while [pacing] is on: the bulky frames go slower and the link never asks for its fastest speed. */
+        private fun pacingNow(): BulkPacing? = pacing?.takeIf { current?.isPlaying == true }
 
         /** §13: the cover's colours, once per track (and again after a full sync), when it has artwork. */
         private fun updateColors(np: NowPlaying) {
@@ -516,7 +548,18 @@ internal class LinkEngine(
             } else {
                 val found = lyrics.value?.takeIf { it.trackId == trackId } ?: return
                 if (lyricsQueued === found) return
-                frames = LyricsFrames.build(found, info.maxLyricsBytes, withMoods = info.supportsColors)
+                val before = lyricsQueued as? TrackLyrics
+                frames = if (before != null && !scheduler.hasPendingLyrics && LyricsFrames.sameLines(before, found)) {
+                    // A new version with the same lines (the AI only changed the feelings): the
+                    // device keeps its lines, so only the feelings go again, not every line.
+                    if (!info.supportsColors) {
+                        lyricsQueued = found
+                        return
+                    }
+                    LyricsFrames.moodsOnly(found, info.maxLyricsBytes)
+                } else {
+                    LyricsFrames.build(found, info.maxLyricsBytes, withMoods = info.supportsColors)
+                }
                 queued = found
             }
             lyricsQueued = queued
@@ -565,7 +608,13 @@ internal class LinkEngine(
             val now = SystemClock.elapsedRealtime()
             val showing = np != null && display != null && display.mode == DisplayMode.LYRICS && sent != null &&
                 sent.trackId == lastTrackId && !sessionCleared
-            val context = if (showing) Triple(sent, display!!.rotation, info.maxLyricsBytes) else null
+            if (showing && linesFor !== sent) {
+                linesFor = sent
+                linesSent = LyricsFrames.sentLines(sent!!, info.maxLyricsBytes)
+            }
+            // (by the lines' texts, not the lyrics object: a new version with the same lines keeps
+            // the pictures already on the device)
+            val context = if (showing) Triple(sent!!.trackId to linesSent, display!!.rotation, info.maxLyricsBytes) else null
             if (context != artContext) {
                 if (artContext != null || context != null) scheduler.cancelLineArt()
                 artSlots.fill(null)
@@ -574,10 +623,6 @@ internal class LinkEngine(
             }
             if (!showing || now < artFrom) return
             val lyrics = sent!!
-            if (linesFor !== lyrics) {
-                linesFor = lyrics
-                linesSent = LyricsFrames.sentLines(lyrics, info.maxLyricsBytes)
-            }
             val lines = linesSent
             if (lines.isEmpty()) return
             val pos = np!!.livePositionMs(now)
@@ -772,7 +817,10 @@ internal class LinkEngine(
             if (displayEchoesAwaited > 0) displayEchoesAwaited--
             val unsentEdits = displayEditCount.get() != displayEditsSent
             if (unsentEdits || displayEchoesAwaited > 0) return
+            val before = _display.value
             _display.value = state
+            // Nothing from this phone is waiting for an answer, so a new mode came from the device.
+            if (before != null && before.mode != state.mode) _devicePicks.tryEmit(state.mode)
         }
 
         /** Decides what artwork the device should have for the current track. */
@@ -907,7 +955,7 @@ internal class LinkEngine(
         /** The only writer: frames go out whole (all their packets back-to-back), in scheduler order. */
         private suspend fun pump() {
             while (true) {
-                val out = scheduler.next()
+                val out = scheduler.next(allowBulk = !bulkHeld)
                 if (out == null) {
                     if (scheduler.activeTransfer == null && scheduler.activeShow == null) transport.setHighThroughput(false)
                     flushStats(force = true)
@@ -922,8 +970,10 @@ internal class LinkEngine(
                     endShow(null) // cancelled before it went out
                     continue
                 }
+                val paced = pacingNow()?.takeIf { BulkPacing.isPaced(out.kind) }
                 if (out.kind == LinkScheduler.Kind.ART_BEGIN || out.kind == LinkScheduler.Kind.SHOW_BEGIN) {
-                    transport.setHighThroughput(true)
+                    // (the fastest connection speed takes the most air time from the headphones)
+                    transport.setHighThroughput(paced == null)
                     inFlight?.takeIf { it.transfer === out.transfer }?.beganAt = SystemClock.elapsedRealtime()
                 }
                 for (packet in writer.packetize(out.frame, maxPacketSize)) {
@@ -935,6 +985,7 @@ internal class LinkEngine(
                     inFlight?.takeIf { it.transfer === out.transfer }?.endedAt = SystemClock.elapsedRealtime()
                 }
                 flushStats(force = false)
+                if (paced != null) delay(paced.pauseAfterMs(out.frame.size))
             }
         }
 

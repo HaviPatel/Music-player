@@ -174,6 +174,7 @@ fun IOSSegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    reselect: Boolean = false,
 ) {
     val colors = AppleTheme.colors
     val haptics = LocalAppHaptics.current
@@ -218,6 +219,8 @@ fun IOSSegmentedControl(
                             onClick = {
                                 if (!selected) {
                                     haptics.selection()
+                                    onSelect(index)
+                                } else if (reselect) {
                                     onSelect(index)
                                 }
                             },

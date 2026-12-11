@@ -132,6 +132,9 @@ fun DisplayScreen(
                     shown.mode == DisplayMode.LYRICS && !settings.sendLyrics ->
                         stringResource(R.string.display_mode_footer_lyrics_off)
                     shown.mode == DisplayMode.LYRICS -> stringResource(R.string.display_mode_footer_lyrics)
+                    shown.mode == DisplayMode.NOW_PLAYING && settings.autoMode && settings.sendLyrics &&
+                        connected?.info?.supportsLyrics == true ->
+                        stringResource(R.string.display_mode_footer_now_playing_auto)
                     shown.mode == DisplayMode.EYES -> stringResource(R.string.display_mode_footer_eyes)
                     else -> stringResource(R.string.display_mode_footer_now_playing)
                 },
@@ -156,8 +159,11 @@ fun DisplayScreen(
                             )
                         },
                         selectedIndex = modes.indexOf(shown.mode).coerceAtLeast(0),
-                        onSelect = { index -> update { it.copy(mode = modes[index]) } },
+                        // A pick (even of the mode already showing) says what the user wants:
+                        // Lyrics lets it switch to Album and back by itself, Album or Eyes holds.
+                        onSelect = { index -> if (enabled) musicLink.selectDisplayMode(modes[index]) },
                         enabled = enabled,
+                        reselect = true,
                     )
                 }
             }

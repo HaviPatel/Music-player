@@ -19,6 +19,7 @@ import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.ShowEntry
+import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryItem
@@ -160,6 +161,8 @@ class FakeMusicLink(
     override fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) {
         displayState.update { current -> current?.let(transform) }
     }
+
+    override fun selectDisplayMode(mode: DisplayMode) = updateDisplay { it.copy(mode = mode) }
 
     override fun refreshLibrary() {
         libraryState.update { it.copy(checkedAt = System.currentTimeMillis(), error = null) }

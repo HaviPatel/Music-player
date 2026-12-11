@@ -202,6 +202,11 @@ data class AppSettings(
     val aiLyrics: Boolean = false,
     /** OpenRouter's free copy of the model (a daily limit) rather than the paid one (faster, ~$0.0003 a song). */
     val aiFree: Boolean = true,
+    /**
+     * Lyrics and Album switch by themselves (no lyrics: the cover; lyrics again: Lyrics). On while the
+     * user's last pick of a screen was Lyrics; picking Album or Eyes turns it off ([com.havi.musiclink.core.link.AutoMode]).
+     */
+    val autoMode: Boolean = true,
 )
 
 /** AI lyrics (core/lyrics/LyricsAi): which key is saved (masked) and how the last song went. */

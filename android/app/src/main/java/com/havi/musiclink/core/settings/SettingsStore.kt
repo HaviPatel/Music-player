@@ -54,6 +54,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val SEND_LYRICS = booleanPreferencesKey("send_lyrics")
         val AI_LYRICS = booleanPreferencesKey("ai_lyrics")
         val AI_FREE = booleanPreferencesKey("ai_free")
+        val AUTO_MODE = booleanPreferencesKey("auto_mode")
 
         /** Not part of AppSettings: the user pressed Disconnect (sticky across restarts until connect()). */
         val USER_DISCONNECTED = booleanPreferencesKey("user_disconnected")
@@ -160,6 +161,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             sendLyrics = this[Keys.SEND_LYRICS] ?: defaults.sendLyrics,
             aiLyrics = this[Keys.AI_LYRICS] ?: defaults.aiLyrics,
             aiFree = this[Keys.AI_FREE] ?: defaults.aiFree,
+            autoMode = this[Keys.AUTO_MODE] ?: defaults.autoMode,
         )
     }
 
@@ -185,6 +187,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.SEND_LYRICS] = s.sendLyrics
         this[Keys.AI_LYRICS] = s.aiLyrics
         this[Keys.AI_FREE] = s.aiFree
+        this[Keys.AUTO_MODE] = s.autoMode
         this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
         this[Keys.LINK_BOOT_COUNT] = snapshot.linkBootCount
         this[Keys.DISPLAY_CACHE] = snapshot.displayCache.entries.joinToString(";") { (address, settings) ->

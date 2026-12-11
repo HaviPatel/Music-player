@@ -20,6 +20,8 @@ import com.havi.musiclink.core.ble.BleScanner
 import com.havi.musiclink.core.ble.BluetoothEnvironment
 import com.havi.musiclink.core.ble.ConnectionManager
 import com.havi.musiclink.core.library.LibraryManager
+import com.havi.musiclink.core.link.AutoMode
+import com.havi.musiclink.core.link.BulkPacing
 import com.havi.musiclink.core.link.LinkEngine
 import com.havi.musiclink.core.lyrics.LyricsAi
 import com.havi.musiclink.core.lyrics.LyricsAiService
@@ -34,10 +36,11 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMode
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
-import com.havi.musiclink.core.model.DeviceShows
-import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
@@ -47,6 +50,7 @@ import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PermissionStatus
 import com.havi.musiclink.core.model.ScanState
 import com.havi.musiclink.core.protocol.DeviceCommand
+import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.service.MusicLinkService
 import com.havi.musiclink.core.settings.AiKeyStore
 import com.havi.musiclink.core.settings.SettingsStore
@@ -104,6 +108,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         tempo = tempoService.current,
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
+        pacing = BulkPacing(), // (leaves the headphones room while music plays)
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(
@@ -195,6 +200,39 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             connection.collect { state -> eyesConnected.value = (state as? ConnectionState.Connected)?.info?.supportsEyes == true }
         }
         mainScope.launch {
+            engine.devicePicks.collect { mode ->
+                log.i(TAG, "Picked ${mode.name.lowercase()} on the display")
+                notePick(mode)
+            }
+        }
+        mainScope.launch {
+            // Lyrics / Album by themselves (AutoMode): no lyrics for this song shows the cover,
+            // lyrics again show them, while the user's last pick was Lyrics.
+            combine(settingsStore.settings, media.nowPlaying, lyricsService.current, engine.display, connection) {
+                    s, np, found, shown, state ->
+                val lyricsDisplay = (state as? ConnectionState.Connected)?.info?.supportsLyrics == true
+                if (!lyricsDisplay || shown == null) {
+                    null
+                } else {
+                    AutoMode.decide(
+                        auto = s.autoMode,
+                        mode = shown.mode,
+                        trackId = np?.let { TrackIds.of(it.title, it.artist, it.album) },
+                        lyrics = found,
+                        sendLyrics = s.sendLyrics,
+                        pickedLyricsFor = pickedLyricsFor,
+                        albumWasAuto = albumWasAuto,
+                    )
+                }
+            }.collect { target ->
+                if (target != null) {
+                    log.i(TAG, "Auto: switching the display to ${target.name.lowercase()}")
+                    albumWasAuto = target == DisplayMode.NOW_PLAYING
+                    engine.updateDisplay { it.copy(mode = target) }
+                }
+            }
+        }
+        mainScope.launch {
             // Remember what each device reports (never pushed back to it: the device wins, §9.2).
             combine(connection, engine.display, ::Pair).collect { (state, live) ->
                 if (state is ConnectionState.Connected && live != null) settingsStore.rememberDisplay(state.device.address, live)
@@ -269,6 +307,29 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun clearLogs() = log.clear()
 
     override fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) = engine.updateDisplay(transform)
+
+    /** The song the user picked Lyrics on themselves (it stays on Lyrics even without any). */
+    @Volatile
+    private var pickedLyricsFor: Long? = null
+
+    /** Album is showing because the automatic switching put it there (so lyrics can bring Lyrics back). */
+    @Volatile
+    private var albumWasAuto = false
+
+    override fun selectDisplayMode(mode: DisplayMode) {
+        notePick(mode)
+        engine.updateDisplay { it.copy(mode = mode) }
+    }
+
+    /** The user picked [mode] (here, on the widget or on the device): Lyrics turns the switching on, anything else off. */
+    private fun notePick(mode: DisplayMode) {
+        pickedLyricsFor = if (mode == DisplayMode.LYRICS) nowPlayingTrackId() else null
+        albumWasAuto = false
+        val auto = AutoMode.keepsAutoOn(mode)
+        if (settingsStore.settings.value.autoMode != auto) settingsStore.update { it.copy(autoMode = auto) }
+    }
+
+    private fun nowPlayingTrackId(): Long? = media.nowPlaying.value?.let { TrackIds.of(it.title, it.artist, it.album) }
 
     override fun refreshLibrary() = libraryManager.refresh()
 

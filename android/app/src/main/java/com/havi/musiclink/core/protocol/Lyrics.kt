@@ -79,6 +79,19 @@ object LyricsFrames {
         return frames
     }
 
+    /** Only the LYRICS_MOODS frames for the lines [build] sends (all of them, zeros included, so old feelings are replaced). */
+    fun moodsOnly(lyrics: TrackLyrics, maxLyricsBytes: Int): List<ByteArray> {
+        val moods = fit(lyrics.lines, maxLyricsBytes).map { it.first.mood }
+        return (moods.indices step MAX_MOODS_PER_FRAME).map { from ->
+            moods(lyrics.trackId, from, moods.subList(from, minOf(moods.size, from + MAX_MOODS_PER_FRAME)))
+        }
+    }
+
+    /** True if [a] and [b] send the same frames apart from the feelings (same track, timing and texts). */
+    fun sameLines(a: TrackLyrics, b: TrackLyrics): Boolean =
+        a.trackId == b.trackId && a.synced == b.synced && a.lines.size == b.lines.size &&
+            a.lines.indices.all { a.lines[it].startMs == b.lines[it].startMs && a.lines[it].text == b.lines[it].text }
+
     /** The texts of the lines [build] sends, as the device keeps them (cut to 120 bytes, the ones that fit). */
     fun sentLines(lyrics: TrackLyrics, maxLyricsBytes: Int): List<String> =
         fit(lyrics.lines, maxLyricsBytes).map { LineArtFrames.sentText(it.first.text) }

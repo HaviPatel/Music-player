@@ -15,6 +15,10 @@ package com.havi.musiclink.core.protocol
  * - **supersession**: a new artwork job drops the unsent remainder of the old one.
  *
  * A frame is the scheduling unit; the transport sends all packets of a frame back-to-back.
+ *
+ * **Bulk** (lyrics, drawn lines, artwork and show transfers) can be held back with
+ * `next(allowBulk = false)`: the small control frames still go out, the big ones wait (so the
+ * link can stay quiet while the phone's headphones change songs).
  */
 class LinkScheduler(
     /** Builds the PLAYBACK frame when it is actually sent (live position); null skips it. */
@@ -48,6 +52,13 @@ class LinkScheduler(
 
     /** The show transfer that still has frames to send (maybe waiting for the device), if any. */
     val activeShow: ShowTransfer? get() = show
+
+    /** Lyrics, drawn lines, artwork or a show still to send (what `next(allowBulk = false)` holds back). */
+    val hasBulk: Boolean
+        get() = lyrics.isNotEmpty() || lineArt.isNotEmpty() || transfer != null || show != null
+
+    /** Lyrics frames queued and not sent yet. */
+    val hasPendingLyrics: Boolean get() = lyrics.isNotEmpty()
 
     val isIdle: Boolean
         get() = hello == null && updateMode == null && powerOff == null && sessionClear == null && track == null &&
@@ -178,7 +189,7 @@ class LinkScheduler(
         show = null
     }
 
-    fun next(): Outgoing? {
+    fun next(allowBulk: Boolean = true): Outgoing? {
         hello?.let {
             hello = null
             return Outgoing(Kind.HELLO, it)
@@ -220,6 +231,7 @@ class LinkScheduler(
             artClear = null
             return Outgoing(Kind.ART_CLEAR, it)
         }
+        if (!allowBulk) return null
         val pendingTransfer = transfer
         if (lyrics.isNotEmpty() && (pendingTransfer == null || pendingTransfer.isStarted)) {
             return Outgoing(Kind.LYRICS, lyrics.removeFirst())

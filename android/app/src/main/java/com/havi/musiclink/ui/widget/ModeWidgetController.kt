@@ -244,7 +244,7 @@ internal class ModeWidgetController private constructor(
     }
 
     private fun switchTo(mode: DisplayMode) {
-        musicLink.updateDisplay { it.copy(mode = mode) }
+        musicLink.selectDisplayMode(mode)
     }
 
     private fun refresh(done: () -> Unit) {
@@ -304,7 +304,7 @@ internal class ModeWidgetController private constructor(
                 ACTION_ALBUM -> DisplayMode.NOW_PLAYING
                 else -> return false
             }
-            instance?.onTap(mode) ?: musicLink.updateDisplay { it.copy(mode = mode) }
+            instance?.onTap(mode) ?: musicLink.selectDisplayMode(mode)
             return true
         }
 

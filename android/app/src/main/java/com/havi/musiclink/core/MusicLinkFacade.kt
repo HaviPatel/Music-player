@@ -5,6 +5,7 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayProgram
@@ -93,6 +94,12 @@ interface MusicLinkFacade {
      * SET_DISPLAY (rapid calls, e.g. a dragged slider, are coalesced). The device saves them.
      */
     fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings)
+
+    /**
+     * The user picked a screen (in the app or the widget), even the one already showing: Lyrics
+     * turns the automatic Lyrics / Album switching on, Album or Eyes turns it off.
+     */
+    fun selectDisplayMode(mode: DisplayMode)
 
     /** Downloads the Library list again. */
     fun refreshLibrary()

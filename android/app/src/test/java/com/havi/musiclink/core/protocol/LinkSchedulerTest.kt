@@ -39,6 +39,28 @@ class LinkSchedulerTest {
     }
 
     @Test
+    fun heldBulkLetsControlFramesThrough() {
+        scheduler.queueArtTransfer(transfer(1, size = 25))
+        scheduler.queueLyrics(listOf(LyricsFrames.none(1)))
+        scheduler.queueLineArt(listOf(byteArrayOf(0x54)))
+        scheduler.queueTrack(track(1))
+        scheduler.queuePlayback()
+        // a song just changed: only the title and the play state go now
+        assertEquals(Kind.TRACK, scheduler.next(allowBulk = false)?.kind)
+        assertEquals(Kind.PLAYBACK, scheduler.next(allowBulk = false)?.kind)
+        assertNull(scheduler.next(allowBulk = false))
+        assertTrue(scheduler.hasBulk)
+        assertTrue(scheduler.hasPendingLyrics)
+        // then the rest, in the usual order (lyrics wait for the cover to have started)
+        assertEquals(Kind.LINE_ART, scheduler.next()?.kind)
+        assertEquals(Kind.ART_BEGIN, scheduler.next()?.kind)
+        assertEquals(Kind.LYRICS, scheduler.next()?.kind)
+        assertFalse(scheduler.hasPendingLyrics)
+        assertEquals(listOf(Kind.ART_CHUNK, Kind.ART_CHUNK, Kind.ART_CHUNK, Kind.ART_END), drain().map { it.kind })
+        assertFalse(scheduler.hasBulk)
+    }
+
+    @Test
     fun coalescesTrackAndPlayback() {
         scheduler.queueTrack(track(1))
         scheduler.queuePlayback()
