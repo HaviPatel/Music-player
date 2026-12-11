@@ -52,8 +52,14 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - `bash firmware/scripts/ci-build.sh` — compile all firmware examples (needs arduino-cli)
 - `bash tools/interop/run.sh --fetch` — cross-language interop
 - `cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease` — app (CI)
+- **Standing rule from Havi (Dec 11 2026): build only for the ESP32-C3 and the NodeMCU-32S.**
+  His words: "from now stop pushing to S3 only c3 and 32s". No ESP32-S3 or ESP32-C6 jobs in
+  `build.yml` and no T-Display-S3 preset build; don't add them back unless he asks. The C3 job
+  also runs the preset and variant builds. `ci-build.sh` run locally still builds every board.
 
 ## The user's hardware
+- **In use now (Dec 2026):** the ESP32-C3 display (NowPlayingC3, the Library's `pocket-c3`
+  program). Target the C3 first (about 320 KB RAM, no PSRAM), then the NodeMCU-32S.
 - **Board:** NodeMCU-32S (ESP32-D0WD-V3, rev 3.1, 30-pin, no PSRAM) on an S/V/G expansion
   shield. Default board for all projects. Arduino board: "NodeMCU-32S" (`esp32:esp32:nodemcu-32s`).
 - **Display:** red 2.8" ILI9341 TFT, 240×320 (needs inversion, so probably a normally-black IPS panel). Works with **TFT_eSPI +

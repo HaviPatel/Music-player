@@ -153,23 +153,17 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      # For now only Havi's two boards: the ESP32-C3 display and the NodeMCU-32S (Dec 2026).
+      # The ESP32-S3 and ESP32-C6 builds (and the T-Display-S3 preset) are left out to keep runs short.
       matrix:
         include:
           - target: esp32
             fqbn: esp32:esp32:esp32
             presets: 0
             tft_fqbns: esp32:esp32:nodemcu-32s esp32:esp32:esp32
-          - target: esp32s3
-            fqbn: esp32:esp32:esp32s3
-            presets: 1
-            tft_fqbns: ""
           - target: esp32c3
             fqbn: esp32:esp32:esp32c3
-            presets: 0
-            tft_fqbns: ""
-          - target: esp32c6
-            fqbn: esp32:esp32:esp32c6
-            presets: 0
+            presets: 1
             tft_fqbns: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

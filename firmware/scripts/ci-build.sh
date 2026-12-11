@@ -232,8 +232,11 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
     compile "NowPlayingDisplay-preset$p" "$NP" esp32:esp32:esp32c3 \
       --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=$p"
   done
-  compile "NowPlayingDisplay-preset5" "$NP" esp32:esp32:esp32s3 \
-    --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
+  # Preset 5 (T-Display-S3) only when the S3 is being built (it's left out of CI for now).
+  if [[ " $FQBNS " == *" esp32:esp32:esp32s3 "* ]]; then
+    compile "NowPlayingDisplay-preset5" "$NP" esp32:esp32:esp32s3 \
+      --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
+  fi
   # NowPlayingTFT's other code paths (the default build covers the backlight on GPIO 33):
   # no backlight pin, landscape, progress hairline, "deep blacks" panel preset.
   # NowPlayingC3's other code paths: 7-pin module (no CS, SPI mode 3), no backlight pin,
