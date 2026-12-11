@@ -27,6 +27,7 @@ import com.havi.musiclink.core.lyrics.LyricsAi
 import com.havi.musiclink.core.lyrics.LyricsAiService
 import com.havi.musiclink.core.lyrics.LyricsService
 import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
+import com.havi.musiclink.core.media.AudioRoute
 import com.havi.musiclink.core.media.MediaSessionMonitor
 import com.havi.musiclink.core.media.PlayerNotificationTracker
 import com.havi.musiclink.core.model.AiLyricsFailure
@@ -37,6 +38,7 @@ import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.DisplaySettings
@@ -99,6 +101,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
     private val eyesConnected = MutableStateFlow(false)
     private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
+    private val audioRoute = AudioRoute(app)
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -109,6 +112,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
         pacing = BulkPacing(), // (leaves the headphones room while music plays)
+        bluetoothAudio = { audioRoute.bluetooth },
+        musicActive = audioRoute::musicActive,
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(
@@ -144,6 +149,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val scan: StateFlow<ScanState> = scanner.state
     override val settings: StateFlow<AppSettings> = settingsStore.settings
     override val stats: StateFlow<LinkStats> = engine.stats
+    override val artProgress: StateFlow<Float?> = engine.artProgress
     override val logs: StateFlow<List<LogEntry>> = log.entries
     override val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
@@ -151,6 +157,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val install: StateFlow<InstallState> = libraryManager.install
     override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = libraryManager.seen
     override val deviceShows: StateFlow<DeviceShows?> = engine.shows
+    override val displayMemory: StateFlow<DisplayMemory?> = engine.memory
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
     override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
@@ -221,13 +228,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
                         lyrics = found,
                         sendLyrics = s.sendLyrics,
                         pickedLyricsFor = pickedLyricsFor,
-                        albumWasAuto = albumWasAuto,
+                        albumWasAuto = s.autoAlbum,
                     )
                 }
             }.collect { target ->
                 if (target != null) {
                     log.i(TAG, "Auto: switching the display to ${target.name.lowercase()}")
-                    albumWasAuto = target == DisplayMode.NOW_PLAYING
+                    val autoAlbum = target == DisplayMode.NOW_PLAYING
+                    if (settingsStore.settings.value.autoAlbum != autoAlbum) settingsStore.update { it.copy(autoAlbum = autoAlbum) }
                     engine.updateDisplay { it.copy(mode = target) }
                 }
             }
@@ -312,10 +320,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     @Volatile
     private var pickedLyricsFor: Long? = null
 
-    /** Album is showing because the automatic switching put it there (so lyrics can bring Lyrics back). */
-    @Volatile
-    private var albumWasAuto = false
-
     override fun selectDisplayMode(mode: DisplayMode) {
         notePick(mode)
         engine.updateDisplay { it.copy(mode = mode) }
@@ -324,9 +328,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     /** The user picked [mode] (here, on the widget or on the device): Lyrics turns the switching on, anything else off. */
     private fun notePick(mode: DisplayMode) {
         pickedLyricsFor = if (mode == DisplayMode.LYRICS) nowPlayingTrackId() else null
-        albumWasAuto = false
         val auto = AutoMode.keepsAutoOn(mode)
-        if (settingsStore.settings.value.autoMode != auto) settingsStore.update { it.copy(autoMode = auto) }
+        val s = settingsStore.settings.value
+        if (s.autoMode != auto || s.autoAlbum) settingsStore.update { it.copy(autoMode = auto, autoAlbum = false) }
     }
 
     private fun nowPlayingTrackId(): Long? = media.nowPlaying.value?.let { TrackIds.of(it.title, it.artist, it.album) }

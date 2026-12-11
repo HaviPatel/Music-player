@@ -8,6 +8,7 @@ import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
@@ -31,7 +32,11 @@ interface MusicLinkFacade {
     val connection: StateFlow<ConnectionState>
     val scan: StateFlow<ScanState>
     val settings: StateFlow<AppSettings>
+    /** Link numbers; while anything watches this, the signal strength is read every 5 s. */
     val stats: StateFlow<LinkStats>
+
+    /** The cover transfer in progress (0..1), or null: [LinkStats.artTransferProgress] without the RSSI reads. */
+    val artProgress: StateFlow<Float?>
     /** Most recent first, capped (~500 entries). */
     val logs: StateFlow<List<LogEntry>>
     val permissions: StateFlow<PermissionStatus>
@@ -56,6 +61,9 @@ interface MusicLinkFacade {
 
     /** The shows on the connected display and its screensaver (PROTOCOL.md §11); null if it keeps none. */
     val deviceShows: StateFlow<DeviceShows?>
+
+    /** The connected display's free memory (PROTOCOL.md §16); null until it reports it. */
+    val displayMemory: StateFlow<DisplayMemory?>
 
     /** Updates of this app from GitHub (Settings ▸ App Update). */
     val appUpdate: StateFlow<AppUpdateState>

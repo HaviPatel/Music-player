@@ -47,7 +47,6 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
         val SOURCE_FILTER = stringPreferencesKey("source_filter")
         val SEND_ARTWORK = booleanPreferencesKey("send_artwork")
-        val ART_QUALITY = stringPreferencesKey("art_quality")
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
         val SHOW_ALL_DEVICES = booleanPreferencesKey("show_all_devices")
         val HAPTICS = booleanPreferencesKey("haptics")
@@ -55,6 +54,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val AI_LYRICS = booleanPreferencesKey("ai_lyrics")
         val AI_FREE = booleanPreferencesKey("ai_free")
         val AUTO_MODE = booleanPreferencesKey("auto_mode")
+        val AUTO_ALBUM = booleanPreferencesKey("auto_album")
 
         /** Not part of AppSettings: the user pressed Disconnect (sticky across restarts until connect()). */
         val USER_DISCONNECTED = booleanPreferencesKey("user_disconnected")
@@ -154,7 +154,6 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             autoReconnect = this[Keys.AUTO_RECONNECT] ?: defaults.autoReconnect,
             sourceFilter = enumOrDefault(this[Keys.SOURCE_FILTER], defaults.sourceFilter),
             sendArtwork = this[Keys.SEND_ARTWORK] ?: defaults.sendArtwork,
-            artQuality = enumOrDefault(this[Keys.ART_QUALITY], defaults.artQuality),
             startOnBoot = this[Keys.START_ON_BOOT] ?: defaults.startOnBoot,
             showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
             haptics = this[Keys.HAPTICS] ?: defaults.haptics,
@@ -162,6 +161,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             aiLyrics = this[Keys.AI_LYRICS] ?: defaults.aiLyrics,
             aiFree = this[Keys.AI_FREE] ?: defaults.aiFree,
             autoMode = this[Keys.AUTO_MODE] ?: defaults.autoMode,
+            autoAlbum = this[Keys.AUTO_ALBUM] ?: defaults.autoAlbum,
         )
     }
 
@@ -180,7 +180,6 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.AUTO_RECONNECT] = s.autoReconnect
         this[Keys.SOURCE_FILTER] = s.sourceFilter.name
         this[Keys.SEND_ARTWORK] = s.sendArtwork
-        this[Keys.ART_QUALITY] = s.artQuality.name
         this[Keys.START_ON_BOOT] = s.startOnBoot
         this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
         this[Keys.HAPTICS] = s.haptics
@@ -188,6 +187,7 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.AI_LYRICS] = s.aiLyrics
         this[Keys.AI_FREE] = s.aiFree
         this[Keys.AUTO_MODE] = s.autoMode
+        this[Keys.AUTO_ALBUM] = s.autoAlbum
         this[Keys.USER_DISCONNECTED] = snapshot.userDisconnected
         this[Keys.LINK_BOOT_COUNT] = snapshot.linkBootCount
         this[Keys.DISPLAY_CACHE] = snapshot.displayCache.entries.joinToString(";") { (address, settings) ->

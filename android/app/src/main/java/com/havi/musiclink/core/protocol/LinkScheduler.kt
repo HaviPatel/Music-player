@@ -16,9 +16,9 @@ package com.havi.musiclink.core.protocol
  *
  * A frame is the scheduling unit; the transport sends all packets of a frame back-to-back.
  *
- * **Bulk** (lyrics, drawn lines, artwork and show transfers) can be held back with
- * `next(allowBulk = false)`: the small control frames still go out, the big ones wait (so the
- * link can stay quiet while the phone's headphones change songs).
+ * **Bulk** (lyrics, drawn lines and artwork) can be held back with `next(allowBulk = false)`:
+ * the small control frames still go out, the big ones wait (so the link can stay quiet while the
+ * phone's headphones change songs). A show transfer the user started is not held.
  */
 class LinkScheduler(
     /** Builds the PLAYBACK frame when it is actually sent (live position); null skips it. */
@@ -231,7 +231,9 @@ class LinkScheduler(
             artClear = null
             return Outgoing(Kind.ART_CLEAR, it)
         }
-        if (!allowBulk) return null
+        // A show the user is installing isn't held after a song change (it still comes after the
+        // other bulk): held, it could miss the display's answer time ("No answer" in the Library).
+        if (!allowBulk) return show?.let { showFrame(it) }
         val pendingTransfer = transfer
         if (lyrics.isNotEmpty() && (pendingTransfer == null || pendingTransfer.isStarted)) {
             return Outgoing(Kind.LYRICS, lyrics.removeFirst())
@@ -242,12 +244,14 @@ class LinkScheduler(
             if (current.isComplete) transfer = null
             return outgoing
         }
-        show?.let { current ->
-            val outgoing = current.nextFrame() ?: return null // waiting for READY / PROGRESS
-            if (current.isComplete) show = null
-            return outgoing
-        }
-        return null
+        return show?.let { showFrame(it) }
+    }
+
+    /** The show's next frame; null while it waits for the display's READY / PROGRESS. */
+    private fun showFrame(current: ShowTransfer): Outgoing? {
+        val outgoing = current.nextFrame() ?: return null
+        if (current.isComplete) show = null
+        return outgoing
     }
 }
 

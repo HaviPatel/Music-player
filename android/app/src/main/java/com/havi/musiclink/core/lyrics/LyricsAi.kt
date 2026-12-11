@@ -54,7 +54,6 @@ object LyricsAi {
      */
     class Plan(val lines: List<String>, val needsRoman: BooleanArray, val indexOf: IntArray) {
         val size: Int get() = lines.size
-        val romanCount: Int get() = needsRoman.count { it }
     }
 
     fun plan(original: List<LyricLine>): Plan {

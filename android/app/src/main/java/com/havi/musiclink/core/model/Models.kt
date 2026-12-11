@@ -164,14 +164,6 @@ data class PermissionStatus(
 
 enum class SourceFilter { APPLE_MUSIC, ANY_PLAYER }
 
-/** Used when the device leaves JPEG quality to the phone (INFO.jpegQuality == 0). */
-enum class ArtQuality(val jpegQuality: Int) {
-    AUTO(0),
-    HIGH(92),
-    BALANCED(80),
-    SMALL(60),
-}
-
 /** Lyrics lookup state for the current track (shown in the app). */
 enum class LyricsStatus {
     UNKNOWN,
@@ -191,7 +183,6 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val sourceFilter: SourceFilter = SourceFilter.APPLE_MUSIC,
     val sendArtwork: Boolean = true,
-    val artQuality: ArtQuality = ArtQuality.AUTO,
     val startOnBoot: Boolean = true,
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,
@@ -207,6 +198,11 @@ data class AppSettings(
      * user's last pick of a screen was Lyrics; picking Album or Eyes turns it off ([com.havi.musiclink.core.link.AutoMode]).
      */
     val autoMode: Boolean = true,
+    /**
+     * Album is showing because that switching put it there (a song without lyrics), so the next song
+     * with lyrics brings Lyrics back. Saved, so this still holds after the app restarts.
+     */
+    val autoAlbum: Boolean = false,
 )
 
 /** AI lyrics (core/lyrics/LyricsAi): which key is saved (masked) and how the last song went. */
@@ -231,3 +227,30 @@ sealed interface AiLyricsStatus {
 }
 
 enum class AiLyricsFailure { NO_KEY, NOT_A_KEY, BAD_KEY, NO_CREDIT, RATE_LIMITED, UNREACHABLE, BAD_ANSWER }
+
+/**
+ * PROTOCOL.md §16: the display's memory, as its last MEMORY frame said (bytes). [largestBlock] is the
+ * biggest piece that can be handed out at once, so a gap between it and [freeBytes] means chopped-up memory.
+ */
+data class DisplayMemory(
+    val freeBytes: Long,
+    val largestBlock: Long,
+    /** The least free memory since the display started. */
+    val lowestFree: Long,
+    val flags: Int,
+) {
+    /** The full-screen lyrics have their drawing strip. */
+    val lyricsStripReady: Boolean get() = flags and FLAG_LYRICS_STRIP != 0
+
+    /** The display keeps its own copy of the cover. */
+    val coverCopyKept: Boolean get() = flags and FLAG_COVER_COPY != 0
+
+    /** Memory ran low and the display let go of pictures to keep the lyrics going. */
+    val recovered: Boolean get() = flags and FLAG_RECOVERED != 0
+
+    companion object {
+        const val FLAG_LYRICS_STRIP = 1
+        const val FLAG_COVER_COPY = 2
+        const val FLAG_RECOVERED = 4
+    }
+}

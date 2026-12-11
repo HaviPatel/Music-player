@@ -12,8 +12,8 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.ArtFormat
-import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PlaybackStatus
@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -89,11 +90,29 @@ internal class LinkEngine(
     private val lineArtPainter: LineArtPainter? = null,
     /** How the bulky frames share the radio with headphones while music plays (null: as fast as the link goes). */
     private val pacing: BulkPacing? = null,
+    /** Whether the phone's sound goes to Bluetooth headphones or speakers right now ([pacing] only matters then). */
+    private val bluetoothAudio: () -> Boolean = { true },
+    /** The phone's own "music is playing" signal (AudioManager), on top of the player's state. */
+    private val musicActive: () -> Boolean = { false },
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
     private val _stats = MutableStateFlow(LinkStats())
     val stats: StateFlow<LinkStats> = _stats.asStateFlow()
+
+    private val _artProgress = MutableStateFlow<Float?>(null)
+
+    /**
+     * Just [LinkStats.artTransferProgress], for the player's progress ring: watching this (unlike
+     * [stats]) doesn't start the 5 s signal-strength reads, so the player costs no radio time.
+     */
+    val artProgress: StateFlow<Float?> = _artProgress.asStateFlow()
+
+    /** Every stats change goes through here, so [artProgress] stays in step. */
+    private fun updateStats(transform: (LinkStats) -> LinkStats) {
+        _stats.update(transform)
+        _artProgress.value = _stats.value.artTransferProgress
+    }
 
     private val resyncRequests = Channel<Unit>(Channel.CONFLATED)
 
@@ -179,6 +198,11 @@ internal class LinkEngine(
     /** The shows on the connected display (its last SHOWS); null without a session that supports them. */
     val shows: StateFlow<DeviceShows?> = _shows.asStateFlow()
 
+    private val _memory = MutableStateFlow<DisplayMemory?>(null)
+
+    /** The connected display's memory (its last MEMORY, §16); null until it sends one. */
+    val memory: StateFlow<DisplayMemory?> = _memory.asStateFlow()
+
     /** How a show install ended. */
     sealed interface ShowResult {
         data object Done : ShowResult
@@ -259,6 +283,7 @@ internal class LinkEngine(
             val stale = showCommands.tryReceive().getOrNull() ?: break
             if (stale is ShowCommand.Install) stale.install.result.complete(ShowResult.LinkLost)
         }
+        _artProgress.value = null
         _stats.value = LinkStats(
             mtu = setup.mtu,
             phy = transport.phy.value,
@@ -274,16 +299,17 @@ internal class LinkEngine(
         } finally {
             _display.value = null
             _shows.value = null
+            _memory.value = null
             showInFlight?.result?.complete(ShowResult.LinkLost)
             showInFlight = null
-            _stats.update { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
+            updateStats { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
         }
     }
 
     /** The show install the current session is sending (link thread only). */
     private var showInFlight: ShowInstall? = null
 
-    private data class ArtInput(val trackId: Long, val source: Bitmap?, val send: Boolean, val quality: ArtQuality)
+    private data class ArtInput(val trackId: Long, val source: Bitmap?, val send: Boolean)
 
     private class InFlight(val transfer: ArtTransfer, val art: EncodedArt, val retried: Boolean) {
         /** When ART_BEGIN / ART_END were written (elapsedRealtime), 0 until then. */
@@ -333,6 +359,9 @@ internal class LinkEngine(
         /** [pacing]: no bulky frames until the quiet time after a song change is over. */
         private var bulkHeld = false
         private var quietJob: Job? = null
+
+        /** [pacing]: has music been playing recently (it lingers a few seconds after a stop). */
+        private val musicWatch = MusicWatch(pacing?.lingerMs ?: 0L)
 
         /** §14: the phone draws the full-screen lyric lines for this device. */
         private val drawsLyrics = info.canDrawLyrics && info.supportsDisplaySettings && lineArtPainter != null
@@ -389,7 +418,7 @@ internal class LinkEngine(
             scope.launch { receive() }
             scope.launch { heartbeat() }
             scope.launch { pollRssi() }
-            scope.launch { transport.phy.collect { phy -> _stats.update { it.copy(phy = phy) } } }
+            scope.launch { transport.phy.collect { phy -> updateStats { it.copy(phy = phy) } } }
             scope.launch { nowPlaying.collect { apply(it) } }
             scope.launch { lyrics.collect { updateLyrics() } }
             if (info.supportsEyes) scope.launch { tempo.collect { updateTempo() } }
@@ -407,7 +436,7 @@ internal class LinkEngine(
             scope.launch { sendUpdateRequests() }
             scope.launch { handleShowCommands() }
             scope.launch {
-                settings.map { it.sendArtwork to it.artQuality }.distinctUntilChanged().collect { updateArt() }
+                settings.map { it.sendArtwork }.distinctUntilChanged().collect { updateArt() }
             }
             scope.launch {
                 while (true) {
@@ -437,6 +466,7 @@ internal class LinkEngine(
 
         private fun apply(np: NowPlaying?) {
             current = np
+            musicWatch.onStatus(np?.status, SystemClock.elapsedRealtime())
             if (np == null) {
                 if (!sessionCleared) {
                     sessionCleared = true
@@ -458,7 +488,8 @@ internal class LinkEngine(
             sessionCleared = false
             val trackId = TrackIds.of(np.title, np.artist, np.album)
             if (trackId != lastTrackId) {
-                if (lastTrackId != null && np.isPlaying) quietAfterTrackChange()
+                // (also when the new song is still loading, or the player passed through pause/stop)
+                if (lastTrackId != null && pacingNow() != null) quietAfterTrackChange()
                 // The previous track's artwork must not finish arriving under the new title.
                 dropArt()
                 dropLyrics() // the device clears its lyrics on a new TRACK (§9.3)
@@ -498,8 +529,15 @@ internal class LinkEngine(
             }
         }
 
-        /** Music playing while [pacing] is on: the bulky frames go slower and the link never asks for its fastest speed. */
-        private fun pacingNow(): BulkPacing? = pacing?.takeIf { current?.isPlaying == true }
+        /**
+         * Music playing (or loading, or stopped only seconds ago) through Bluetooth while [pacing] is
+         * on: the bulky frames go slower, in small packets, and the link never asks for its fastest speed.
+         */
+        private fun pacingNow(): BulkPacing? {
+            val p = pacing ?: return null
+            val audible = musicWatch.active(SystemClock.elapsedRealtime()) || musicActive()
+            return p.takeIf { audible && bluetoothAudio() }
+        }
 
         /** §13: the cover's colours, once per track (and again after a full sync), when it has artwork. */
         private fun updateColors(np: NowPlaying) {
@@ -593,6 +631,12 @@ internal class LinkEngine(
         private suspend fun drawLines() {
             while (true) {
                 delay(LINE_ART_CHECK_MS)
+                // Outside Lyrics (and with nothing left to tidy up) there's nothing to draw: sleep
+                // until the display shows lyrics again instead of waking 5 times a second.
+                if (artContext == null && _display.value?.mode != DisplayMode.LYRICS) {
+                    _display.first { it?.mode == DisplayMode.LYRICS }
+                    continue
+                }
                 try {
                     updateLines()
                 } catch (e: RuntimeException) {
@@ -606,8 +650,11 @@ internal class LinkEngine(
             val display = _display.value
             val sent = lyricsQueued as? TrackLyrics
             val now = SystemClock.elapsedRealtime()
+            // (a display that ran short of memory gave up the room the pictures live in, §16: it
+            // draws the lines itself from then on, so don't spend the radio on pictures it drops)
+            val roomForLines = _memory.value?.recovered != true
             val showing = np != null && display != null && display.mode == DisplayMode.LYRICS && sent != null &&
-                sent.trackId == lastTrackId && !sessionCleared
+                sent.trackId == lastTrackId && !sessionCleared && roomForLines
             if (showing && linesFor !== sent) {
                 linesFor = sent
                 linesSent = LyricsFrames.sentLines(sent!!, info.maxLyricsBytes)
@@ -635,13 +682,18 @@ internal class LinkEngine(
                 val text = lines[index]
                 if (text.isBlank()) continue
                 val slot = index % LineArtFrames.SLOTS
-                val key = "${lyrics.trackId}:$index:${LineArtFrames.textCrc(text)}:${w}x$h"
-                if (artSlots[slot] == key) continue
-                artSlots[slot] = key // (also when it can't be drawn: the device then draws it itself)
-                val drawn = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
                 // word by word: when each word is sung, from its syllables and the song's tempo (docs/WORD-TIMING.md)
                 val lineMs = WordTiming.slotMs(lineStarts(lyrics, lines.size), index, lyrics.synced, np.durationMs)
-                val art = WordTiming.retime(drawn, text, lineMs, tempoBpm(lyrics.trackId), lyrics.synced)
+                val bpm = tempoBpm(lyrics.trackId)
+                val picture = "${lyrics.trackId}:$index:${LineArtFrames.textCrc(text)}:${w}x$h"
+                // (the timing is part of the key, so a tempo that arrives late re-times the lines; but
+                // never the line on screen now: resending it mid-line would restart its words)
+                val key = "$picture:$lineMs:$bpm"
+                val held = artSlots[slot]
+                if (held == key || (index == at && held != null && held.startsWith("$picture:"))) continue
+                artSlots[slot] = key // (also when it can't be drawn: the device then draws it itself)
+                val drawn = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
+                val art = WordTiming.retime(drawn, text, lineMs, bpm, lyrics.synced)
                 scheduler.queueLineArt(LineArtFrames.frames(art, lineArtChunk))
                 wake()
             }
@@ -831,7 +883,7 @@ internal class LinkEngine(
             if (!artworkEnabled) return
             val s = settings.value
             val source = np.artwork
-            val input = ArtInput(trackId, source, s.sendArtwork, s.artQuality)
+            val input = ArtInput(trackId, source, s.sendArtwork)
             if (input == artInput) return
             artInput = input
             encodeJob?.cancel()
@@ -843,7 +895,7 @@ internal class LinkEngine(
             }
             encodeJob = scope.launch {
                 val encoded = try {
-                    artEncoder.encode(source, info, s.artQuality)
+                    artEncoder.encode(source, info)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -893,7 +945,7 @@ internal class LinkEngine(
                 "Artwork #$artId: ${art.format} ${art.width}×${art.height}$quality, ${art.bytes.size} B, " +
                     "${transfer.chunkCount} chunks" + if (retry) " (retry)" else "",
             )
-            _stats.update {
+            updateStats {
                 it.copy(lastArtBytes = art.bytes.size, lastArtPreview = art.preview, artTransferProgress = 0f)
             }
             wake()
@@ -905,7 +957,7 @@ internal class LinkEngine(
             clearedTrackId = trackId
             lastOk = null // the device now shows its placeholder
             scheduler.queueArtClear(PhoneFrames.artClear(trackId))
-            _stats.update { it.copy(lastArtPreview = null, artTransferProgress = null) }
+            updateStats { it.copy(lastArtPreview = null, artTransferProgress = null) }
             wake()
         }
 
@@ -916,7 +968,7 @@ internal class LinkEngine(
             artInput = null
             scheduler.cancelArt()
             inFlight = null
-            _stats.update { it.copy(artTransferProgress = null) }
+            updateStats { it.copy(artTransferProgress = null) }
         }
 
         private fun nextPlaybackFrame(): ByteArray? {
@@ -976,16 +1028,19 @@ internal class LinkEngine(
                     transport.setHighThroughput(paced == null)
                     inFlight?.takeIf { it.transfer === out.transfer }?.beganAt = SystemClock.elapsedRealtime()
                 }
-                for (packet in writer.packetize(out.frame, maxPacketSize)) {
+                // Paced: one radio data packet at a time with a pause after each, so the headphones
+                // never wait behind a burst (a whole frame back to back held the radio for ~4 ms+).
+                val packetSize = if (paced != null) minOf(maxPacketSize, paced.maxPacketBytes) else maxPacketSize
+                for (packet in writer.packetize(out.frame, packetSize)) {
                     transport.writePacket(packet)
                     unflushedBytes += packet.size
                     unflushedPackets++
+                    if (paced != null) delay(paced.pauseAfterMs(packet.size))
                 }
                 if (out.kind == LinkScheduler.Kind.ART_END) {
                     inFlight?.takeIf { it.transfer === out.transfer }?.endedAt = SystemClock.elapsedRealtime()
                 }
                 flushStats(force = false)
-                if (paced != null) delay(paced.pauseAfterMs(out.frame.size))
             }
         }
 
@@ -998,7 +1053,7 @@ internal class LinkEngine(
             unflushedBytes = 0
             unflushedPackets = 0
             val progress = inFlight?.transfer?.progress
-            _stats.update {
+            updateStats {
                 it.copy(
                     bytesSent = it.bytesSent + bytes,
                     packetsSent = it.packetsSent + packets,
@@ -1018,6 +1073,7 @@ internal class LinkEngine(
                     is DeviceMessage.UpdateStatus -> handleUpdateStatus(message)
                     is DeviceMessage.ShowStatus -> handleShowStatus(message)
                     is DeviceMessage.Shows -> if (info.supportsShows) _shows.value = message.shows
+                    is DeviceMessage.Memory -> _memory.value = message.memory
                     DeviceMessage.SyncRequest -> {
                         log.i(TAG, "Device requested a full sync")
                         fullSync(forgetDeliveredArt = true)
@@ -1027,7 +1083,7 @@ internal class LinkEngine(
         }
 
         private fun handleCommand(message: DeviceMessage.Command) {
-            _stats.update { it.copy(commandsReceived = it.commandsReceived + 1) }
+            updateStats { it.copy(commandsReceived = it.commandsReceived + 1) }
             val command = message.command
             if (command == null) {
                 log.w(TAG, "Unknown command ${message.code} from device")
@@ -1052,10 +1108,10 @@ internal class LinkEngine(
                     inFlight = null
                     lastOk = flight.transfer.trackId to flight.transfer.crc32
                     log.i(TAG, "Artwork #${message.artId} shown (${flight.transfer.size} B in $millis ms)")
-                    _stats.update { it.copy(lastArtStatus = label, lastArtMillis = millis, artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = label, lastArtMillis = millis, artTransferProgress = null) }
                 }
                 ArtStatusCode.CRC_MISMATCH -> {
-                    _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = label, artTransferProgress = null) }
                     if (!flight.retried && flight.transfer.trackId == lastTrackId) {
                         log.w(TAG, "Artwork #${message.artId} arrived corrupted; retrying once")
                         startTransfer(flight.transfer.trackId, flight.art, retry = true)
@@ -1069,7 +1125,7 @@ internal class LinkEngine(
                     // §5: stop streaming an image the device refused (TOO_LARGE, NO_MEMORY, …).
                     if (scheduler.activeTransfer === flight.transfer) scheduler.cancelArt()
                     log.w(TAG, "Device refused artwork #${message.artId}: $label")
-                    _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = label, artTransferProgress = null) }
                 }
             }
         }
@@ -1088,7 +1144,7 @@ internal class LinkEngine(
                 if (flight != null && flight.awaitingStatusTooLong(now)) {
                     inFlight = null
                     log.w(TAG, "No ART_STATUS for artwork #${flight.transfer.artId}")
-                    _stats.update { it.copy(lastArtStatus = "NO_REPLY", artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = "NO_REPLY", artTransferProgress = null) }
                 }
             }
         }
@@ -1098,7 +1154,7 @@ internal class LinkEngine(
             _stats.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { observed ->
                 if (!observed) return@collectLatest
                 while (true) {
-                    transport.readRssi()?.let { rssi -> _stats.update { it.copy(rssi = rssi) } }
+                    transport.readRssi()?.let { rssi -> updateStats { it.copy(rssi = rssi) } }
                     delay(RSSI_INTERVAL_MS)
                 }
             }

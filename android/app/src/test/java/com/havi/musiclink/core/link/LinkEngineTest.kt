@@ -143,6 +143,11 @@ class LinkEngineTest {
         // RSSI is only polled while someone (the diagnostics screen) observes the stats.
         assertNull(engine.stats.value.rssi)
         assertEquals(0, transport.rssiReads)
+        // The player's cover ring watches artProgress only: that reads no RSSI either.
+        val player = launch { engine.artProgress.collect { } }
+        runCurrent()
+        assertEquals(0, transport.rssiReads)
+        player.cancel()
         val observer = launch { engine.stats.collect { } }
         runCurrent()
         assertEquals(-61, engine.stats.value.rssi)

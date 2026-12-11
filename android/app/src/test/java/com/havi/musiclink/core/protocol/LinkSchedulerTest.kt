@@ -61,6 +61,19 @@ class LinkSchedulerTest {
     }
 
     @Test
+    fun aShowBeingInstalledIsNotHeldAfterASongChange() {
+        val data = ByteArray(1_000) { it.toByte() }
+        scheduler.queueShowTransfer(ShowTransfer("xm5", "b", data, Crc32.of(data), chunkSize = 400))
+        scheduler.queueArtTransfer(transfer(1, size = 25))
+        scheduler.queueTrack(track(1))
+        assertEquals(Kind.TRACK, scheduler.next(allowBulk = false)?.kind)
+        // the cover waits; the show the user is installing doesn't
+        assertEquals(Kind.SHOW_BEGIN, scheduler.next(allowBulk = false)?.kind)
+        assertNull(scheduler.next(allowBulk = false)) // (it waits for the display's READY)
+        assertEquals(Kind.ART_BEGIN, scheduler.next()?.kind)
+    }
+
+    @Test
     fun coalescesTrackAndPlayback() {
         scheduler.queueTrack(track(1))
         scheduler.queuePlayback()
