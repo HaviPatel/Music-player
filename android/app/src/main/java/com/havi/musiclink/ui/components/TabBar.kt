@@ -133,7 +133,9 @@ private fun TabBarButton(
     val bounce = remember { Animatable(1f) }
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(selected) {
-        if (selected && appeared) {
+        if (!selected) {
+            bounce.snapTo(1f)  // a bounce cut short by picking another tab mustn't leave it small
+        } else if (appeared) {
             bounce.animateTo(0.82f, tween(durationMillis = 90))
             bounce.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 650f))
         }

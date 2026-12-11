@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -199,7 +200,8 @@ fun BarBackButton(
     ) {
         SymbolIcon(
             symbol = Symbols.ChevronLeft,
-            contentDescription = null,
+            // no title next to it: TalkBack still needs a name for the button
+            contentDescription = if (title.isEmpty()) stringResource(com.havi.musiclink.R.string.common_back) else null,
             tint = tint,
             size = 24.dp,
             modifier = Modifier.offset(x = (-2).dp),

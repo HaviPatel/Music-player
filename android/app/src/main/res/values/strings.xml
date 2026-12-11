@@ -127,6 +127,22 @@
     <string name="settings_haptics">Haptics</string>
     <string name="settings_about_header">About</string>
     <string name="settings_version">Version</string>
+    <string name="app_update_header">App Update</string>
+    <string name="app_update_title">Music Link %1$s</string>
+    <string name="app_update_installed">You have %1$s</string>
+    <string name="app_update_footer">A newer version of the app is on GitHub. It installs over this one: your settings and devices stay.</string>
+    <string name="app_update_permission_footer">Android asks once before an app may install its own updates. Tap Allow Installs, switch on “Allow from this source”, come back and tap Install.</string>
+    <string name="app_update_installing_footer">Android asks “Update this app?”: tap Update. The app restarts as the new version. No question? Tap Continue.</string>
+    <string name="app_update_failed_footer">Couldn’t update: %1$s</string>
+    <string name="app_update_allow">Allow Installs</string>
+    <string name="app_update_install">Install</string>
+    <string name="app_update_continue">Continue</string>
+    <string name="common_back">Back</string>
+    <string name="app_update_check">Check for Updates</string>
+    <string name="app_update_checking">Checking…</string>
+    <string name="app_update_up_to_date">Up to date (checked %1$s)</string>
+    <string name="app_update_check_failed">Couldn’t check: %1$s</string>
+    <string name="app_update_available_short">Version %1$s is ready: see the top of this page</string>
     <string name="settings_protocol">Protocol</string>
     <string name="settings_acknowledgements">Acknowledgements</string>
     <string name="settings_about_footer">Apple Music is a trademark of Apple Inc. Music Link is not affiliated with Apple.</string>
@@ -216,8 +232,11 @@
     <string name="display_mode_header">Screen</string>
     <string name="display_mode_now_playing">Now Playing</string>
     <string name="display_mode_lyrics">Lyrics</string>
+    <string name="display_mode_eyes">Eyes</string>
     <string name="display_mode_footer_now_playing">Shows the cover, song and artist.</string>
-    <string name="display_mode_footer_lyrics">Shows the song’s words full-screen, following along as it plays.</string>
+    <string name="display_mode_footer_lyrics">Shows the song’s words full-screen, following along as it plays, in the colours of the cover. When a song has no lyrics it shows the cover instead, and goes back to the words on the next song that has them.</string>
+    <string name="display_mode_footer_now_playing_auto">Showing the cover because this song has no lyrics. The words come back by themselves on the next song that has them. Tap Now Playing to keep it on the cover.</string>
+    <string name="display_mode_footer_eyes">A pair of eyes that live with your music: they bob on the beat while a song plays, look surprised when a new one starts, take on the cover’s colour, react to feelings in the lyrics (hearts for love, tears for sad lines), get bored when it stays paused and fall asleep after a few minutes.</string>
     <string name="display_mode_footer_lyrics_off">Lyrics are turned off in Settings, so there won’t be any words to show until you turn them back on.</string>
     <string name="display_orientation_header">Orientation</string>
     <string name="display_orientation_portrait">Portrait</string>
@@ -237,6 +256,11 @@
     <string name="display_percent_value">%1$d%%</string>
     <string name="display_reset">Reset to Defaults</string>
     <string name="display_saved_footer">Saved on the device automatically.</string>
+    <string name="display_turn_off">Turn Off Display</string>
+    <string name="display_turn_off_footer">The screen goes dark and the display disconnects. Press its BOOT button to turn it back on.</string>
+    <string name="display_turn_off_title">Turn off the display?</string>
+    <string name="display_turn_off_message">It will disconnect from your phone. Press the BOOT button on the display to turn it back on.</string>
+    <string name="display_turn_off_confirm">Turn Off</string>
 
     <!-- Settings ▸ Lyrics -->
     <string name="settings_lyrics">Lyrics</string>
@@ -245,6 +269,30 @@
     <string name="settings_lyrics_not_found">Not Found</string>
     <string name="settings_lyrics_searching">Searching…</string>
     <string name="settings_lyrics_footer">Lyrics come from LRCLIB (lrclib.net), a free, community-made lyrics library.</string>
+
+    <!-- Settings ▸ AI Lyrics -->
+    <string name="ai_lyrics_header">AI Lyrics</string>
+    <string name="ai_lyrics_footer">NVIDIA’s Nemotron 3 Ultra reads each new song once: it finds every line’s feeling by its meaning (for the eyes) and writes Hindi, Urdu, Punjabi and other scripts the way fans type them. It uses your own key from openrouter.ai (free) or build.nvidia.com, so the song’s title and lyrics are sent there. Answers are saved, so a song is only asked once; until it answers, the normal version shows.</string>
+    <string name="ai_lyrics_switch">Improve with AI</string>
+    <string name="ai_lyrics_key">Key</string>
+    <string name="ai_lyrics_key_none">Not Set</string>
+    <string name="ai_lyrics_paste">Paste Key</string>
+    <string name="ai_lyrics_paste_replace">Paste New Key</string>
+    <string name="ai_lyrics_free">Free Model</string>
+    <string name="ai_lyrics_free_on">About 50 songs a day</string>
+    <string name="ai_lyrics_free_off">Paid model: faster, about $0.0003 a song</string>
+    <string name="ai_lyrics_test">Test</string>
+    <string name="ai_lyrics_remove">Remove Key</string>
+    <string name="ai_lyrics_working">Asking about “%1$s”…</string>
+    <string name="ai_lyrics_done">“%1$s” improved (%2$s s)</string>
+    <string name="ai_lyrics_test_ok">Works: “%1$s” (%2$s s)</string>
+    <string name="ai_lyrics_fail_no_key">Paste your key first.</string>
+    <string name="ai_lyrics_fail_not_a_key">That isn’t an OpenRouter (sk-or-…) or NVIDIA (nvapi-…) key. Copy it again and tap Paste.</string>
+    <string name="ai_lyrics_fail_bad_key">The key was refused. Check it, or make a new one.</string>
+    <string name="ai_lyrics_fail_no_credit">No credit left for the paid model. Turn Free Model on.</string>
+    <string name="ai_lyrics_fail_rate_limited">The free limit is used up for now; it tries again later.</string>
+    <string name="ai_lyrics_fail_unreachable">Couldn’t reach the AI; it tries again in a bit.</string>
+    <string name="ai_lyrics_fail_bad_answer">The AI’s answer didn’t fit, so the normal version stays.</string>
 
     <!-- Home-screen widgets -->
     <string name="widget_prism_label">Now Playing</string>
@@ -265,6 +313,15 @@
     <string name="widget_cd_open">Opens %1$s.</string>
     <string name="widget_cd_setup">Music Link needs access to your music. Tap to set up.</string>
     <string name="widget_apple_music">Apple Music</string>
+    <string name="widget_mode_label">Display Mode</string>
+    <string name="widget_mode_description">Switch your display between Lyrics, Eyes and Album with one tap, on a small slab of glass.</string>
+    <string name="widget_mode_lyrics">Lyrics</string>
+    <string name="widget_mode_eyes">Eyes</string>
+    <string name="widget_mode_album">Album</string>
+    <string name="widget_mode_cd_selected">%1$s, showing on your display</string>
+    <string name="widget_mode_cd_switch">%1$s. Shows it on your display.</string>
+    <string name="widget_mode_cd_disconnected">%1$s. Your display isn’t connected; opens Music Link.</string>
+    <string name="widget_mode_cd_no_eyes">%1$s. Your display’s program doesn’t have Eyes yet; opens Music Link.</string>
     <string name="widget_sample_title" translatable="false">Neon Rivers</string>
     <string name="widget_sample_artist" translatable="false">Lumen &amp; Sol</string>
     <string name="widget_sample_elapsed" translatable="false">01:24</string>
@@ -274,7 +331,9 @@
     <string name="library_title">Library</string>
     <string name="library_display_header">Your Display</string>
     <string name="library_no_display">No Display</string>
-    <string name="library_running">Running</string>
+    <string name="library_running">Display Program</string>
+    <string name="library_running_seen">%1$s, seen %2$s</string>
+    <string name="library_running_didnt_start">%1$s didn’t start</string>
     <string name="library_running_value">%1$s %2$s</string>
     <string name="library_running_local">%1$s %2$s (from your computer)</string>
     <string name="library_running_unknown">Unknown</string>
@@ -286,6 +345,13 @@
     <string name="library_update">Update</string>
     <string name="library_reinstall">Reinstall</string>
     <string name="library_installed">Installed</string>
+    <string name="library_rollback">Roll Back</string>
+    <string name="library_rollback_more">Other Versions</string>
+    <string name="library_rollback_earlier">Earlier version %1$s</string>
+    <string name="library_rollback_ran">%1$s worked on this display</string>
+    <string name="library_versions_title">Earlier Versions</string>
+    <string name="library_versions_message">Pick the %1$s version to put back on your display.</string>
+    <string name="library_version_action">Version %1$s</string>
     <string name="library_preview_description">%1$s on the display</string>
     <string name="library_step_downloading">Downloading…</string>
     <string name="library_step_asking">Getting the display ready…</string>
@@ -304,6 +370,8 @@
     <string name="library_failed_title">Couldn’t Install %1$s</string>
     <string name="library_try_again">Try Again</string>
     <string name="library_try_over_wifi">Install Over Its Wi-Fi</string>
+    <string name="library_rescue">Display Says “Didn’t Start”?</string>
+    <string name="library_rescue_footer">Tap this if your display is stuck on “Didn’t start”. Your phone joins %1$s’s own Wi-Fi and puts the music player back on it. If its screen has gone dark, press BOOT once first.</string>
     <string name="library_open_wifi">Wi-Fi Settings</string>
     <string name="library_problem_not_connected">Connect to your display first (Devices tab), then try again.</string>
     <string name="library_problem_not_supported">The program on your display can’t install from the phone yet. Put the new music player on once from your computer, then try again.</string>
@@ -324,4 +392,30 @@
     <string name="library_problem_cancelled">Cancelled.</string>
     <string name="library_problem_internal">Something went wrong in the app. The display kept its old program; try again.</string>
     <string name="library_problem_detail">%1$s (%2$s)</string>
+    <!-- v1.3: screensavers (shows) -->
+    <string name="library_shows_header">Screensavers</string>
+    <string name="library_shows_footer_connect">Connect to your display to put screensavers on it.</string>
+    <string name="library_shows_footer_unsupported">The program on this display can’t keep screensavers yet. Update the Music player above first.</string>
+    <string name="library_show_meta">Version %1$s · %2$s · over Bluetooth</string>
+    <string name="library_step_sending_show">Sending to the display…</string>
+    <string name="library_use_as_screensaver">Use as Screensaver</string>
+    <string name="library_remove_from_display">Remove from Display</string>
+    <string name="library_remove">Remove</string>
+    <string name="library_remove_title">Remove %1$s?</string>
+    <string name="library_remove_message">It comes off the display. You can put it back from here any time.</string>
+    <string name="library_screensaver_header">Screensaver Starts</string>
+    <string name="library_screensaver_footer">When the music has been paused (or nothing has played) this long. Music, a button or a new song brings Now Playing back; after 10 minutes the screen dims as usual.</string>
+    <string name="library_screensaver_after_seconds">After %1$d seconds</string>
+    <plurals name="library_screensaver_after_minutes">
+        <item quantity="one">After %1$d minute</item>
+        <item quantity="other">After %1$d minutes</item>
+    </plurals>
+    <string name="library_done_show">%1$s is on your display. Turn on Use as Screensaver to play it when the music stops.</string>
+    <string name="library_done_show_saver">%1$s is your display’s screensaver now: it plays when the music has stopped for a while.</string>
+    <string name="library_problem_no_room">There isn’t enough room on the display. Remove a screensaver you don’t use, then try again.</string>
+    <string name="library_show_problem_too_big">This screensaver is too big for your display.</string>
+    <string name="library_show_problem_not_supported">The program on your display can’t keep screensavers yet. Update the Music player first, then try again.</string>
+    <string name="library_show_problem_interrupted">Sending was interrupted. The display kept what it had; try again.</string>
+    <string name="library_show_problem_rejected">The display couldn’t store it. It kept what it had.</string>
+    <string name="library_show_problem_no_answer">The display stopped answering. Keep it close and on, then try again.</string>
 </resources>

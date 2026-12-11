@@ -70,8 +70,10 @@ fun DevicesScreen(onShowDeviceDetail: () -> Unit, modifier: Modifier = Modifier)
     val locationOn = rememberLocationServicesEnabled()
     val scope = rememberCoroutineScope()
 
-    val canScan = permissions.bluetoothSupported && permissions.bluetoothPermissions &&
-        permissions.bluetoothEnabled && locationOn
+    // Connecting to a known address needs Bluetooth but not Location (Android 11 and older need
+    // Location only for scanning).
+    val canConnect = permissions.bluetoothSupported && permissions.bluetoothPermissions && permissions.bluetoothEnabled
+    val canScan = canConnect && locationOn
     val connecting = connection is ConnectionState.Connecting
     LifecycleResumeEffect(canScan, connecting) {
         val scanning = if (canScan && !connecting) scope.launch { keepScanning(musicLink) } else null
@@ -107,7 +109,7 @@ fun DevicesScreen(onShowDeviceDetail: () -> Unit, modifier: Modifier = Modifier)
                     SavedDeviceRow(
                         device = savedDevice,
                         connection = connection,
-                        enabled = canScan || connection is ConnectionState.Connected,
+                        enabled = canConnect || connection is ConnectionState.Connected,
                         onConnect = { musicLink.connect(savedDevice) },
                         onCancel = musicLink::disconnect,
                         onShowDetail = onShowDeviceDetail,

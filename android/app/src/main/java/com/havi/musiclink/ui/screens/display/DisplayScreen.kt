@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -30,9 +33,12 @@ import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.ui.LocalMusicLink
 import com.havi.musiclink.ui.components.ActionRow
+import com.havi.musiclink.ui.components.AlertAction
+import com.havi.musiclink.ui.components.AlertActionStyle
 import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.CheckmarkRow
 import com.havi.musiclink.ui.components.GroupedSection
+import com.havi.musiclink.ui.components.IOSAlertDialog
 import com.havi.musiclink.ui.components.IOSSegmentedControl
 import com.havi.musiclink.ui.components.IOSSlider
 import com.havi.musiclink.ui.components.LargeTitleScaffold
@@ -78,6 +84,9 @@ fun DisplayScreen(
     }
 
     val connected = connection as? ConnectionState.Connected
+    // §14.2: only firmware that can switch itself off gets the button.
+    val canTurnOff = connected?.info?.supportsPowerOff == true
+    var confirmOff by remember { mutableStateOf(false) }
     val unavailableNote = when {
         enabled -> null
         connected != null && !connected.info.supportsDisplaySettings ->
@@ -123,10 +132,16 @@ fun DisplayScreen(
                     shown.mode == DisplayMode.LYRICS && !settings.sendLyrics ->
                         stringResource(R.string.display_mode_footer_lyrics_off)
                     shown.mode == DisplayMode.LYRICS -> stringResource(R.string.display_mode_footer_lyrics)
+                    shown.mode == DisplayMode.NOW_PLAYING && settings.autoMode && settings.sendLyrics &&
+                        connected?.info?.supportsLyrics == true ->
+                        stringResource(R.string.display_mode_footer_now_playing_auto)
+                    shown.mode == DisplayMode.EYES -> stringResource(R.string.display_mode_footer_eyes)
                     else -> stringResource(R.string.display_mode_footer_now_playing)
                 },
             ) {
-                val modes = DisplayMode.entries
+                // Eyes only for firmware that has them (INFO bit 6), or when the device already shows them.
+                val eyesOffered = connected?.info?.supportsEyes == true || shown.mode == DisplayMode.EYES
+                val modes = DisplayMode.entries.filter { it != DisplayMode.EYES || eyesOffered }
                 Box(
                     Modifier
                         .layoutId(SeparatorInset(16.dp))
@@ -139,12 +154,16 @@ fun DisplayScreen(
                                 when (mode) {
                                     DisplayMode.NOW_PLAYING -> R.string.display_mode_now_playing
                                     DisplayMode.LYRICS -> R.string.display_mode_lyrics
+                                    DisplayMode.EYES -> R.string.display_mode_eyes
                                 },
                             )
                         },
                         selectedIndex = modes.indexOf(shown.mode).coerceAtLeast(0),
-                        onSelect = { index -> update { it.copy(mode = modes[index]) } },
+                        // A pick (even of the mode already showing) says what the user wants:
+                        // Lyrics lets it switch to Album and back by itself, Album or Eyes holds.
+                        onSelect = { index -> if (enabled) musicLink.selectDisplayMode(modes[index]) },
                         enabled = enabled,
+                        reselect = true,
                     )
                 }
             }
@@ -202,7 +221,7 @@ fun DisplayScreen(
                         value = shown.brightness.toFloat(),
                         onValueChange = { value ->
                             val brightness = value.roundToInt().coerceIn(0, 255)
-                            if (brightness != shown.brightness) update { it.copy(brightness = brightness) }
+                            update { it.copy(brightness = brightness) }  // (unchanged values are skipped there)
                         },
                         valueRange = 0f..255f,
                         contentDescription = stringResource(R.string.display_brightness_header),
@@ -285,7 +304,33 @@ fun DisplayScreen(
                 )
             }
         }
+        if (canTurnOff) {
+            item(key = "power") {
+                GroupedSection(footer = stringResource(R.string.display_turn_off_footer)) {
+                    ActionRow(
+                        title = stringResource(R.string.display_turn_off),
+                        color = colors.systemRed,
+                        onClick = { confirmOff = true },
+                    )
+                }
+            }
+        }
     }
+
+    IOSAlertDialog(
+        visible = confirmOff && canTurnOff,
+        title = stringResource(R.string.display_turn_off_title),
+        message = stringResource(R.string.display_turn_off_message),
+        onDismissRequest = { confirmOff = false },
+        actions = listOf(
+            AlertAction(stringResource(R.string.common_cancel), AlertActionStyle.Cancel) { confirmOff = false },
+            AlertAction(stringResource(R.string.display_turn_off_confirm), AlertActionStyle.Destructive) {
+                confirmOff = false
+                haptics.success()
+                musicLink.turnOffDisplay()
+            },
+        ),
+    )
 }
 
 /**
@@ -319,8 +364,9 @@ private fun TuningSlider(
         IOSSlider(
             value = value,
             onValueChange = { raw ->
-                val rounded = (raw * 100f).roundToInt() / 100f
-                if (rounded != value) onValueChange(rounded)
+                // every value goes on: the link skips unchanged ones against the current setting
+                // (comparing with `value` here would drop a report made before the redraw)
+                onValueChange((raw * 100f).roundToInt() / 100f)
             },
             valueRange = valueRange,
             contentDescription = title,

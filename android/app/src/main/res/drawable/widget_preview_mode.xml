@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget-picker preview image (Android 8–11) of the "Display Mode" widget, Lyrics selected. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="180dp"
+        android:height="84dp"
+        android:drawable="@drawable/widget_preview_mode_panel" />
+    <item
+        android:width="48dp"
+        android:height="58dp"
+        android:drawable="@drawable/widget_preview_mode_lens"
+        android:gravity="start|center_vertical"
+        android:left="11dp" />
+    <item
+        android:width="21dp"
+        android:height="21dp"
+        android:gravity="start|center_vertical"
+        android:left="24.5dp"
+        android:drawable="@drawable/ic_widget_mode_lyrics" />
+    <item
+        android:width="21dp"
+        android:height="21dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_widget_mode_eyes" />
+    <item
+        android:width="21dp"
+        android:height="21dp"
+        android:gravity="end|center_vertical"
+        android:right="24.5dp"
+        android:drawable="@drawable/ic_widget_mode_album" />
+</layer-list>

@@ -7,12 +7,14 @@ import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.model.MediaCommand
 
 /**
- * Receives the widgets' previous / play-pause / next taps (explicit, immutable PendingIntents;
+ * Receives the widgets' previous / play-pause / next and display mode taps (explicit, immutable PendingIntents;
  * not exported) and passes them to the phone's player through the facade.
  */
 class WidgetActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        // The Display Mode widget's Lyrics / Eyes / Album.
+        if (ModeWidgetController.onAction(intent.action, MusicLinkApp.musicLink)) return
         val command = when (intent.action) {
             ACTION_TOGGLE -> MediaCommand.TOGGLE
             ACTION_NEXT -> MediaCommand.NEXT

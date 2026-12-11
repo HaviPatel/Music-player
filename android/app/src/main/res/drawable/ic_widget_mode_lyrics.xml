@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mode widget: Lyrics (speech bubble with two lines), from the approved render. Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M5,5.5h14a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-7.5L7,21v-3.5H5a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z"
+        android:strokeWidth="1.8"
+        android:strokeColor="@android:color/white"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M7.5,10h9M7.5,13.5h6"
+        android:strokeWidth="1.8"
+        android:strokeColor="@android:color/white"
+        android:strokeLineCap="round" />
+</vector>
