@@ -34,7 +34,6 @@ import com.havi.musiclink.ui.components.signalBarsFor
 import com.havi.musiclink.ui.components.tileIcon
 import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.theme.AppleTheme
-import com.havi.musiclink.ui.util.formatByteCount
 import java.util.Date
 
 /**
@@ -138,26 +137,6 @@ fun DeviceDetailScreen(
                 if (program.isNotBlank()) {
                     GroupedRow(title = stringResource(R.string.device_detail_program), value = program)
                 }
-                GroupedRow(
-                    title = stringResource(R.string.device_detail_protocol),
-                    value = info?.let { stringResource(R.string.common_protocol_version, it.protocolVersion) } ?: none,
-                )
-                GroupedRow(
-                    title = stringResource(R.string.device_detail_artwork),
-                    value = info?.let { artworkSummary(it) } ?: none,
-                )
-                GroupedRow(
-                    title = stringResource(R.string.device_detail_artwork_limit),
-                    value = info?.takeIf { it.wantsArtwork }?.let { formatByteCount(it.maxArtBytes.toLong()) } ?: none,
-                )
-                GroupedRow(
-                    title = stringResource(R.string.device_detail_display),
-                    value = info?.let { yesNo(it.hasDisplay) } ?: none,
-                )
-                GroupedRow(
-                    title = stringResource(R.string.device_detail_controls),
-                    value = info?.let { yesNo(it.hasControls) } ?: none,
-                )
             }
         }
         item(key = "connection") {
@@ -171,14 +150,6 @@ fun DeviceDetailScreen(
                             else -> R.string.devices_status_not_connected
                         },
                     ),
-                )
-                GroupedRow(
-                    title = stringResource(R.string.diagnostics_mtu),
-                    value = if (connected != null) stats.mtu.toString() else none,
-                )
-                GroupedRow(
-                    title = stringResource(R.string.diagnostics_phy),
-                    value = if (connected != null) stats.phy else none,
                 )
                 val rssi = stats.rssi
                 GroupedRow(
@@ -231,22 +202,6 @@ fun DeviceDetailScreen(
                 onClick = { confirmForget = false },
             ),
         ),
-    )
-}
-
-@Composable
-private fun yesNo(value: Boolean): String =
-    stringResource(if (value) R.string.common_yes else R.string.common_no)
-
-/** "JPEG · 240 × 240", "RGB565 · 128 × 128" or "None". */
-@Composable
-internal fun artworkSummary(info: DeviceInfo): String = when {
-    !info.wantsArtwork -> stringResource(R.string.device_detail_artwork_none)
-    else -> stringResource(
-        R.string.device_detail_artwork_value,
-        artFormatLabel(info.artFormat),
-        info.artWidth,
-        info.artHeight,
     )
 }
 

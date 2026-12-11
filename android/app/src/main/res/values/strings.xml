@@ -12,12 +12,9 @@
     <!-- Common -->
     <string name="common_cancel">Cancel</string>
     <string name="common_done">Done</string>
-    <string name="common_yes">Yes</string>
-    <string name="common_no">No</string>
     <string name="common_none" translatable="false">—</string>
     <string name="common_dbm_value">%1$d dBm</string>
     <string name="common_milliseconds_value">%1$d ms</string>
-    <string name="common_protocol_version">v%1$d</string>
 
     <!-- Now Playing -->
     <string name="nowplaying_playing_from">Playing from</string>
@@ -78,13 +75,6 @@
     <string name="device_detail_info_footer">Firmware details appear once the device is connected.</string>
     <string name="device_detail_name">Name</string>
     <string name="device_detail_firmware">Firmware</string>
-    <string name="device_detail_protocol">Protocol</string>
-    <string name="device_detail_artwork">Artwork</string>
-    <string name="device_detail_artwork_value">%1$s · %2$d × %3$d</string>
-    <string name="device_detail_artwork_none">None</string>
-    <string name="device_detail_artwork_limit">Artwork Buffer</string>
-    <string name="device_detail_display">Display</string>
-    <string name="device_detail_controls">Buttons</string>
     <string name="device_detail_connection_header">Connection</string>
     <string name="device_detail_status">Status</string>
     <string name="device_detail_connected_since">Connected Since</string>
