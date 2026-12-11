@@ -242,6 +242,17 @@ ideas 1 and 4 and asked for an app "turn off" (only off: waking stays on BOOT).
 - INFO v1.6: features2, lineArtBytes, screenWidth/Height after buildId (sent when any is set).
 - Tests: firmware host `v16_*`, interop `run.sh v16`, app ProtocolV16Test / LineArtLayoutTest.
   Not tried on the board yet.
+- **1.6.0 bug (user, Dec 11): "Didn't start" after installing.** In full-screen lyrics the cover
+  copy sits in `copyArt_`, and `coverCopyOk()` only looked at `copy_`, so both low-RAM checks in
+  NowPlayingApp::begin (before BLE, and < 40 KB after) kept the ~58 KB copy: on the board BLE then
+  ran out of memory and every start failed the trial (§10.4). Also the first lend happened before
+  `link_.begin()` (impl_ null), so the store never got memory. Fixed in 1.6.1: coverCopyOk counts
+  the lent copy, `relendLineArt()` after begin, `MusicLink::dropLineArt()` re-sends INFO without
+  drawn lyrics when the copy is freed. Host check: `render_c3 240 320 x - copycheck`.
+- Rescue: the updater's "Didn't start" screen is Wi-Fi only (no BLE), so a forgotten display can't
+  be found. App Library ▸ "Display Says Didn't Start?" (`LibraryManager.rescueDevice()`: the last
+  display with a saved hotspot name + secret) installs over its Wi-Fi without Bluetooth, then
+  reconnects (and saves the display again).
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

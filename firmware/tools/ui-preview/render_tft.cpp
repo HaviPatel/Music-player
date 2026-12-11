@@ -104,6 +104,13 @@ struct FakeLyrics : nptui::LyricsSource {
   uint32_t startMs(int index) const override {
     return index >= 0 && index < store.lineCount() ? store.startMs(static_cast<uint16_t>(index)) : 0xFFFFFFFFu;
   }
+  // v1.6: the memory the UI lends for the phone's line pictures (nullptr: taken back)
+  uint8_t* lent = nullptr;
+  size_t lentBytes = 0;
+  void lendArtMemory(uint8_t* p, size_t n) override {
+    lent = p;
+    lentBytes = n;
+  }
   // Loads lines as the phone would send them (LYRICS_BEGIN + one LYRICS_LINES frame).
   void load(uint32_t trackId, bool synced, const std::vector<std::pair<uint32_t, std::string>>& lines) {
     musiclink::LyricsBeginFrame b;
@@ -168,6 +175,31 @@ int main(int argc, char** argv) {
   lyrics.store.init(6144);
   ui.setLyricsSource(&lyrics);
   printf("%dx%d art=%u\n", tft.width(), tft.height(), art);
+  if (variant == "copycheck") {
+    // NowPlayingC3 1.6.0 didn't start on the board: in full-screen lyrics the cover copy was lent
+    // out for the line pictures and coverCopyOk() said "no copy", so the low-RAM checks never
+    // gave it back and Bluetooth ran out of memory. The copy counts while it's lent.
+    int bad = 0;
+    auto check = [&](bool ok, const char* what) {
+      printf("[%s] %s\n", ok ? " OK " : "FAIL", what);
+      if (!ok) ++bad;
+    };
+    check(ui.coverCopyOk() && lyrics.lent == nullptr, "cover view: the copy is the UI's, nothing lent");
+    ui.setView(0, 1, 0);
+    check(lyrics.lent != nullptr && lyrics.lentBytes == ui.coverCopyBytes(), "full-screen lyrics: the copy is lent");
+    check(ui.coverCopyOk(), "full-screen lyrics: the copy still counts (the low-RAM checks can free it)");
+    check(ui.lineArtSlotBytes() > 0, "full-screen lyrics: drawn lyrics offered");
+    lyrics.lent = nullptr;  // (as if the first lend went nowhere: Bluetooth wasn't up yet)
+    ui.relendLineArt();
+    check(lyrics.lent != nullptr, "lent again once Bluetooth is up");
+    ui.releaseCoverCopy();
+    check(!ui.coverCopyOk() && lyrics.lent == nullptr && ui.lineArtSlotBytes() == 0,
+          "low RAM: the copy is freed and taken back from the lyrics");
+    ui.setView(0, 0, 0);
+    ui.setView(0, 1, 0);
+    check(lyrics.lent == nullptr, "no copy: nothing lent afterwards");
+    return bad == 0 ? 0 : 1;
+  }
   if (artDir == "-") return 0;
   ui.setDeviceName("MusicLink-3F2A");
 

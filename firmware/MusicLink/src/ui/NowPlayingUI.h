@@ -163,6 +163,12 @@ class NowPlayingUI {
   uint8_t flags() const { return flags_; }
 
   // v1.1 lyrics: where to read them, and "they changed" (from MusicLink's lyrics callbacks).
+  // Lends the line-picture memory again (call once whoever gets it can take it, e.g. after
+  // Bluetooth has started: a lend before that is lost).
+  void relendLineArt() {
+    lyArtReclaim();
+    lyArtLend();
+  }
   void setLyricsSource(nptui::LyricsSource* src) {
     lyArtReclaim();
     lySrc_ = src;
@@ -186,7 +192,8 @@ class NowPlayingUI {
 
   bool spritesOk() const { return spritesOk_; }
   bool decoderOk() const { return jpeg_ != nullptr && band_ != nullptr; }
-  bool coverCopyOk() const { return copy_ != nullptr; }
+  // (in full-screen lyrics the copy is lent out for the phone's line pictures: still ours)
+  bool coverCopyOk() const { return copy_ != nullptr || copyArt_ != nullptr; }
   // Bytes this UI holds on the heap besides the text sprites (for the [mem] log).
   uint32_t coverCopyBytes() const { return copy_ || copyArt_ ? copyBytes() : 0; }
   // v1.6: bytes for each of the phone's three line pictures (INFO lineArtBytes): a third of the

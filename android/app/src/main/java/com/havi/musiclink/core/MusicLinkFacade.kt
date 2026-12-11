@@ -109,6 +109,13 @@ interface MusicLinkFacade {
     fun knowsUpdateHotspot(device: BleDevice): Boolean
 
     /**
+     * A display that may be waiting on its update Wi-Fi ("Didn't start") which this phone can still
+     * install on without Bluetooth, even after it was forgotten; null if none. An install with
+     * overWifi = true goes to it when no display is connected.
+     */
+    fun rescueDisplay(): BleDevice?
+
+    /**
      * Switches the connected display off (screen dark, Bluetooth off; its BOOT button wakes it).
      * Only for displays with [com.havi.musiclink.core.model.DeviceInfo.supportsPowerOff]; does
      * nothing when none is connected.

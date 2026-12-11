@@ -287,6 +287,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   // v1.6
   bool powerOffRequested = false;
   LineArtStore lineArt;  // its memory is lent by the sketch (setLineArtMemory)
+  DeviceInfo info;       // what INFO says (kept, so dropLineArt() can say it again without drawn lyrics)
   PendingShowStatus pendingShow;     // the newest SHOW_STATUS the stack had no buffer for
   int8_t pendingIdx = -1;    // completed image waiting for loop()
   int8_t loopOwnedIdx = -1;  // image handed to the sketch
@@ -968,7 +969,7 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   d->rxChr->setCallbacks(d);
   d->txChr->setCallbacks(d);
 
-  DeviceInfo info;
+  DeviceInfo& info = d->info;
   info.artFormat = d->artFormat;
   info.artWidth = config.artWidth;
   info.artHeight = config.artHeight;
@@ -1386,6 +1387,21 @@ bool MusicLink::takePowerOffRequest() {
   const bool asked = impl_->powerOffRequested;
   impl_->powerOffRequested = false;
   return asked;
+}
+
+void MusicLink::dropLineArt() {
+  if (impl_ == nullptr) return;
+  Impl* d = impl_;
+  Lock l(d->stateMutex);
+  d->cfg.lineArtBytes = 0;
+  d->lineArt.setMemory(nullptr, 0);
+  d->lineArt.configure(0);
+  if (d->infoChr == nullptr || d->info.lineArtBytes == 0) return;
+  d->info.features2 = static_cast<uint8_t>(d->info.features2 & ~kFeature2DrawnLyrics);
+  d->info.lineArtBytes = 0;
+  uint8_t infoBuf[kMaxInfoSize];
+  const size_t infoLen = encodeInfo(infoBuf, sizeof infoBuf, d->info);
+  d->infoChr->setValue(infoBuf, infoLen);
 }
 
 void MusicLink::setLineArtMemory(uint8_t* p, size_t n) {

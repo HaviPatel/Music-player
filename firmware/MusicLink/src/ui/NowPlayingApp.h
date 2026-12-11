@@ -425,6 +425,7 @@ class NowPlayingApp {
     const bool ok = link_.begin(lc);
     bleStarted_ = true;  // (even if it failed half way: powerOff() then still shuts it down)
     if (!ok) Serial.println("MusicLink: BLE init failed");
+    ui_.relendLineArt();  // (a lend before Bluetooth started went nowhere)
     link_.reportDisplay(nptui::toDisplay(settings_));  // DISPLAY_STATE after the phone's HELLO
     Serial.printf("[mem] lyrics store %lu bytes\n", static_cast<unsigned long>(link_.lyricsMemoryBytes()));
     refreshScreensaver();
@@ -433,6 +434,7 @@ class NowPlayingApp {
     // Keep >= 40 KB free for BLE at run time; without the copy the animation decodes every frame.
     if (ESP.getFreeHeap() < 40u * 1024u && ui_.coverCopyOk()) {
       ui_.releaseCoverCopy();
+      link_.dropLineArt();  // (the drawn lyrics lived in the copy)
       Serial.println("low RAM: released the cover copy (the pause animation decodes each frame instead)");
     }
 

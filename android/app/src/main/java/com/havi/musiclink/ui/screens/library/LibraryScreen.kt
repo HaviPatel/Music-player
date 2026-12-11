@@ -183,6 +183,21 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
                 }
             }
         }
+        // A display waiting on its update Wi-Fi ("Didn't start") can't be found over Bluetooth, even
+        // after Forget: this phone can still reach it there and install the program again.
+        val rescue = remember(connection, install) { if (connected == null) musicLink.rescueDisplay() else null }
+        val rescueProgram = programs.firstOrNull()
+        if (rescue != null && rescueProgram != null) {
+            item(key = "rescue") {
+                GroupedSection(footer = stringResource(R.string.library_rescue_footer, rescue.displayName)) {
+                    ActionRow(
+                        title = stringResource(R.string.library_rescue),
+                        onClick = { startInstall(rescueProgram.id, overWifi = true) },
+                        enabled = running == null,
+                    )
+                }
+            }
+        }
         if (library.items.isEmpty()) {
             item(key = "empty") { EmptyLibrary(library) }
         }

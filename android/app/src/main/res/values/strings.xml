@@ -360,6 +360,8 @@
     <string name="library_failed_title">Couldn’t Install %1$s</string>
     <string name="library_try_again">Try Again</string>
     <string name="library_try_over_wifi">Install Over Its Wi-Fi</string>
+    <string name="library_rescue">Display Says “Didn’t Start”?</string>
+    <string name="library_rescue_footer">Tap this if your display is stuck on “Didn’t start”. Your phone joins %1$s’s own Wi-Fi and puts the music player back on it. If its screen has gone dark, press BOOT once first.</string>
     <string name="library_open_wifi">Wi-Fi Settings</string>
     <string name="library_problem_not_connected">Connect to your display first (Devices tab), then try again.</string>
     <string name="library_problem_not_supported">The program on your display can’t install from the phone yet. Put the new music player on once from your computer, then try again.</string>

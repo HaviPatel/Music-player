@@ -212,6 +212,21 @@ internal class LibraryManager(
     fun knowsHotspot(device: BleDevice): Boolean =
         prefs.getString(KEY_SSID + device.address, null) != null && prefs.getString(KEY_SECRET + device.address, null) != null
 
+    /**
+     * A display this phone installed on before and can reach on its update Wi-Fi without Bluetooth:
+     * the one installed on last. For a display waiting in its updater ("Didn't start", §10.4) even
+     * after the user forgot it, where Bluetooth can't find it.
+     */
+    fun rescueDevice(): BleDevice? {
+        val last = prefs.getString(KEY_LAST, null)
+        val address = last?.takeIf { knowsHotspot(BleDevice(it, null)) }
+            ?: prefs.all.keys.filter { it.startsWith(KEY_SSID) }.map { it.removePrefix(KEY_SSID) }
+                .sorted().firstOrNull { knowsHotspot(BleDevice(it, null)) }
+            ?: return null
+        val name = prefs.getString(KEY_NAME + address, null) ?: prefs.getString(KEY_SSID + address, null)
+        return BleDevice(address, name)
+    }
+
     private class Stop(val problem: InstallProblem, val detail: String? = null) : Exception(detail)
 
     private suspend fun runInstall(item: LibraryItem, overWifi: Boolean) {
@@ -250,6 +265,7 @@ internal class LibraryManager(
             device = (connection.value as? ConnectionState.Connected)?.device
                 ?: (connection.value as? ConnectionState.Connecting)?.device
                 ?: (connection.value as? ConnectionState.Disconnected)?.device
+                ?: rescueDevice() // (forgotten, but still waiting on its Wi-Fi)
                 ?: throw Stop(InstallProblem.NOT_CONNECTED)
             if (!knowsHotspot(device)) throw Stop(InstallProblem.NOT_CONNECTED, "no earlier install from this phone")
         } else {
@@ -284,7 +300,11 @@ internal class LibraryManager(
             }
             if (reply.ssid.isEmpty()) throw Stop(InstallProblem.REJECTED, "no hotspot name")
             ssid = reply.ssid
-            prefs.edit().putString(KEY_SSID + device.address, ssid).apply()
+            prefs.edit()
+                .putString(KEY_SSID + device.address, ssid)
+                .putString(KEY_NAME + device.address, device.name)
+                .putString(KEY_LAST, device.address)
+                .apply()
             delay(HANDOVER_MS) // it restarts into the updater and opens the hotspot
         }
 
@@ -482,6 +502,8 @@ internal class LibraryManager(
         private const val LIST_FILE = "library.json"
         private const val KEY_SECRET = "secret."
         private const val KEY_SSID = "ssid."
+        private const val KEY_NAME = "name."
+        private const val KEY_LAST = "last_hotspot"
         private const val KEY_CHECKED_AT = "checked_at"
         private const val MAX_LIST_BYTES = 256L * 1024
         private const val MAX_PREVIEW_BYTES = 1024L * 1024

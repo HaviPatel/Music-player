@@ -250,6 +250,9 @@ class MusicLink {
   // Lends memory for the three line slots (at least 3 x config.lineArtBytes; nullptr takes it
   // back). Either way the stored lines are dropped.
   void setLineArtMemory(uint8_t* p, size_t n);
+  // No drawn lyrics after all (the sketch needs the memory back for good): INFO stops offering
+  // them, so a phone that connects from now on sends the plain lines only.
+  void dropLineArt();
   // The complete drawn line `index` if it is for this track, text (CRC-32 of the line as
   // received) and screen size: copies its words into `out` and points `pixels` at their pictures
   // (valid until setLineArtMemory() or a new line in the same slot, index % 3).

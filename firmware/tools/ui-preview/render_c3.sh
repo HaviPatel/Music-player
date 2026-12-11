@@ -35,6 +35,7 @@ g++ -std=c++17 -O1 -Wall -Wextra -D__LINUX__ -DNO_SIMD -DRENDER_LGFX -DLGFX_LINU
   -I"$FW/MusicLink/src" -I"$FW/MusicLink/examples/NowPlayingC3" "$HERE/render_tft.cpp" "$JPEGDEC/JPEGDEC.cpp" \
   "$FW/MusicLink/src/MusicLinkProtocol.cpp" "${OBJS[@]}" -o "$OUT/render_c3" 2>&1 | { grep -v -e "$JPEGDEC" -e "$LGFX" || true; }
 
+"$OUT/render_c3" 240 320 x - copycheck  # the cover copy still counts while lent (1.6.0 bug)
 S="$("$OUT/render_c3" 240 320 x - | sed 's/.*art=//')"
 C=$((S / 2))
 convert -size ${S}x${S} radial-gradient:'#ff5a4e'-'#3b0306' -fill '#120002' \

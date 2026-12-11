@@ -278,6 +278,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = libraryManager.knowsHotspot(device)
 
+    override fun rescueDisplay(): BleDevice? = libraryManager.rescueDevice()
+
     override fun turnOffDisplay() = engine.powerOffDisplay()
 
     override fun deleteShow(showId: String) = engine.deleteShow(showId)

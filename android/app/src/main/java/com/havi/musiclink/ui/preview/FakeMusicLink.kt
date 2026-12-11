@@ -176,6 +176,8 @@ class FakeMusicLink(
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = true
 
+    override fun rescueDisplay(): BleDevice? = null
+
     override fun turnOffDisplay() = Unit
 
     override fun deleteShow(showId: String) {
