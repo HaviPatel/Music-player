@@ -72,6 +72,7 @@ enum class FrameType : uint8_t {
   ShowEnd = 0x72,
   ShowDelete = 0x73,
   SetScreensaver = 0x74,
+  SetPicture = 0x75,   // v1.9 §17
   Command = 0x80,
   ArtStatus = 0x81,
   SyncRequest = 0x82,
@@ -122,6 +123,8 @@ enum FeatureBits : uint8_t {
 enum Feature2Bits : uint8_t {
   kFeature2PowerOff = 1u << 0,     // POWER_OFF (§14.2)
   kFeature2DrawnLyrics = 1u << 1,  // LINE_ART_* (§14.3)
+  kFeature2Pictures = 1u << 2,     // v1.9 §17: SET_DISPLAY mode 3 (picture), SET_PICTURE, SHOWS.picture
+  kFeature2TwoModes = 1u << 3,     // v1.9 §17: only modes 0 (now playing) and 3 (picture) are offered
 };
 
 const char* toString(PlayState s);
@@ -447,6 +450,10 @@ bool parseShowChunk(const uint8_t* frame, size_t len, uint32_t& offset, const ui
 // SHOW_DELETE: id cut to 31 bytes.
 bool parseShowDelete(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */);
 bool parseSetScreensaver(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */, uint16_t& delaySec);
+// v1.9 §17 SET_PICTURE: id cut to 31 bytes ("" = none).
+bool parseSetPicture(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */);
+// v1.9 §17: picture shows have ids starting "pic-"; they never become the screensaver by themselves.
+bool isPictureId(const char* id);
 
 constexpr size_t kMaxShowStatusFrameSize = 1 + 1 + 4 + 1 + kMaxShowIdBytes;
 size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t received, const char* id);
@@ -457,13 +464,17 @@ struct ShowListEntry {
   uint32_t size;
 };
 constexpr size_t kMaxShowsFrameSize =
-    1 + 4 + 4 + 1 + kMaxShowIdBytes + 2 + 1 + kMaxShows * (1 + kMaxShowIdBytes + 1 + kMaxShowBuildBytes + 4);
+    1 + 4 + 4 + 1 + kMaxShowIdBytes + 2 + 1 + kMaxShows * (1 + kMaxShowIdBytes + 1 + kMaxShowBuildBytes + 4) +
+    1 + kMaxShowIdBytes;  // v1.9 §17: the picture
+// picture: nullptr = not sent (a device without picture mode); else appended after the list.
 size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalBytes, const char* screensaver,
-                   uint16_t delaySec, const ShowListEntry* items, size_t count);
+                   uint16_t delaySec, const ShowListEntry* items, size_t count, const char* picture = nullptr);
 
 // The .show file (§11.3).
 constexpr uint32_t kShowFileMagic = 0x48534C4Du;  // "MLSH" little-endian
 constexpr size_t kShowHeaderBytes = 32;
+constexpr uint16_t kShowFlagLoop = 0x0001;   // flags bit0: play the frames round and round
+constexpr uint16_t kShowFlagPixels = 0x0002; // v1.9 flags bit1: pixel art, drawn bigger by whole steps (sharp)
 constexpr uint16_t kMaxShowFrames = 1024;
 constexpr uint16_t kMaxShowSide = 320;
 struct ShowHeader {
@@ -708,6 +719,8 @@ class ReceiverListener {
   virtual void onShowStatus(ShowStatus, uint32_t /*received*/, const char* /*id*/) {}
   virtual void onShowDelete(const char* /*id*/) {}
   virtual void onSetScreensaver(const char* /*id*/, uint16_t /*delaySec*/) {}
+  // v1.9 §17.
+  virtual void onSetPicture(const char* /*id*/) {}
 };
 
 class Receiver {

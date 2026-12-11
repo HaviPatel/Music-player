@@ -65,6 +65,10 @@ object ShowFrames {
             .u16(delaySec.coerceIn(0, 0xFFFF))
             .build()
 
+    /** v1.9 §17: [showId] "" = no picture (picture mode then says so on the screen). */
+    fun setPicture(showId: String): ByteArray =
+        FrameBuilder(FrameType.SET_PICTURE).str(showId, Protocol.MAX_SHOW_ID_BYTES).build()
+
     /** SHOWS payload (after the type byte); null when it is cut short. */
     internal fun decodeShows(reader: ByteReader): DeviceShows? {
         if (reader.remaining < 8) return null
@@ -81,7 +85,9 @@ object ShowFrames {
             if (reader.remaining < 4) return null
             items += ShowEntry(id, build, reader.u32())
         }
-        return DeviceShows(free, total, screensaver, delay, items)
+        // v1.9: the picture, after the list (older devices end here)
+        val picture = if (reader.remaining > 0) reader.strOrNull() ?: "" else ""
+        return DeviceShows(free, total, screensaver, delay, items, picture)
     }
 
     internal fun encodeShows(shows: DeviceShows): ByteArray {
@@ -94,6 +100,7 @@ object ShowFrames {
         for (item in shows.items) {
             b.str(item.id, Protocol.MAX_SHOW_ID_BYTES).str(item.build, Protocol.MAX_SHOW_BUILD_BYTES).u32(item.size)
         }
+        if (shows.picture.isNotEmpty()) b.str(shows.picture, Protocol.MAX_SHOW_ID_BYTES)
         return b.build()
     }
 }

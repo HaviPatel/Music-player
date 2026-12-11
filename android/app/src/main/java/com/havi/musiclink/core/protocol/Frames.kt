@@ -249,6 +249,8 @@ object DeviceInfoCodec {
             supportsColors = features and 0x80 != 0,
             supportsPowerOff = features2 and 0x01 != 0,
             supportsDrawnLyrics = features2 and 0x02 != 0,
+            supportsPictures = features2 and 0x04 != 0,
+            twoModes = features2 and 0x08 != 0,
             lineArtBytes = lineArtBytes,
             screenWidth = screenWidth,
             screenHeight = screenHeight,
@@ -269,7 +271,8 @@ object DeviceInfoCodec {
             .u8(features)
             .u8(info.jpegQuality)
             .str(info.firmwareName)
-        val features2 = (if (info.supportsPowerOff) 0x01 else 0) or (if (info.supportsDrawnLyrics) 0x02 else 0)
+        val features2 = (if (info.supportsPowerOff) 0x01 else 0) or (if (info.supportsDrawnLyrics) 0x02 else 0) or
+            (if (info.supportsPictures) 0x04 else 0) or (if (info.twoModes) 0x08 else 0)
         val v16 = features2 != 0 || info.lineArtBytes > 0 || info.screenWidth > 0 || info.screenHeight > 0
         // §10.1: a buildId needs maxLyricsBytes (then always sent, 0 = none) in front of it.
         if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty() || v16) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))

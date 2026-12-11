@@ -35,7 +35,7 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.6.5"
+#define NOWPLAYING_C3_VERSION "1.8.0"
 // The exact build, sent to the phone (its Library compares it with the list on GitHub). The
 // library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
 #ifndef LIBRARY_BUILD_ID
@@ -130,7 +130,9 @@ void setup() {
 #endif
   app.setBuildId(LIBRARY_BUILD_ID);
   app.enableShows();  // animations from the phone's Library, played as the screensaver (PROTOCOL.md §11)
-  app.enableEyes();   // the "Eyes" display mode: eyes that live with the music (PROTOCOL.md §12)
+  // v1.9 picture mode: a picture or GIF from the app, full screen (PROTOCOL.md §17). This display
+  // offers just two modes, Album and Picture (no Lyrics or Eyes).
+  app.enablePictures(true);
   started = app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");

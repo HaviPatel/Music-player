@@ -273,6 +273,38 @@ int main(int argc, char** argv) {
   if (artDir == "-") return 0;
   ui.setDeviceName("MusicLink-3F2A");
 
+  // v1.9 picture mode: every frame of a .show file (artDir = the file) the way NowPlayingApp
+  // draws it: full screen, pixel art doubled when flags bit1 says so. "shownote": no picture yet.
+  if (variant == "show" || variant == "showland" || variant == "shownote") {
+    ui.setView(variant == "showland" ? 1 : 0, 0, 0);
+    ui.beginShow();
+    if (variant == "shownote") {
+      ui.drawShowNote("No picture yet", "Add one in the Display tab");
+      dump(tft, out + "_note.ppm");
+      return 0;
+    }
+    std::vector<uint8_t> file = readFile(artDir);
+    musiclink::ShowHeader h;
+    if (!musiclink::parseShowFile(file.data(), file.size(), h)) {
+      fprintf(stderr, "not a show file: %s\n", artDir.c_str());
+      return 1;
+    }
+    printf("show %ux%u, %u frames of %u ms, flags %u\n", h.width, h.height, h.frameCount, h.frameMs, h.flags);
+    for (uint16_t i = 0; i < h.frameCount; ++i) {
+      const uint8_t* jpeg = nullptr;
+      uint32_t n = 0;
+      if (!musiclink::showFrame(file.data(), file.size(), i, jpeg, n)) return 1;
+      if (!ui.drawShowFrame(jpeg, n, (h.flags & musiclink::kShowFlagPixels) != 0)) {
+        fprintf(stderr, "frame %u didn't decode\n", i);
+        return 1;
+      }
+      char name[32];
+      snprintf(name, sizeof name, "_f%03u.ppm", i);
+      dump(tft, out + name);
+    }
+    return 0;
+  }
+
   if (variant == "portrait") {
     ui.setView(0, 0, SHOW_PROGRESS ? 2 : 0);
     ui.showWaiting();

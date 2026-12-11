@@ -276,6 +276,15 @@ class NowPlayingApp {
   // Call before begin().
   void enableEyes() { eyesWanted_ = true; }
 
+  // v1.9: the "Picture" display mode (mode 3, PROTOCOL.md §17): a picture or GIF from the phone,
+  // full screen, kept in the show storage (so it needs enableShows() too). onlyAlbumAndPicture:
+  // this display offers just Album (now playing) and Picture; Lyrics and Eyes are switched off.
+  // Call before begin().
+  void enablePictures(bool onlyAlbumAndPicture = false) {
+    picturesWanted_ = true;
+    twoModes_ = onlyAlbumAndPicture;
+  }
+
   // Settings saved with "save" (unless config.h changed since). Call first in setup().
   void loadSettings() {
     Preferences prefs;
@@ -292,7 +301,7 @@ class NowPlayingApp {
     settings_ = s.saved;
     if (settings_.panel >= cfg_.panelPresets) settings_.panel = cfg_.defaults.panel;
     settings_.rotation &= 3;
-    settings_.mode = settings_.mode > 2 ? 0 : settings_.mode;  // (2 = eyes: checked in begin())
+    settings_.mode = settings_.mode > 3 ? 0 : settings_.mode;  // (2 = eyes, 3 = picture: checked in begin())
     settings_.flags &= 3;
     Serial.println("tuning: using the values saved with 'save' (type 'reset' for config.h)");
   }
@@ -312,7 +321,7 @@ class NowPlayingApp {
   // UI buffers (before BLE: they want big contiguous blocks), MusicLink, the waiting screen.
   bool begin() {
     const uint16_t artSize = ui_.begin();  // the phone scales the cover to this
-    if (settings_.mode == 2 && !eyesWanted_) settings_.mode = 0;
+    settings_.mode = allowedMode(settings_.mode);
     ui_.setTone(settings_.tone, false);
     ui_.setView(settings_.rotation, uiMode(settings_.mode), settings_.flags);
     ui_.setLyricsSource(&lyricsSource_);
@@ -416,18 +425,26 @@ class NowPlayingApp {
     lc.jpegQuality = 0;  // phone picks the best quality that fits
     lc.hasDisplay = true;
     lc.hasControls = cfg_.bootPin >= 0 || cfg_.playPin >= 0;
-    lc.maxLyricsBytes = cfg_.maxLyricsBytes;
+    // Album + Picture only: no lyrics come (no lyrics screen), which keeps their RAM and their
+    // Bluetooth traffic free.
+    lc.maxLyricsBytes = twoModes_ ? 0 : cfg_.maxLyricsBytes;
     lc.displaySettings = true;
     lc.buildId = buildId_;
     lc.updateMode = static_cast<bool>(updateHandler_);
     lc.shows = showsWanted_;
-    lc.eyes = eyesWanted_;
+    lc.eyes = eyesWanted_ && !twoModes_;
+    lc.pictures = picturesWanted_ && showsWanted_;
+    lc.twoModes = twoModes_;
     lc.colors = true;  // v1.5: cover colours (eyes, lyrics) and the feelings in the lyrics (eyes)
     lc.powerOff = powerOffMs_ > 0;  // v1.6: the phone can switch it off (the same as holding BOOT)
     // v1.6 drawn lyrics: the phone draws the lyric lines; they live in the paused-cover copy,
     // which the full-screen lyrics don't use.
-    if (cfg_.maxLyricsBytes > 0) {
+    if (lc.maxLyricsBytes > 0) {
       lc.lineArtBytes = ui_.lineArtSlotBytes();
+      lc.screenWidth = static_cast<uint16_t>(ui_.width0());
+      lc.screenHeight = static_cast<uint16_t>(ui_.height0());
+    }
+    if (lc.pictures) {  // v1.9: the phone makes pictures at exactly this size
       lc.screenWidth = static_cast<uint16_t>(ui_.width0());
       lc.screenHeight = static_cast<uint16_t>(ui_.height0());
     }
@@ -451,6 +468,7 @@ class NowPlayingApp {
     ui_.showWaiting();
     activity();
     syncEyes(false);
+    syncPicture(false);  // (a photo frame works before the phone connects too)
     Serial.printf("cover %ux%u, advertising as \"%s\"\n", artSize, artSize, link_.deviceName());
     Serial.printf("[mem] screen strips %lu bytes (one block), fonts %lu bytes\n",
                   static_cast<unsigned long>(ui_.arenaBytes()), static_cast<unsigned long>(ui_.fontBytes()));
@@ -490,6 +508,7 @@ class NowPlayingApp {
     }
 
     updateScreensaver();
+    updatePicture();
     tickDip();
     updateBacklight();
     if (saveDue_ && millis() - changedAt_ >= kSaveDelayMs) {  // debounced: slider drags write once
@@ -634,19 +653,31 @@ class NowPlayingApp {
   void showsChanged() {
     refreshScreensaver();
     Serial.printf("[show] screensaver \"%s\", %u s\n", ssId_, ssDelayS_);
+    if (pictureUp_) {  // v1.9: another picture chosen (or this one deleted): fade through dark to it
+      char id[musiclink::kMaxShowIdBytes + 1];
+      link_.picture(id);
+      if (strcmp(id, picId_) == 0) return;  // (another show came or went; a replaced one reopens after it)
+      pictureSwap_ = true;
+      if (!startDip(false)) {
+        pictureSwap_ = false;
+        syncPicture(true);
+      }
+      return;
+    }
     if (!showOpen_) return;
     showOpen_ = false;
     link_.showClose();
     if (ssId_[0] == '\0' || !openShow()) ui_.endShow(true);
   }
 
-  bool openShow() {
+  bool openShow() { return openShow(ssId_); }
+  bool openShow(const char* id) {
     uint32_t size = 0;
-    const uint8_t* d = link_.showOpen(ssId_, size);
+    const uint8_t* d = link_.showOpen(id, size);
     musiclink::ShowHeader h;
     if (d == nullptr || !musiclink::parseShowHeader(d, size, h)) {
       link_.showClose();
-      Serial.printf("[show] \"%s\" could not be opened\n", ssId_);
+      Serial.printf("[show] \"%s\" could not be opened\n", id);
       return false;
     }
     showData_ = d;
@@ -655,20 +686,42 @@ class NowPlayingApp {
     showStart_ = millis();
     showFrame_ = -1;
     showOpen_ = true;
-    Serial.printf("[show] \"%s\": %ux%u, %u frames of %u ms\n", ssId_, h.width, h.height, h.frameCount, h.frameMs);
+    Serial.printf("[show] \"%s\": %ux%u, %u frames of %u ms\n", id, h.width, h.height, h.frameCount, h.frameMs);
     return true;
   }
 
-  void closeShow(bool redraw = true) {
+  // Lets go of the show's flash (what it drew stays on the screen).
+  void dropShow() {
     if (!showOpen_) return;
     showOpen_ = false;
     showData_ = nullptr;
     link_.showClose();
+  }
+
+  // Ends the screensaver (the picture mode's show isn't the screensaver's to end).
+  void closeShow(bool redraw = true) {
+    if (!showOpen_ || pictureUp_) return;
+    dropShow();
     ui_.endShow(redraw);
   }
 
+  // The current frame of the open show: one JPEG decode when it's time for the next frame.
+  void drawShowFrame(uint32_t now) {
+    uint32_t idx = (now - showStart_) / showHdr_.frameMs;
+    if (idx >= showHdr_.frameCount) {
+      idx = (showHdr_.flags & 1u) != 0 ? idx % showHdr_.frameCount : showHdr_.frameCount - 1u;
+    }
+    if (static_cast<int32_t>(idx) == showFrame_) return;
+    showFrame_ = static_cast<int32_t>(idx);
+    const uint8_t* jpeg = nullptr;
+    uint32_t n = 0;
+    if (musiclink::showFrame(showData_, showSize_, static_cast<uint16_t>(idx), jpeg, n)) {
+      ui_.drawShowFrame(jpeg, n, (showHdr_.flags & musiclink::kShowFlagPixels) != 0);
+    }
+  }
+
   void updateScreensaver() {
-    if (eyes_.running()) return;  // the eyes have their own idle life
+    if (eyes_.running() || pictureUp_) return;  // the eyes have their own idle life; a picture stays
     const uint32_t now = millis();
     // stopped music: paused, connected with nothing playing, or no phone
     const bool quiet = (ui_.idle() || ui_.paused()) && !ui_.testPattern() && !link_.showReceiving();
@@ -698,19 +751,81 @@ class NowPlayingApp {
       ssDone_ = true;  // now the usual dimming
       return;
     }
-    uint32_t idx = (now - showStart_) / showHdr_.frameMs;
-    if (idx >= showHdr_.frameCount) {
-      idx = (showHdr_.flags & 1u) != 0 ? idx % showHdr_.frameCount : showHdr_.frameCount - 1u;
+    drawShowFrame(now);
+  }
+
+  // ---- v1.9 picture mode ----
+  // Mode 3 puts the chosen picture (a show from the phone, made at the screen's size) on the
+  // whole screen until another mode is picked; the music keeps playing underneath, and buttons
+  // still work. A GIF plays its frames; a still picture is decoded once.
+  bool pictureWanted() const { return picturesWanted_ && settings_.mode == 3 && !ui_.testPattern(); }
+
+  // The modes this display offers (anything else shows Album).
+  uint8_t allowedMode(uint8_t mode) const {
+    if (mode == 3) return picturesWanted_ && showsWanted_ ? 3 : 0;
+    if (twoModes_ && (mode == 1 || mode == 2)) return 0;
+    if (mode == 2 && !eyesWanted_) return 0;
+    return mode > 3 ? 0 : mode;
+  }
+
+  // Into / out of the picture, or the picture changed; restart = draw it again (turned, new picture).
+  void syncPicture(bool restart) {
+    const bool want = pictureWanted();
+    if (!want) {
+      if (!pictureUp_) return;
+      pictureUp_ = false;
+      dropShow();
+      ui_.endShow(!(eyesWanted_ && settings_.mode == 2));  // (straight into the eyes: they take the screen)
+      Serial.println("[picture] off");
+      return;
     }
-    if (static_cast<int32_t>(idx) == showFrame_) return;
-    showFrame_ = static_cast<int32_t>(idx);
-    const uint8_t* jpeg = nullptr;
-    uint32_t n = 0;
-    if (musiclink::showFrame(showData_, showSize_, static_cast<uint16_t>(idx), jpeg, n)) ui_.drawShowFrame(jpeg, n);
+    if (pictureUp_ && !restart) return;
+    pictureUp_ = false;
+    dropShow();
+    ui_.endShow(false);  // (beginShow() then starts from black at the screen's current size)
+    ssDone_ = false;
+    ui_.beginShow();
+    pictureUp_ = true;
+    pictureHeld_ = false;
+    pictureNote_ = false;
+    link_.picture(picId_);
+    if (picId_[0] == '\0') {
+      ui_.drawShowNote("No picture yet", "Add one in the Display tab");
+      pictureNote_ = true;
+      Serial.println("[picture] on, none chosen yet");
+      return;
+    }
+    if (!openShow(picId_)) {
+      ui_.drawShowNote("Picture didn't open", "Send it again from the app");
+      pictureNote_ = true;
+      return;
+    }
+    activity();
+    Serial.printf("[picture] on: \"%s\"\n", picId_);
+  }
+
+  void updatePicture() {
+    if (!pictureUp_ || pictureNote_) return;
+    if (link_.showReceiving()) {
+      // a picture arriving: its flash writes would stall every frame, so the last one stays put
+      if (showOpen_) {
+        dropShow();
+        pictureHeld_ = true;
+      }
+      return;
+    }
+    if (pictureHeld_) {  // (the transfer failed: nothing changed, so carry on where it was)
+      pictureHeld_ = false;
+      if (!openShow(picId_)) {  // (it was deleted meanwhile)
+        syncPicture(true);
+        return;
+      }
+    }
+    if (showOpen_) drawShowFrame(millis());
   }
 
   // ---- v1.4 eyes ----
-  static uint8_t uiMode(uint8_t mode) { return mode == 2 ? 0 : mode; }  // under the eyes: now playing
+  static uint8_t uiMode(uint8_t mode) { return mode >= 2 ? 0 : mode; }  // under the eyes / picture: now playing
 
   // Starts or stops the eyes to match the settings; restart = the screen turned (new size).
   void syncEyes(bool restart) {
@@ -845,6 +960,7 @@ class NowPlayingApp {
     const bool quiet = ui_.idle() || ui_.paused();
     // a screensaver still to come (or playing) keeps the backlight up; it dims after it
     const bool screensaverDue = ssId_[0] != '\0' && !ssDone_;
+    if (pictureUp_) return settings_.backlight;  // v1.9: a picture frame stays lit (Turn Off Display turns it off)
     bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() && !screensaverDue &&
                millis() - lastActivity_ >= cfg_.dimAfterS * 1000u;
     if (eyes_.running()) dim = cfg_.dimAfterS > 0 && eyes_.face().mood() == eyes::Mood::Sleepy;  // asleep: dim
@@ -883,7 +999,9 @@ class NowPlayingApp {
   // Does this change show? (Album <-> Eyes on a display without the eyes, say, doesn't.)
   bool viewShows(const Settings& a, const Settings& b) const {
     const bool eyesA = eyesWanted_ && a.mode == 2, eyesB = eyesWanted_ && b.mode == 2;
-    return a.rotation != b.rotation || a.flags != b.flags || uiMode(a.mode) != uiMode(b.mode) || eyesA != eyesB;
+    const bool picA = picturesWanted_ && a.mode == 3, picB = picturesWanted_ && b.mode == 3;
+    return a.rotation != b.rotation || a.flags != b.flags || uiMode(a.mode) != uiMode(b.mode) || eyesA != eyesB ||
+           picA != picB;
   }
 
   // Starts (or keeps running) a dip for a view change; false = draw it now instead.
@@ -925,6 +1043,8 @@ class NowPlayingApp {
   void applyDipView() {
     writeBacklight(0);
     ui_.setView(settings_.rotation, uiMode(settings_.mode), settings_.flags);
+    syncPicture(dipTurned_ || pictureSwap_);  // (first: out of the picture before into the eyes)
+    pictureSwap_ = false;
     syncEyes(dipTurned_);
     dipTurned_ = false;
     dip_ = Dip::Hold;
@@ -996,7 +1116,7 @@ class NowPlayingApp {
 
   void printView() const {
     Serial.printf("view: rotation %u, mode %s, lyrics in landscape %s, progress %s\n", settings_.rotation,
-                  settings_.mode == 1 ? "lyrics" : "now playing", (settings_.flags & 1) ? "on" : "off",
+                  settings_.mode == 1 ? "lyrics" : settings_.mode == 2 ? "eyes" : settings_.mode == 3 ? "picture" : "now playing", (settings_.flags & 1) ? "on" : "off",
                   (settings_.flags & 2) ? "on" : "off");
   }
 
@@ -1057,6 +1177,7 @@ class NowPlayingApp {
       caption(buf, sizeof buf);
       ui_.showTestPattern(true, buf);
     }
+    if (viewChanged && !dipping) syncPicture(next.rotation != prev.rotation);  // into / out of the picture
     if (viewChanged && !dipping) syncEyes(next.rotation != prev.rotation);  // into / out of the eyes, or turned
     settingsChanged();
   }
@@ -1085,7 +1206,7 @@ class NowPlayingApp {
       next.rotation = static_cast<uint8_t>(clampf(v, 0, 3));
       applySettings(next);
     } else if (strcmp(line, "m") == 0 && hasArg) {
-      next.mode = static_cast<uint8_t>(clampf(v, 0, eyesWanted_ ? 2 : 1));
+      next.mode = allowedMode(static_cast<uint8_t>(clampf(v, 0, 3)));
       applySettings(next);
     } else if (strcmp(line, "f") == 0 && hasArg) {
       next.flags = static_cast<uint8_t>(clampf(v, 0, 3));
@@ -1115,6 +1236,7 @@ class NowPlayingApp {
       char buf[64];
       caption(buf, sizeof buf);
       ui_.showTestPattern(!ui_.testPattern(), buf);
+      syncPicture(false);
       syncEyes(false);  // the pattern takes the screen from the eyes (and gives it back)
     } else if (strcmp(line, "save") == 0) {
       if (!saveSettings(false)) return;  // (it said why; the settings stay unsaved)
@@ -1197,6 +1319,13 @@ class NowPlayingApp {
   size_t lineLen_ = 0;
   // v1.3 screensaver
   bool showsWanted_ = false;
+  // v1.9 picture mode
+  bool picturesWanted_ = false, twoModes_ = false;
+  bool pictureUp_ = false;    // the picture has the screen
+  bool pictureHeld_ = false;  // its flash let go while a show arrives (the last frame stays)
+  bool pictureNote_ = false;  // no picture (or it didn't open): a note instead
+  bool pictureSwap_ = false;  // another picture: the dip in progress draws it when dark
+  char picId_[musiclink::kMaxShowIdBytes + 1] = {};
   // v1.4 eyes
   static constexpr uint32_t kEyesFrameUs = 16000;  // at most ~60 frames a second
   bool eyesWanted_ = false;

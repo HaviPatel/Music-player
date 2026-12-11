@@ -270,7 +270,7 @@ void DisplaySettings::clamp() {
   gamma = clampTo<uint16_t>(gamma, 500, 2000);
   saturation = clampTo<uint16_t>(saturation, 0, 2000);
   rotation = clampTo<uint8_t>(rotation, 0, 3);
-  mode = clampTo<uint8_t>(mode, 0, 2);  // (2 = eyes: devices without INFO bit6 use 0..1)
+  mode = clampTo<uint8_t>(mode, 0, 3);  // (2 = eyes, 3 = picture: devices without them use 0 instead)
   flags &= static_cast<uint8_t>(kDisplayLandscapeLyrics | kDisplayShowProgress);
 }
 
@@ -892,6 +892,17 @@ bool parseSetScreensaver(const uint8_t* f, size_t len, char* id, uint16_t& delay
   return true;
 }
 
+bool parseSetPicture(const uint8_t* f, size_t len, char* id) {
+  if (!isType(f, len, FrameType::SetPicture)) return false;
+  size_t pos = 1;
+  if (!skipStr(f, len, pos)) return false;
+  pos = 1;
+  copyStrCut(f, pos, id, kMaxShowIdBytes);
+  return true;
+}
+
+bool isPictureId(const char* id) { return id != nullptr && strncmp(id, "pic-", 4) == 0; }
+
 size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t received, const char* id) {
   if (out == nullptr || cap < kMaxShowStatusFrameSize) return 0;
   out[0] = static_cast<uint8_t>(FrameType::ShowStatus);
@@ -901,7 +912,7 @@ size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t re
 }
 
 size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalBytes, const char* screensaver,
-                   uint16_t delaySec, const ShowListEntry* items, size_t count) {
+                   uint16_t delaySec, const ShowListEntry* items, size_t count, const char* picture) {
   if (out == nullptr || cap < kMaxShowsFrameSize || count > kMaxShows || (count > 0 && items == nullptr)) return 0;
   size_t n = 0;
   out[n++] = static_cast<uint8_t>(FrameType::Shows);
@@ -918,6 +929,7 @@ size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalB
     wr32(out + n, items[i].size);
     n += 4;
   }
+  if (picture != nullptr) n += putStr(out + n, picture, kMaxShowIdBytes);
   return n;
 }
 
@@ -1135,6 +1147,11 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
       char id[kMaxShowIdBytes + 1];
       uint16_t delay = 0;
       if ((ok = parseSetScreensaver(f, len, id, delay))) listener_.onSetScreensaver(id, delay);
+      break;
+    }
+    case FrameType::SetPicture: {
+      char id[kMaxShowIdBytes + 1];
+      if ((ok = parseSetPicture(f, len, id))) listener_.onSetPicture(id);
       break;
     }
     default:

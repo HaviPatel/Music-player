@@ -55,8 +55,24 @@ data class DeviceShows(
     /** How long the music must be stopped before it starts. */
     val delaySec: Int,
     val items: List<ShowEntry>,
+    /** v1.9 §17: the picture mode's show id, "" = none (or the device has no picture mode). */
+    val picture: String = "",
 ) {
     fun entry(id: String): ShowEntry? = items.firstOrNull { it.id == id }
+
+    /** The user's own pictures (song art's two slots aside). */
+    val pictures: List<ShowEntry> get() = items.filter { it.id.startsWith(PICTURE_PREFIX) && it.id !in SONG_ART_SLOTS }
+
+    /** Library shows (the screensaver choices): no pictures. */
+    val animations: List<ShowEntry> get() = items.filterNot { it.id.startsWith(PICTURE_PREFIX) }
+
+    companion object {
+        /** v1.9: pictures are shows whose id starts with this (never picked as the screensaver). */
+        const val PICTURE_PREFIX = "pic-"
+
+        /** Song art takes turns between these two (one shows while the next arrives). */
+        val SONG_ART_SLOTS = listOf("pic-art-a", "pic-art-b")
+    }
 }
 
 /** What a display last reported running over Bluetooth (docs/LIBRARY-ROLLBACK.md). */

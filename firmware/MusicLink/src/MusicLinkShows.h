@@ -71,16 +71,22 @@ class ShowStore {
 
   // SET_SCREENSAVER: id "" turns it off; an id that is not stored is refused.
   bool setScreensaver(const char* id, uint16_t delaySec);
+  // v1.9 §17: the show picture mode shows ("" = none).
+  void picture(char* id /* kMaxShowIdBytes + 1 */) const;
+  // SET_PICTURE: id "" = none; an id that is not stored is refused.
+  bool setPicture(const char* id);
   // SHOW_DELETE. False if it is not stored (or the directory could not be saved).
   bool remove(const char* id);
-  // The SHOWS frame (§11.2) for the current state; 0 if `cap` is too small.
-  size_t encodeShowsFrame(uint8_t* out, size_t cap) const;
+  // The SHOWS frame (§11.2) for the current state; 0 if `cap` is too small. withPicture: v1.9
+  // §17, the picture id goes after the list.
+  size_t encodeShowsFrame(uint8_t* out, size_t cap, bool withPicture = false) const;
 
   // ---- installing (one at a time; the BLE task) ----
   ShowStatus installBegin(const ShowBeginFrame& meta);
   bool installWrite(uint32_t offset, const uint8_t* data, size_t len);  // in order, from 0
   // Reads the file back (CRC-32 and the .show checks), then saves the directory: Done,
-  // BadData or FlashError. The first show installed becomes the screensaver.
+  // BadData or FlashError. The first show installed becomes the screensaver; the first picture
+  // ("pic-" id, §17) becomes the picture instead.
   ShowStatus installCommit();
   void installAbort();
   bool installing() const;
@@ -102,8 +108,12 @@ class ShowStore {
     uint16_t delaySec = kDefaultDelaySec;
     uint8_t count = 0;
     Entry entries[kMaxShows];
+    char picture[kMaxShowIdBytes + 1] = {};  // v1.9: kept in the extension after the directory
   };
   static constexpr uint32_t kDirBytes = 912;
+  // v1.9: "MLSP", the picture id (32), CRC-32, right after the directory in the same sector.
+  // Older firmware reads only the 912 bytes and never sees it (a Roll Back keeps the shows).
+  static constexpr uint32_t kExtBytes = 40;
   static constexpr uint32_t kDataStart = 2 * ShowFlash::kSector;
 
   static uint32_t roundUp(uint32_t n) { return (n + ShowFlash::kSector - 1) / ShowFlash::kSector * ShowFlash::kSector; }
@@ -133,7 +143,7 @@ class ShowStore {
   bool pinned_ = false;
   uint32_t pinStart_ = 0, pinEnd_ = 0;
 
-  uint8_t buf_[kDirBytes];  // directory (de)serialising and read-back
+  uint8_t buf_[kDirBytes + kExtBytes];  // directory (de)serialising and read-back
 };
 
 }  // namespace musiclink

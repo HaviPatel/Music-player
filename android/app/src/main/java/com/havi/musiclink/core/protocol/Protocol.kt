@@ -95,6 +95,9 @@ object FrameType {
     const val SHOW_DELETE = 0x73
     const val SET_SCREENSAVER = 0x74
 
+    // v1.9 (§17)
+    const val SET_PICTURE = 0x75
+
     // ESP32 → phone
     const val COMMAND = 0x80
     const val ART_STATUS = 0x81

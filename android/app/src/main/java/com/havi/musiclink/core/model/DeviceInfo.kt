@@ -45,6 +45,10 @@ data class DeviceInfo(
     val supportsPowerOff: Boolean = false,
     /** INFO features2 bit1 (v1.6 §14): takes LINE_ART_* (the phone draws the full-screen lyric lines). */
     val supportsDrawnLyrics: Boolean = false,
+    /** INFO features2 bit2 (v1.9 §17): picture mode (mode 3), SET_PICTURE, the picture in SHOWS. */
+    val supportsPictures: Boolean = false,
+    /** INFO features2 bit3 (v1.9 §17): offers only Album (mode 0) and Picture (mode 3). */
+    val twoModes: Boolean = false,
     /** INFO trailing field (v1.6): bytes of each of the device's three line pictures. */
     val lineArtBytes: Int = 0,
     /** INFO trailing fields (v1.6): the screen at rotation 0 (rotations 1 and 3 swap them). */
@@ -54,6 +58,21 @@ data class DeviceInfo(
     /** The device takes drawn lyrics and said how big its slots and screen are. */
     val canDrawLyrics: Boolean
         get() = supportsDrawnLyrics && supportsLyrics && lineArtBytes > 0 && screenWidth > 0 && screenHeight > 0
+
+    /** Picture mode needs the show storage too (the picture lives there). */
+    val canShowPictures: Boolean get() = supportsPictures && supportsShows
+
+    /** The display modes this device offers, in the order the app shows them. */
+    val displayModes: List<DisplayMode>
+        get() = when {
+            twoModes -> listOfNotNull(DisplayMode.NOW_PLAYING, DisplayMode.PICTURE.takeIf { canShowPictures })
+            else -> listOfNotNull(
+                DisplayMode.NOW_PLAYING,
+                DisplayMode.LYRICS,
+                DisplayMode.EYES.takeIf { supportsEyes },
+                DisplayMode.PICTURE.takeIf { canShowPictures },
+            )
+        }
 
     val wantsArtwork: Boolean
         get() = artFormat != ArtFormat.NONE && artWidth > 0 && artHeight > 0 && maxArtBytes > 0
@@ -65,7 +84,10 @@ enum class DisplayMode(val wire: Int) {
     LYRICS(1),
 
     /** v1.4 §12: eyes that live with the music (only on devices with [DeviceInfo.supportsEyes]). */
-    EYES(2);
+    EYES(2),
+
+    /** v1.9 §17: a picture or GIF from the phone, or song art (only with [DeviceInfo.supportsPictures]). */
+    PICTURE(3);
 
     companion object {
         fun fromWire(value: Int): DisplayMode = entries.firstOrNull { it.wire == value } ?: NOW_PLAYING

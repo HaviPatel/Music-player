@@ -498,7 +498,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
         if (trySend(f, n, pendingShow.gen) != SendResult::Busy) pendingShow.have = false;
       }
       if (!pendingShow.have && showsDirty && helloSeen) {
-        const size_t n = shows->encodeShowsFrame(showsFrame, kMaxShowsFrameSize);
+        const size_t n = shows->encodeShowsFrame(showsFrame, kMaxShowsFrameSize, cfg.pictures);
         if (trySend(showsFrame, n, connGen.load()) == SendResult::Sent) showsDirty = false;
       }
     }
@@ -749,7 +749,9 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     Lock l(stateMutex);
     rxDisplay = ds;
     rxDisplay.clamp();
-    if (!cfg.eyes && rxDisplay.mode > 1) rxDisplay.mode = 0;  // no eyes screen here
+    if (!cfg.eyes && rxDisplay.mode == 2) rxDisplay.mode = 0;  // no eyes screen here
+    if (!cfg.pictures && rxDisplay.mode == 3) rxDisplay.mode = 0;  // no picture mode here
+    if (cfg.twoModes && (rxDisplay.mode == 1 || rxDisplay.mode == 2)) rxDisplay.mode = 0;  // §17
     ++rxDisplayVersion;
     pushEventLocked(EvType::DisplaySet);
   }
@@ -860,6 +862,12 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     const bool ok = shows->setScreensaver(id, delaySec);
     hostLog("SET_SCREENSAVER %s (%lu s)", ok ? "done" : "refused", delaySec);
     markShowsChanged();
+  }
+  void onSetPicture(const char* id) override {
+    if (shows == nullptr || !cfg.pictures) return;
+    const bool ok = shows->setPicture(id);
+    hostLog("SET_PICTURE %s", ok ? "done" : "refused");
+    markShowsChanged();  // answered with SHOWS either way
   }
 };
 
@@ -996,7 +1004,9 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   info.firmwareName = d->fwName;
   info.buildId = config.buildId;  // encodeInfo copies it (cut to 63 bytes)
   info.features2 = static_cast<uint8_t>((config.powerOff ? kFeature2PowerOff : 0) |
-                                        (config.lineArtBytes > 0 ? kFeature2DrawnLyrics : 0));
+                                        (config.lineArtBytes > 0 ? kFeature2DrawnLyrics : 0) |
+                                        (config.pictures && d->shows != nullptr ? kFeature2Pictures : 0) |
+                                        (config.twoModes ? kFeature2TwoModes : 0));
   info.lineArtBytes = config.lineArtBytes;
   info.screenWidth = config.screenWidth;
   info.screenHeight = config.screenHeight;
@@ -1355,6 +1365,14 @@ bool MusicLink::screensaver(char* id, uint16_t& delaySec) const {
   id[0] = '\0';
   if (!showsReady()) return false;
   impl_->shows->screensaver(id, delaySec);
+  return id[0] != '\0';
+}
+
+bool MusicLink::picture(char* id) const {
+  if (id == nullptr) return false;
+  id[0] = '\0';
+  if (!showsReady() || !impl_->cfg.pictures) return false;
+  impl_->shows->picture(id);
   return id[0] != '\0';
 }
 

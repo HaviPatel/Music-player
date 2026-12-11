@@ -490,6 +490,16 @@ class NowPlayingUI {
     drawText(InterRegular16, line2, W_ / 2, H_ / 2 + 4, white, red);
   }
 
+  // v1.9 picture mode with no picture yet (or one that won't open): a quiet note on black.
+  void drawShowNote(const char* line1, const char* line2) {
+    if (!showMode_ || testMode_) return;
+    const uint16_t light = tft_.color565(170, 170, 170), dim = tft_.color565(100, 100, 100);
+    tft_.fillScreen(0);
+    showW_ = showH_ = 0;
+    drawText(InterSemiBold20, line1, W_ / 2, H_ / 2 - 24, light, 0);
+    drawText(InterRegular16, line2, W_ / 2, H_ / 2 + 8, dim, 0);
+  }
+
   // ---- v1.3 shows: a full-screen animation (the screensaver) ----
   // beginShow() blacks the screen and pauses the rest of the UI (it still takes every state
   // change, it just draws nothing); drawShowFrame() draws one baseline JPEG frame centred
@@ -503,7 +513,9 @@ class NowPlayingUI {
     tft_.fillScreen(0);
   }
   bool showing() const { return showMode_; }
-  bool drawShowFrame(const uint8_t* jpeg, uint32_t len) {
+  // pixels = true (v1.9 pixel art): a small frame is drawn as big as fits by whole steps, every
+  // pixel a sharp square (2x2, 3x3...).
+  bool drawShowFrame(const uint8_t* jpeg, uint32_t len, bool pixels = false) {
     if (!showMode_ || testMode_ || jpeg_ == nullptr || jpeg == nullptr || len < 4) return false;
     JPEGDEC& j = *jpeg_;
     if (!j.openRAM(const_cast<uint8_t*>(jpeg), static_cast<int>(len), jpegShowCb)) return false;
@@ -513,6 +525,12 @@ class NowPlayingUI {
       w = (w + 1) / 2;
       h = (h + 1) / 2;
     }
+    showScale_ = 1;
+    if (pixels && opt == 0) {
+      while (showScale_ < 8 && w * (showScale_ + 1) <= W_ && h * (showScale_ + 1) <= H_) ++showScale_;
+    }
+    w *= showScale_;
+    h *= showScale_;
     if (w != showW_ || h != showH_) tft_.fillScreen(0);  // (a frame of another size: clear its border)
     showW_ = w;
     showH_ = h;
@@ -1109,6 +1127,7 @@ class NowPlayingUI {
   // Show frames: each decoded block straight to the screen, a row at a time through rowBuf_.
   static int jpegShowCb(JPEGDRAW* d) { return static_cast<NowPlayingUI*>(d->pUser)->onShowBlock(d); }
   int onShowBlock(JPEGDRAW* d) {
+    if (showScale_ > 1) return onShowBlockScaled(d);
     int used = d->iWidthUsed;
     if (d->x + used > showW_) used = showW_ - d->x;
     int rows = d->iHeight;
@@ -1128,6 +1147,36 @@ class NowPlayingUI {
         rowBuf_[c - c0] = tonePx(p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF, x0 + c, y);
       }
       tft_.pushImage(x0 + c0, y, c1 - c0, 1, rowBuf_);
+    }
+    return 1;
+  }
+
+  // v1.9 pixel art: each decoded pixel becomes a showScale_ x showScale_ square (dithered per
+  // screen pixel, so flat colours stay flat and gradients stay smooth).
+  int onShowBlockScaled(JPEGDRAW* d) {
+    const int k = showScale_;
+    const int srcW = showW_ / k, srcH = showH_ / k;
+    int used = d->iWidthUsed;
+    if (d->x + used > srcW) used = srcW - d->x;
+    int rows = d->iHeight;
+    if (d->y + rows > srcH) rows = srcH - d->y;
+    if (used <= 0 || rows <= 0) return 1;
+    const uint32_t* px = reinterpret_cast<const uint32_t*>(d->pPixels);
+    const int x0 = showX_ + d->x * k;
+    const int c0 = x0 < 0 ? -x0 : 0;
+    const int c1 = x0 + used * k > W_ ? W_ - x0 : used * k;
+    if (c1 <= c0) return 1;
+    for (int r = 0; r < rows; ++r) {
+      const uint32_t* src = px + r * d->iWidth;
+      for (int sy = 0; sy < k; ++sy) {
+        const int y = showY_ + (d->y + r) * k + sy;
+        if (y < 0 || y >= H_) continue;
+        for (int c = c0; c < c1; ++c) {
+          const uint32_t p = src[c / k];  // 0xAABBGGRR
+          rowBuf_[c - c0] = tonePx(p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF, x0 + c, y);
+        }
+        tft_.pushImage(x0 + c0, y, c1 - c0, 1, rowBuf_);
+      }
     }
     return 1;
   }
@@ -3115,6 +3164,7 @@ class NowPlayingUI {
   bool testMode_ = false;
   bool showMode_ = false;  // a show has the screen (beginShow .. endShow)
   int showX_ = 0, showY_ = 0, showW_ = 0, showH_ = 0;
+  int showScale_ = 1;  // v1.9 pixel art: each frame pixel is this many screen pixels across
   char caption_[64] = "";
   char deviceName_[32] = "MusicLink";
 

@@ -7,6 +7,7 @@ namespace musiclink {
 namespace {
 
 constexpr uint32_t kDirMagic = 0x44534C4Du;  // "MLSD"
+constexpr uint32_t kExtMagic = 0x50534C4Du;  // "MLSP" (v1.9 extension: the picture)
 constexpr uint8_t kDirVersion = 1;
 constexpr size_t kEntryBytes = 32 + 64 + 12;
 constexpr size_t kEntriesAt = 44;
@@ -135,6 +136,21 @@ bool ShowStore::setScreensaver(const char* id, uint16_t delaySec) {
   return saveDir();
 }
 
+void ShowStore::picture(char* id) const {
+  Guard g(flash_);
+  memcpy(id, dir_.picture, sizeof dir_.picture);
+}
+
+bool ShowStore::setPicture(const char* id) {
+  Guard g(flash_);
+  if (!usable_ || id == nullptr || (id[0] != '\0' && indexOf(id) < 0)) return false;
+  if (strcmp(id, dir_.picture) == 0) return true;
+  work_ = dir_;
+  memset(work_.picture, 0, sizeof work_.picture);
+  strncpy(work_.picture, id, kMaxShowIdBytes);
+  return saveDir();
+}
+
 bool ShowStore::remove(const char* id) {
   Guard g(flash_);
   const int i = indexOf(id);
@@ -143,16 +159,18 @@ bool ShowStore::remove(const char* id) {
   for (uint8_t k = static_cast<uint8_t>(i); k + 1 < work_.count; ++k) work_.entries[k] = work_.entries[k + 1];
   work_.entries[--work_.count] = Entry();
   if (strcmp(work_.screensaver, id) == 0) memset(work_.screensaver, 0, sizeof work_.screensaver);
+  if (strcmp(work_.picture, id) == 0) memset(work_.picture, 0, sizeof work_.picture);
   return saveDir();
 }
 
-size_t ShowStore::encodeShowsFrame(uint8_t* out, size_t cap) const {
+size_t ShowStore::encodeShowsFrame(uint8_t* out, size_t cap, bool withPicture) const {
   Guard g(flash_);
   const uint32_t total = usable_ ? flash_.size() - kDataStart : 0;
   const uint32_t free = freeLocked();
   ShowListEntry items[kMaxShows];
   for (uint8_t i = 0; i < dir_.count; ++i) items[i] = {dir_.entries[i].id, dir_.entries[i].build, dir_.entries[i].size};
-  return encodeShows(out, cap, free, total, dir_.screensaver, dir_.delaySec, items, dir_.count);
+  return encodeShows(out, cap, free, total, dir_.screensaver, dir_.delaySec, items, dir_.count,
+                     withPicture ? dir_.picture : nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +249,11 @@ ShowStatus ShowStore::installCommit() {
   e.offset = inst_.offset;
   e.size = inst_.meta.size;
   e.crc32 = inst_.meta.crc32;
-  if (work_.screensaver[0] == '\0') memcpy(work_.screensaver, e.id, sizeof work_.screensaver);
+  if (isPictureId(e.id)) {
+    if (work_.picture[0] == '\0') memcpy(work_.picture, e.id, sizeof work_.picture);
+  } else if (work_.screensaver[0] == '\0') {
+    memcpy(work_.screensaver, e.id, sizeof work_.screensaver);
+  }
   return saveDir() ? ShowStatus::Done : ShowStatus::FlashError;
 }
 
@@ -331,6 +353,17 @@ bool ShowStore::readDir(uint32_t sector, Directory& out) {
     for (uint8_t i = 0; i < d.count; ++i) found = found || strcmp(d.entries[i].id, d.screensaver) == 0;
     if (!found) memset(d.screensaver, 0, sizeof d.screensaver);
   }
+  // v1.9 extension (optional: a directory older firmware saved has none)
+  if (flash_.read(sector + kDirBytes, buf_ + kDirBytes, kExtBytes) && rd32(buf_ + kDirBytes) == kExtMagic) {
+    Crc32 ext;
+    ext.update(buf_ + kDirBytes, kExtBytes - 4);
+    if (ext.value() == rd32(buf_ + kDirBytes + kExtBytes - 4)) {
+      getField(d.picture, buf_ + kDirBytes + 4, sizeof d.picture);
+      bool found = false;
+      for (uint8_t i = 0; i < d.count; ++i) found = found || strcmp(d.entries[i].id, d.picture) == 0;
+      if (!found) memset(d.picture, 0, sizeof d.picture);
+    }
+  }
   out = d;
   return true;
 }
@@ -358,12 +391,18 @@ bool ShowStore::saveDir() {
   Crc32 crc;
   crc.update(buf_, kCrcAt);
   wr32(buf_ + kCrcAt, crc.value());
+  wr32(buf_ + kDirBytes, kExtMagic);
+  putField(buf_ + kDirBytes + 4, work_.picture, sizeof work_.picture);
+  Crc32 ext;
+  ext.update(buf_ + kDirBytes, kExtBytes - 4);
+  wr32(buf_ + kDirBytes + kExtBytes - 4, ext.value());
+  const uint32_t all = kDirBytes + kExtBytes;
   const uint32_t target = dirSector_ == 0 ? ShowFlash::kSector : 0;
-  if (!flash_.erase(target, ShowFlash::kSector) || !flash_.write(target, buf_, kDirBytes)) return false;
+  if (!flash_.erase(target, ShowFlash::kSector) || !flash_.write(target, buf_, all)) return false;
   // read it back (a failed write must not count as saved)
   uint8_t chk[64];
-  for (uint32_t done = 0; done < kDirBytes; done += sizeof chk) {
-    const uint32_t n = kDirBytes - done < sizeof chk ? kDirBytes - done : sizeof chk;
+  for (uint32_t done = 0; done < all; done += sizeof chk) {
+    const uint32_t n = all - done < sizeof chk ? all - done : sizeof chk;
     if (!flash_.read(target + done, chk, n) || memcmp(chk, buf_ + done, n) != 0) return false;
   }
   dir_ = work_;

@@ -133,6 +133,12 @@ struct MusicLinkConfig {
   uint16_t lineArtBytes = 0;
   uint16_t screenWidth = 0;
   uint16_t screenHeight = 0;
+  // v1.9 §17: picture mode (needs shows). The phone sends pictures and GIFs as shows ("pic-" ids)
+  // and picks one with SET_PICTURE; the sketch shows it full screen in SET_DISPLAY mode 3
+  // (picture()). Sets INFO features2 bit 2 when the store is up; SHOWS then carries the picture.
+  bool pictures = false;
+  // v1.9 §17: the sketch offers only Now Playing (0) and Picture (3): INFO features2 bit 3.
+  bool twoModes = false;
 };
 
 // v1.6 §14.3: one drawn lyric line (copied out of the store; its pictures stay where they are).
@@ -227,6 +233,8 @@ class MusicLink {
   // The screensaver show (id: musiclink::kMaxShowIdBytes + 1 bytes, "" = none) and how long the
   // music must be stopped before it starts. False when there is none.
   bool screensaver(char* id, uint16_t& delaySec) const;
+  // v1.9 §17 (config.pictures): the picture (id: kMaxShowIdBytes + 1 bytes, "" = none).
+  bool picture(char* id) const;
   // A stored show's whole .show file (§11.3), mapped from flash: valid until showClose() or the
   // next showOpen(), and kept even if the phone deletes or replaces it meanwhile. nullptr if it
   // is not stored. musiclink::parseShowHeader() / showFrame() read it.

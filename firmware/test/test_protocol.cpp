@@ -1217,7 +1217,7 @@ TEST(v11_display_settings_clamp) {
   CHECK_EQ(d.gamma, 2000);
   CHECK_EQ(d.saturation, 2000);
   CHECK_EQ(d.rotation, 3);
-  CHECK_EQ(d.mode, 2);  // v1.4: 2 = eyes
+  CHECK_EQ(d.mode, 3);  // v1.4: 2 = eyes, v1.9: 3 = picture
   CHECK_EQ(d.flags, kDisplayLandscapeLyrics | kDisplayShowProgress);
   DisplaySettings e = d;
   CHECK(e == d);
@@ -1588,7 +1588,9 @@ TEST(v13_show_frames_encode) {
   const std::string longId(40, 'i'), longBuild(90, 'b');
   ShowListEntry many[kMaxShows];
   for (auto& e : many) e = {longId.c_str(), longBuild.c_str(), 1};
-  CHECK_EQ(encodeShows(buf, sizeof buf, 0, 0, longId.c_str(), 60, many, kMaxShows), kMaxShowsFrameSize);
+  // (v1.9 adds room for the picture id after the list)
+  CHECK_EQ(encodeShows(buf, sizeof buf, 0, 0, longId.c_str(), 60, many, kMaxShows),
+           kMaxShowsFrameSize - 1 - kMaxShowIdBytes);
 }
 
 TEST(v13_info_with_shows) {
@@ -1920,6 +1922,128 @@ TEST(v13_show_store_install_play_delete) {
   CHECK(install(again, "logo", b) == ShowStatus::Done);
   again.screensaver(ss, delay);
   CHECK_STR(ss, "logo");
+}
+
+// v1.9 §17: picture mode. SET_PICTURE, SHOWS with the picture, the store's picture.
+TEST(v19_set_picture_and_shows_picture) {
+  // SET_PICTURE "pic-a1"
+  const uint8_t f[] = {0x75, 6, 'p', 'i', 'c', '-', 'a', '1'};
+  char id[kMaxShowIdBytes + 1];
+  CHECK(parseSetPicture(f, sizeof f, id));
+  CHECK_STR(id, "pic-a1");
+  const uint8_t none[] = {0x75, 0};
+  CHECK(parseSetPicture(none, sizeof none, id));
+  CHECK_STR(id, "");
+  const uint8_t cut[] = {0x75, 6, 'p', 'i'};
+  CHECK(!parseSetPicture(cut, sizeof cut, id));
+  CHECK(!parseSetPicture(f, 1, id));
+  CHECK(isPictureId("pic-a1"));
+  CHECK(!isPictureId("xm5"));
+  CHECK(!isPictureId("pic"));
+  CHECK(!isPictureId(nullptr));
+
+  // SHOWS: without a picture argument the frame is exactly the v1.3 one; with it, the id follows
+  ShowListEntry items[] = {{"pic-a1", "pic@1", 100}};
+  uint8_t a[kMaxShowsFrameSize], b[kMaxShowsFrameSize];
+  const size_t na = encodeShows(a, sizeof a, 1000, 2000, "", 60, items, 1);
+  const size_t nb = encodeShows(b, sizeof b, 1000, 2000, "", 60, items, 1, "pic-a1");
+  CHECK_EQ(nb, na + 7);
+  CHECK(std::memcmp(a, b, na) == 0);
+  CHECK_EQ(b[na], 6u);
+  CHECK(std::memcmp(b + na + 1, "pic-a1", 6) == 0);
+  // the longest frame fits the bound
+  char longId[kMaxShowIdBytes + 1];
+  std::memset(longId, 'a', kMaxShowIdBytes);
+  longId[kMaxShowIdBytes] = '\0';
+  char longBuild[kMaxShowBuildBytes + 1];
+  std::memset(longBuild, 'b', kMaxShowBuildBytes);
+  longBuild[kMaxShowBuildBytes] = '\0';
+  ShowListEntry full[kMaxShows];
+  for (auto& e : full) e = {longId, longBuild, 1};
+  CHECK(encodeShows(b, sizeof b, 1, 2, longId, 60, full, kMaxShows, longId) == kMaxShowsFrameSize);
+
+  // the receiver hands it on
+  struct L : ReceiverListener {
+    std::string got = "-";
+    void onSetPicture(const char* p) override { got = p; }
+  } l;
+  Receiver r(l);
+  r.onFrame(f, sizeof f);
+  CHECK_STR(l.got.c_str(), "pic-a1");
+}
+
+TEST(v19_show_store_picture) {
+  RamFlash fl(96 * 1024);
+  ShowStore st(fl);
+  CHECK(st.begin());
+  char pic[kMaxShowIdBytes + 1], ss[kMaxShowIdBytes + 1];
+  uint16_t delay = 0;
+  st.picture(pic);
+  CHECK_STR(pic, "");
+
+  // a picture doesn't become the screensaver; the first picture becomes the picture
+  const Bytes p1 = makeShow(1, 3000, 1), p2 = makeShow(3, 2000, 5), sh = makeShow(2, 1000, 9);
+  CHECK(install(st, "pic-one", p1) == ShowStatus::Done);
+  st.screensaver(ss, delay);
+  CHECK_STR(ss, "");
+  st.picture(pic);
+  CHECK_STR(pic, "pic-one");
+  CHECK(install(st, "xm5", sh) == ShowStatus::Done);
+  st.screensaver(ss, delay);
+  CHECK_STR(ss, "xm5");
+  CHECK(install(st, "pic-two", p2) == ShowStatus::Done);
+  st.picture(pic);
+  CHECK_STR(pic, "pic-one");  // (the second one doesn't take over)
+
+  CHECK(st.setPicture("pic-two"));
+  CHECK(!st.setPicture("pic-nope"));
+  CHECK(st.setPicture("pic-two"));  // the same again: fine, nothing written
+  ShowStore again(fl);
+  CHECK(again.begin());
+  again.picture(pic);
+  CHECK_STR(pic, "pic-two");
+
+  // SHOWS carries it only when asked
+  uint8_t buf[kMaxShowsFrameSize];
+  const size_t plain = again.encodeShowsFrame(buf, sizeof buf);
+  const size_t with = again.encodeShowsFrame(buf, sizeof buf, true);
+  CHECK_EQ(with, plain + 1 + 7);
+  CHECK(std::memcmp(buf + plain + 1, "pic-two", 7) == 0);
+
+  // deleting the picture's show turns it off; "" turns it off too
+  CHECK(again.remove("pic-two"));
+  again.picture(pic);
+  CHECK_STR(pic, "");
+  CHECK(again.setPicture("pic-one"));
+  CHECK(again.setPicture(""));
+  again.picture(pic);
+  CHECK_STR(pic, "");
+  CHECK(again.setPicture("pic-one"));
+
+  // Roll Back safety: older firmware reads (and writes) only the first 912 bytes of the
+  // directory. Its directory still reads; the picture is then simply unset.
+  const uint32_t cur = fl.mem[0] == 0xFF ? 4096 : 0;  // (both copies are written in turn)
+  ShowStore third(fl);
+  CHECK(third.begin());
+  third.picture(pic);
+  CHECK_STR(pic, "pic-one");
+  for (uint32_t s : {0u, 4096u}) std::memset(fl.mem.data() + s + 912, 0xFF, 40);  // as older firmware saves it
+  (void)cur;
+  ShowStore old(fl);
+  CHECK(old.begin());
+  CHECK_EQ(old.count(), 2u);
+  old.picture(pic);
+  CHECK_STR(pic, "");
+  old.screensaver(ss, delay);
+  CHECK_STR(ss, "xm5");
+  // a damaged extension is ignored, never the whole directory
+  CHECK(old.setPicture("pic-one"));
+  for (uint32_t s : {0u, 4096u}) fl.mem[s + 912 + 10] ^= 0x01;
+  ShowStore damaged(fl);
+  CHECK(damaged.begin());
+  CHECK_EQ(damaged.count(), 2u);
+  damaged.picture(pic);
+  CHECK_STR(pic, "");
 }
 
 TEST(v13_show_store_replace_and_space) {
