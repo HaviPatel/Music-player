@@ -101,7 +101,7 @@ private fun display(l: V11Link) {
     // Out-of-range bytes straight on the wire: the firmware clamps (§9.2), the phone sees the result.
     val raw = FrameBuilder(FrameType.SET_DISPLAY).u8(200).u16(100).u16(999).u16(5000).u16(3000).u8(7).u8(9).u8(0xFF).build()
     val clamped = DisplaySettings(brightness = 200, contrast = 0.5f, blackLevel = 0.3f, gamma = 2f, saturation = 2f,
-        rotation = 3, mode = DisplayMode.EYES, landscapeLyrics = true, showProgress = true)  // (v1.4: modes go up to 2)
+        rotation = 3, mode = DisplayMode.PICTURE, landscapeLyrics = true, showProgress = true)  // (v1.9: modes go up to 3)
     Report.eq("raw out-of-range SET_DISPLAY is clamped by the firmware", listOf(clamped), displayStates(l.send(raw)))
     // Trailing bytes are ignored, a short frame is dropped (no reply).
     Report.eq("SET_DISPLAY with trailing bytes", listOf(DisplayCodec.clamp(cases[1])),
