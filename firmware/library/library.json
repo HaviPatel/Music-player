@@ -13,7 +13,7 @@
       "kind": "program",
       "name": "Music player",
       "summary": "The cover, song and artist from Apple Music, with lyrics, or eyes that bob to the music. BOOT plays and pauses, skips, and switches off; the app can switch it off too.",
-      "version": "1.6.1",
+      "version": "1.6.2",
       "sketch": "examples/NowPlayingC3",
       "board": "pocket-c3",
       "preview": "previews/nowplaying-c3.png",

@@ -57,7 +57,11 @@ for v in anim-lyrics anim-landscape; do  # frames are 1/30 s apart
   mapfile -t frames < <(ls -v "$OUT/frames/$v"_*.ppm)
   convert -delay 3.33 -loop 0 "${frames[@]}" -layers Optimize "$OUT/c3-$v.gif"
 done
-echo "wrote $OUT/c3-{portrait,landscape,lyrics}.png and $OUT/c3-anim-{lyrics,landscape}.gif"
+# 1.6.2 karaoke sweep across the phone's word pictures (checks itself: fails if the sweep is off)
+"$OUT/render_c3" 240 320 "$OUT/frames/art-sweep" "$OUT/art" art-sweep
+mapfile -t frames < <(ls -v "$OUT/frames/art-sweep"_*.ppm)
+montage "${frames[@]}" -tile x1 -geometry +8+8 -background '#9a9a9a' "$OUT/c3-art-sweep.png"
+echo "wrote $OUT/c3-{portrait,landscape,lyrics,art-sweep}.png and $OUT/c3-anim-{lyrics,landscape}.gif"
 if [[ "${UPDATE_README_IMAGE:-0}" == "1" ]]; then
   P="$FW/MusicLink/extras/preview"
   montage "$OUT/frames/portrait"_2playing.ppm "$OUT/frames/portrait"_4paused.ppm "$OUT/frames/portrait"_1waiting.ppm \

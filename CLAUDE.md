@@ -193,7 +193,7 @@ eyes, with moods and emoji; then "the music reactions, super smooth and highly a
   lyrics on a dithered gradient of the cover colour with tinted words (off: pixel-identical to
   before). Romanization: `Romanizer.hinglish` (aa/oo, ch/chh, schwa syncope, common words) and
   `UrduRoman` (common song words + a rough guess; میں = main at line start, mein elsewhere).
-- Lyrics v2's other effects (karaoke wipe, beat glow/bounce, filling gap dots, feeling particles,
+- Lyrics v2's other effects (beat glow/bounce, filling gap dots, feeling particles,
   next-line preview) wait for later (docs/IDEAS.md §4; prototype `firmware/tools/lyrics-preview`).
   Script previews need Pillow with raqm and the Noto Devanagari / Nastaliq fonts (npm @fontsource
   packages, woff2 → ttf with fontTools).
@@ -264,8 +264,10 @@ ideas 1 and 4 and asked for an app "turn off" (only off: waking stays on BOOT).
 comes from `core/lyrics/WordTiming.kt` instead of byte length: syllables per word (+1 for the held
 last word), half a beat per syllable at the Deezer tempo (300 ms unknown), the sung part = min(90% of
 the line's slot, 1.3 x the estimate), so a line before a break no longer spreads over the break.
-LinkEngine re-times each line after the painter. Plan and next steps (LRCLIB word tags, a karaoke
-wipe in NowPlayingUI after 1.6.1): docs/WORD-TIMING.md. Not tried on the board yet.
+LinkEngine re-times each line after the painter. Display program 1.6.2 (NowPlayingUI) adds the
+karaoke sweep: the sung word fills from its `at` to the next word's (KDraw `lit`, `kSweepEnd`), on
+both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. Plan and next step (LRCLIB
+word tags, after the mood thread): docs/WORD-TIMING.md. Not tried on the board yet.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

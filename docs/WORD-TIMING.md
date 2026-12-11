@@ -43,11 +43,16 @@ Keep LRCLIB's `<mm:ss.xx>` word tags (LyricLine + the lyrics cache), and use the
 drawn line has the same words (not after romanization changed the words). Touches the lyrics
 cache, which the mood thread is also changing, so it goes in after that lands.
 
-## Step 3: a karaoke wipe on the display (firmware, after 1.6.1)
-Instead of the whole word popping at once, the light sweeps through the word from `at[k]` to
-`at[k+1]` (the last word over the gap before it, at most 600 ms). Needs no new protocol fields:
-the next word's `at` is the end. Only the sung word's box is redrawn, so the panel link stays
-light. Goes into NowPlayingUI after the 1.6.1 fix (same file), and needs a check on the board.
+## Step 3: a karaoke sweep on the display (done: display program 1.6.2, Dec 11)
+Instead of the whole word popping at once, the light sweeps through the sung word from its `at`
+to the next word's `at` (capped at 1.5 s, so a word before a pause doesn't crawl). The last word
+sweeps over 1.5 x the line's average word (250-900 ms, never past the line's end; 600 ms for a
+one-word line). No new protocol fields: the next word's `at` is the end. Phone-drawn words split
+their colour per pixel with a 4 px soft edge (`kBlitArt`); words the display draws itself are drawn
+twice with clipping (LovyanGFX `setClipRect`, TFT_eSPI `setViewport`). Only the sung word's box is
+redrawn, so the panel link stays light. Checked in the PC preview (`render_c3.sh` / `render_tft.cpp`
+variant `art-sweep`, which fails if the left of a half-sung word isn't lit and its right is); not
+yet on the board.
 
 ## Later, if timing feels early or late
 Bluetooth headphones play sound ~0.2 s after the phone reports it. If the words lead the voice, a

@@ -111,6 +111,75 @@ struct FakeLyrics : nptui::LyricsSource {
     lent = p;
     lentBytes = n;
   }
+  // drawn = true: every line also comes as the phone's word pictures (v1.6 drawn lyrics), made up
+  // here as bars in the shape of each word (4-bit alpha), so the picture path and the karaoke sweep
+  // across a picture can be seen and checked. Sing times split the line by word length.
+  bool drawn = false;
+  mutable std::vector<std::vector<uint8_t>> artPx;
+  mutable std::vector<MusicLinkLineArt> artInfo;
+  bool lineArt(uint32_t trackId, int index, uint32_t textCrc, int width, int height, MusicLinkLineArt& out,
+               const uint8_t*& pixels) const override {
+    (void)textCrc;
+    if (!drawn || index < 0 || index >= store.lineCount()) return false;
+    if (artPx.size() != store.lineCount()) {
+      artPx.assign(store.lineCount(), {});
+      artInfo.assign(store.lineCount(), MusicLinkLineArt());
+    }
+    MusicLinkLineArt& a = artInfo[index];
+    std::vector<uint8_t>& px = artPx[index];
+    if (a.wordCount == 0 || a.width != width || a.height != height) {
+      const std::string text = store.text(static_cast<uint16_t>(index));
+      std::vector<std::string> words;
+      for (size_t i = 0; i < text.size();) {
+        while (i < text.size() && text[i] == ' ') ++i;
+        size_t j = i;
+        while (j < text.size() && text[j] != ' ') ++j;
+        if (j > i) words.push_back(text.substr(i, j - i));
+        i = j;
+      }
+      if (words.empty() || words.size() > musiclink::kLineArtMaxWords) return false;
+      a = MusicLinkLineArt();
+      a.trackId = trackId;
+      a.index = static_cast<uint16_t>(index);
+      a.width = static_cast<uint16_t>(width);
+      a.height = static_cast<uint16_t>(height);
+      a.bpp = 4;
+      a.wordCount = static_cast<uint8_t>(words.size());
+      const int cw = 16, wh = 40, gap = 12, left = 14, right = width - 14;
+      int total = 0;
+      for (const auto& w : words) total += static_cast<int>(w.size()) + 1;
+      int x = left, y = height * 3 / 10, acc = 0;
+      px.clear();
+      for (size_t k = 0; k < words.size(); ++k) {
+        const int ww = static_cast<int>(words[k].size()) * cw;
+        if (x > left && x + ww > right) {
+          x = left;
+          y += wh + 4;
+        }
+        musiclink::LineArtWord& lw = a.words[k];
+        lw.x = static_cast<int16_t>(x);
+        lw.y = static_cast<int16_t>(y);
+        lw.w = static_cast<uint16_t>(ww);
+        lw.h = static_cast<uint16_t>(wh);
+        lw.at = static_cast<uint16_t>(acc * 900 / total);
+        acc += static_cast<int>(words[k].size()) + 1;
+        x += ww + gap;
+        const int stride = (ww * 4 + 7) / 8;
+        const size_t base = px.size();
+        px.resize(base + static_cast<size_t>(stride) * wh, 0);
+        for (int r = wh / 5; r < wh * 4 / 5; ++r)
+          for (int c = 0; c < ww; ++c) {
+            if (c % 4 == 3) continue;  // bars, like letters
+            uint8_t& b = px[base + static_cast<size_t>(r) * stride + c / 2];
+            b |= static_cast<uint8_t>(c % 2 == 0 ? 0xF0 : 0x0F);
+          }
+      }
+      a.size = static_cast<uint32_t>(px.size());
+    }
+    out = a;
+    pixels = px.data();
+    return true;
+  }
   // Loads lines as the phone would send them (LYRICS_BEGIN + one LYRICS_LINES frame).
   void load(uint32_t trackId, bool synced, const std::vector<std::pair<uint32_t, std::string>>& lines) {
     musiclink::LyricsBeginFrame b;
@@ -437,6 +506,47 @@ int main(int argc, char** argv) {
       dump(tft, out + name);
     }
     return 0;
+  }
+
+  if (variant == "art-sweep") {
+    // v1.6.2 karaoke sweep on the phone's word pictures: "running" (line 1, 3rd word) is sung from
+    // 15170 to 16025 ms, so halfway its left end must be lit and its right end not yet.
+    lyrics.drawn = true;
+    ui.setView(0, 1, 0);
+    ui.showConnected();
+    setTrack(t, 0x51319466, 200040, "Blinding Lights", "The Weeknd", "After Hours");
+    ui.setTrack(t);
+    ui.setPlaying(true);
+    lyrics.load(t.id, true, kLines);
+    ui.lyricsChanged();
+    const int shots[] = {15000, 15400, 15600, 15800, 16100};
+    int bad = 0;
+    for (size_t i = 0; i < sizeof shots / sizeof shots[0]; ++i) {
+      run(ui, i == 0 ? 1500 : 200, 40, static_cast<uint32_t>(shots[i]) - (i == 0 ? 1500 : 200), 200040);
+      char name[32];
+      snprintf(name, sizeof name, "_%zu.ppm", i + 1);
+      dump(tft, out + name);
+      if (shots[i] != 15600) continue;
+      MusicLinkLineArt a;
+      const uint8_t* px = nullptr;
+      lyrics.lineArt(t.id, 0, 0, tft.width(), tft.height(), a, px);
+      const musiclink::LineArtWord& w = a.words[2];
+      auto brightest = [&](int xa, int xb) {
+        int best = 0;
+        for (int y = w.y - 12; y < w.y + w.h + 12; ++y)
+          for (int x = xa; x < xb; ++x) {
+            const uint16_t c = static_cast<uint16_t>(tft.readPixel(x, y));
+            const int g = (c >> 5) & 63;
+            if (g > best) best = g;
+          }
+        return best;
+      };
+      const int leftG = brightest(w.x, w.x + w.w / 4), rightG = brightest(w.x + w.w * 3 / 4, w.x + w.w);
+      const bool ok = leftG > 50 && rightG < 40 && rightG > 5;
+      printf("[%s] sweep across a drawn word: left green %d of 63, right %d\n", ok ? " OK " : "FAIL", leftG, rightG);
+      if (!ok) ++bad;
+    }
+    return bad == 0 ? 0 : 1;
   }
 
   // variant == "lyrics": full-screen lyrics mode

@@ -35,7 +35,7 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.6.1"
+#define NOWPLAYING_C3_VERSION "1.6.2"
 // The exact build, sent to the phone (its Library compares it with the list on GitHub). The
 // library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
 #ifndef LIBRARY_BUILD_ID
