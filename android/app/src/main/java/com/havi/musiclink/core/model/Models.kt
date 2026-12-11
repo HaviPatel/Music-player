@@ -207,6 +207,11 @@ data class AppSettings(
      * user's last pick of a screen was Lyrics; picking Album or Eyes turns it off ([com.havi.musiclink.core.link.AutoMode]).
      */
     val autoMode: Boolean = true,
+    /**
+     * Album is showing because that switching put it there (a song without lyrics), so the next song
+     * with lyrics brings Lyrics back. Saved, so this still holds after the app restarts.
+     */
+    val autoAlbum: Boolean = false,
 )
 
 /** AI lyrics (core/lyrics/LyricsAi): which key is saved (masked) and how the last song went. */
