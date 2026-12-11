@@ -95,16 +95,6 @@
     <string name="settings_artwork_footer_requested">Your ESP32 requested %1$d × %2$d %3$s.</string>
     <string name="settings_artwork_footer_no_display">Your ESP32 doesn’t ask for artwork, so none is sent.</string>
     <string name="settings_artwork_footer_disconnected">Artwork is resized to whatever your ESP32 asks for when it connects.</string>
-    <string name="settings_quality_header">Artwork Quality</string>
-    <string name="settings_quality_auto">Auto</string>
-    <string name="settings_quality_auto_detail">Best quality that fits your ESP32’s buffer</string>
-    <string name="settings_quality_high">High</string>
-    <string name="settings_quality_balanced">Balanced</string>
-    <string name="settings_quality_small">Small</string>
-    <string name="settings_quality_value">JPEG quality %1$d</string>
-    <string name="settings_quality_footer">Lower quality sends faster and uses less of your ESP32’s memory.</string>
-    <string name="settings_quality_footer_device">Your ESP32 sets its own JPEG quality (%1$d), so this setting has no effect while it’s connected.</string>
-    <string name="settings_quality_footer_rgb565">Your ESP32 receives raw RGB565 pixels, so quality doesn’t apply.</string>
     <string name="settings_connection_header">Connection</string>
     <string name="settings_auto_reconnect">Reconnect Automatically</string>
     <string name="settings_start_on_boot">Start on Boot</string>

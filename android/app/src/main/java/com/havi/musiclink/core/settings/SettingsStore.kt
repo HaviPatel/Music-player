@@ -154,7 +154,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             autoReconnect = this[Keys.AUTO_RECONNECT] ?: defaults.autoReconnect,
             sourceFilter = enumOrDefault(this[Keys.SOURCE_FILTER], defaults.sourceFilter),
             sendArtwork = this[Keys.SEND_ARTWORK] ?: defaults.sendArtwork,
-            artQuality = enumOrDefault(this[Keys.ART_QUALITY], defaults.artQuality),
+            // The quality picker left Settings on Dec 11; Auto (best that fits the display) always.
+            artQuality = defaults.artQuality,
             startOnBoot = this[Keys.START_ON_BOOT] ?: defaults.startOnBoot,
             showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
             haptics = this[Keys.HAPTICS] ?: defaults.haptics,
