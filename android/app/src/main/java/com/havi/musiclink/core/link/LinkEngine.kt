@@ -7,6 +7,7 @@ import com.havi.musiclink.core.art.ArtworkEncoder
 import com.havi.musiclink.core.art.EncodedArt
 import com.havi.musiclink.core.ble.LinkSetup
 import com.havi.musiclink.core.ble.LinkTransport
+import com.havi.musiclink.core.lyrics.WordTiming
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
@@ -592,11 +593,20 @@ internal class LinkEngine(
                 val key = "${lyrics.trackId}:$index:${LineArtFrames.textCrc(text)}:${w}x$h"
                 if (artSlots[slot] == key) continue
                 artSlots[slot] = key // (also when it can't be drawn: the device then draws it itself)
-                val art = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
+                val drawn = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
+                // word by word: when each word is sung, from its syllables and the song's tempo (docs/WORD-TIMING.md)
+                val lineMs = WordTiming.slotMs(lineStarts(lyrics, lines.size), index, lyrics.synced, np.durationMs)
+                val art = WordTiming.retime(drawn, text, lineMs, tempoBpm(lyrics.trackId), lyrics.synced)
                 scheduler.queueLineArt(LineArtFrames.frames(art, lineArtChunk))
                 wake()
             }
         }
+
+        /** The sent lines' start times (what the device times each line by). */
+        private fun lineStarts(lyrics: TrackLyrics, count: Int): List<Long> = lyrics.lines.take(count).map { it.startMs }
+
+        /** The song's tempo once looked up (0 = not yet / unknown): sets the word pace of drawn lines. */
+        private fun tempoBpm(trackId: Long): Double = tempo.value?.takeIf { it.trackId == trackId }?.bpm ?: 0.0
 
         /** The line the device highlights at [pos]: as its lyrics view works it out (§9.3). */
         private fun lineAt(lyrics: TrackLyrics, count: Int, pos: Long, durationMs: Long): Int {

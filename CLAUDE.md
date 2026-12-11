@@ -254,6 +254,13 @@ ideas 1 and 4 and asked for an app "turn off" (only off: waking stays on BOOT).
   display with a saved hotspot name + secret) installs over its Wi-Fi without Bluetooth, then
   reconnects (and saves the display again).
 
+**Word timing (Dec 11, app only, no protocol change):** drawn lines' `at` (when each word is sung)
+comes from `core/lyrics/WordTiming.kt` instead of byte length: syllables per word (+1 for the held
+last word), half a beat per syllable at the Deezer tempo (300 ms unknown), the sung part = min(90% of
+the line's slot, 1.3 x the estimate), so a line before a break no longer spreads over the break.
+LinkEngine re-times each line after the painter. Plan and next steps (LRCLIB word tags, a karaoke
+wipe in NowPlayingUI after 1.6.1): docs/WORD-TIMING.md. Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

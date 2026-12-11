@@ -123,7 +123,7 @@ KT_SOURCES=(
   "$APP/model/DeviceInfo.kt" "$APP/model/Models.kt" "$APP/model/Library.kt"
   "$APP/CoreLog.kt"
   "$APP/link/LinkEngine.kt"
-  "$APP/lyrics/LineArtLayout.kt"
+  "$APP/lyrics/LineArtLayout.kt" "$APP/lyrics/WordTiming.kt"
   "$GEN/LinkTransport.kt" "$GEN/ArtworkEncoder.kt"
   "$HERE"/kotlin/src/*.kt
 )
