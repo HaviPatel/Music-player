@@ -1,9 +1,14 @@
 package com.havi.musiclink.core
 
+import com.havi.musiclink.core.model.AiLyricsState
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
@@ -46,6 +51,18 @@ interface MusicLinkFacade {
     /** The install in progress (or the last one's outcome until [dismissInstall]). */
     val install: StateFlow<InstallState>
 
+    /** What each display (by address) last reported running, and the versions it ran. */
+    val displayPrograms: StateFlow<Map<String, DisplayProgram>>
+
+    /** The shows on the connected display and its screensaver (PROTOCOL.md §11); null if it keeps none. */
+    val deviceShows: StateFlow<DeviceShows?>
+
+    /** Updates of this app from GitHub (Settings ▸ App Update). */
+    val appUpdate: StateFlow<AppUpdateState>
+
+    /** AI lyrics (Settings ▸ AI Lyrics): the saved key, masked, and how the last song went. */
+    val aiLyrics: StateFlow<AiLyricsState>
+
     /** Re-check permissions/adapter state (call from Activity.onResume and after permission results). */
     fun refreshPermissions()
 
@@ -78,15 +95,22 @@ interface MusicLinkFacade {
      */
     fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings)
 
+    /**
+     * The user picked a screen (in the app or the widget), even the one already showing: Lyrics
+     * turns the automatic Lyrics / Album switching on, Album or Eyes turns it off.
+     */
+    fun selectDisplayMode(mode: DisplayMode)
+
     /** Downloads the Library list again. */
     fun refreshLibrary()
 
     /**
      * Installs Library item [itemId] on the connected display (PROTOCOL.md §10). [overWifi] skips
      * Bluetooth and goes straight to the display's update-mode Wi-Fi (a display already waiting in
-     * update mode, after an earlier install from this phone).
+     * update mode, after an earlier install from this phone). [build] picks one of the item's
+     * earlier versions (Roll Back, docs/LIBRARY-ROLLBACK.md); null = its current one.
      */
-    fun installFromLibrary(itemId: String, overWifi: Boolean = false)
+    fun installFromLibrary(itemId: String, overWifi: Boolean = false, build: String? = null)
 
     fun cancelInstall()
 
@@ -95,4 +119,36 @@ interface MusicLinkFacade {
 
     /** True if this phone can reach [device]'s update-mode Wi-Fi (it installed something on it before). */
     fun knowsUpdateHotspot(device: BleDevice): Boolean
+
+    /**
+     * A display that may be waiting on its update Wi-Fi ("Didn't start") which this phone can still
+     * install on without Bluetooth, even after it was forgotten; null if none. An install with
+     * overWifi = true goes to it when no display is connected.
+     */
+    fun rescueDisplay(): BleDevice?
+
+    /**
+     * Switches the connected display off (screen dark, Bluetooth off; its BOOT button wakes it).
+     * Only for displays with [com.havi.musiclink.core.model.DeviceInfo.supportsPowerOff]; does
+     * nothing when none is connected.
+     */
+    fun turnOffDisplay()
+
+    /** Removes show [showId] from the display. */
+    fun deleteShow(showId: String)
+
+    /** Makes [showId] the display's screensaver ("" = none); [delaySec] 0 keeps its delay. */
+    fun setScreensaver(showId: String, delaySec: Int = 0)
+
+    /** Looks for a newer build of this app on GitHub. */
+    fun checkAppUpdate()
+
+    /** Downloads the newer build and asks Android to install it over this one. */
+    fun installAppUpdate()
+
+    /** Saves the AI key ([key] null: removes it); false (and nothing saved) if it's not an OpenRouter / NVIDIA key. */
+    fun setAiKey(key: String?): Boolean
+
+    /** Sends a one-line request with the saved key; the result shows in [aiLyrics]. */
+    fun testAiLyrics()
 }

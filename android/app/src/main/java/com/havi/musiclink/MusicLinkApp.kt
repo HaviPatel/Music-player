@@ -3,6 +3,7 @@ package com.havi.musiclink
 import android.app.Application
 import com.havi.musiclink.core.MusicLinkFacade
 import com.havi.musiclink.core.MusicLinkRepository
+import com.havi.musiclink.ui.widget.ModeWidgetController
 import com.havi.musiclink.ui.widget.WidgetController
 
 /**
@@ -20,6 +21,8 @@ class MusicLinkApp : Application() {
         musicLink = MusicLinkRepository(this)
         // Keeps the home-screen widgets in step with what's playing.
         WidgetController.start(this, musicLink)
+        // And the Display Mode widget in step with the display's mode.
+        ModeWidgetController.start(this, musicLink)
     }
 
     companion object {

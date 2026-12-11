@@ -96,4 +96,28 @@ class LyricsParsingTest {
         assertEquals(200, LrcLib.durationSec(200_040))
         assertEquals(LyricsQuery("t", "A", "x", 1).key, LyricsQuery(" T ", "a", "X", 1).key)
     }
+
+    @Test
+    fun searchPrefersTheSameTitle() {
+        // LRCLIB's search matches keywords: "Love" also finds "Love Again" (same length here)
+        val other = LrcLib.Record(200.0, false, "[00:01.00]wrong song", null, trackName = "Love Again")
+        val same = LrcLib.Record(201.0, false, null, "right song", trackName = "Love (Remastered 2011)")
+        assertEquals("right song", LrcLib.pickBest(listOf(other, same), 200, "Love").lines.single().text)
+        // without a title the old order (synced first) still applies
+        assertEquals("wrong song", LrcLib.pickBest(listOf(other, same), 200).lines.single().text)
+        assertEquals("love", LrcLib.titleKey("Love - 2011 Remaster"))
+        assertEquals("tumhiho", LrcLib.titleKey("Tum Hi Ho [From \"Aashiqui 2\"]"))
+    }
+
+    @Test
+    fun deepNestingIsAnErrorNotAStackOverflow() {
+        val ok = "[".repeat(MiniJson.MAX_DEPTH) + "]".repeat(MiniJson.MAX_DEPTH)
+        MiniJson.parse(ok)
+        val deep = "[".repeat(100_000) + "]".repeat(100_000)
+        try {
+            MiniJson.parse(deep)
+            throw AssertionError("accepted 100000 levels")
+        } catch (expected: IllegalArgumentException) {
+        }
+    }
 }

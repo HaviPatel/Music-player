@@ -162,21 +162,28 @@ internal class ConnectionManager(
                 }
             }
 
-            if (!settings.value.autoReconnect) {
-                if (outcome is Outcome.Ended) {
-                    finish(t, "Connection lost")
-                    return
-                }
-                if (policy.failures >= MANUAL_MAX_ATTEMPTS) {
-                    finish(t, outcome.reason)
-                    return
-                }
-            }
+            if (stopRetrying(t, outcome, policy)) return
 
             publish(t, ConnectionState.Connecting(device, policy.attempt))
             // Wake early if Bluetooth goes off meanwhile: the top of the loop then waits for it.
             withTimeoutOrNull(policy.backoffMs()) { bluetooth.adapterOn.first { !it } }
+            // Auto-reconnect may have been switched off during the wait.
+            if (stopRetrying(t, outcome, policy)) return
         }
+    }
+
+    /** Without auto-reconnect: a lost link ends, and a Connect tap gets [MANUAL_MAX_ATTEMPTS] tries. */
+    private fun stopRetrying(t: Target, outcome: Outcome, policy: ReconnectPolicy): Boolean {
+        if (settings.value.autoReconnect) return false
+        if (outcome is Outcome.Ended) {
+            finish(t, "Connection lost")
+            return true
+        }
+        if (policy.failures >= MANUAL_MAX_ATTEMPTS) {
+            finish(t, outcome.reason)
+            return true
+        }
+        return false
     }
 
     private suspend fun connectOnce(t: Target, useAutoConnect: Boolean): Outcome {

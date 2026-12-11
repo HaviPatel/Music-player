@@ -67,12 +67,20 @@ class LyricsScriptTest {
     fun hinglishCleanup() {
         // Inputs as ICU "Devanagari-Latin" writes them.
         assertEquals("tu meri dil", Romanizer.hinglish("tū mērī dila"))
-        assertEquals("pyar", Romanizer.hinglish("pyāra"))
-        assertEquals("main hun", Romanizer.hinglish("maiṁ hūm̐"))
+        assertEquals("pyaar", Romanizer.hinglish("pyāra")) // long vowels stay long inside a word
+        assertEquals("main hoon", Romanizer.hinglish("maiṁ hūm̐"))
         assertEquals("nahin", Romanizer.hinglish("nahīṁ"))
-        assertEquals("mera ka hai na", Romanizer.hinglish("mērā kā hai na"))
-        assertEquals("ham, sath", Romanizer.hinglish("hama, sātha"))
+        assertEquals("mera ka hai na", Romanizer.hinglish("mērā kā hai na")) // ...and short at its end
+        assertEquals("ham, saath", Romanizer.hinglish("hama, sātha"))
         assertEquals("ji", Romanizer.hinglish("jii"))
+        // ICU's real output for a few lines (icu4j 76, "Devanagari-Latin")
+        assertEquals("sitaaron se aage chamakti ye raat", Romanizer.hinglish("sitārōṁ sē āgē camakatī yē rāta"))
+        assertEquals("toota dil phir bhi muskuraaye", Romanizer.hinglish("ṭūṭā dila phira bhī muskurā'ē"))
+        assertEquals("gham ke baadal chhaaye", Romanizer.hinglish("ġama kē bādala chā'ē"))
+        assertEquals("teri aankhon mein kho gaya", Romanizer.hinglish("tērī ām̐khōṁ mēṁ khō gayā"))
+        assertEquals("mera dil dhadakta hai", Romanizer.hinglish("mērā dila dhaṛakatā hai"))
+        assertEquals("chhoti si baat", Romanizer.hinglish("chōṭī sī bāta"))
+        assertEquals("door, paani, kahaani, aansu", Romanizer.hinglish("dūra, pānī, kahānī, ām̐sū"))
     }
 
     @Test
@@ -94,5 +102,22 @@ class LyricsScriptTest {
         // Latin lyrics pass through untouched.
         val latin = LyricsBody(false, listOf(LyricLine(LyricLine.UNSYNCED, "Café")))
         assertEquals(latin, Romanizer.prepare(latin, fake))
+    }
+
+    @Test
+    fun eachLineUsesItsOwnScript() {
+        // A mostly Hindi song with an Urdu line: the Urdu line goes through UrduRoman (not ICU).
+        val icuLike = mapOf(
+            Script.DEVANAGARI to mapOf("तू मेरी" to "tū mērī", "दिल है" to "dila hai"),
+            Script.ARABIC to mapOf("دل ہے" to "dil hai"),
+        )
+        val fake = Transliteration { text, script -> icuLike[script]?.get(text) }
+        val mixed = LyricsBody(
+            true,
+            listOf(LyricLine(1000, "तू मेरी"), LyricLine(2000, "दिल है"), LyricLine(3000, "دل ہے")),
+        )
+        val prepared = Romanizer.prepare(mixed, fake)
+        assertTrue(prepared.found)
+        assertEquals(listOf("tu meri", "dil hai", "dil hai"), prepared.lines.map { it.text })
     }
 }

@@ -11,8 +11,15 @@ import kotlin.math.roundToLong
 data class LyricsQuery(val title: String, val artist: String, val album: String, val durationSec: Long) {
     /** Stable cache key (case-insensitive, trimmed). */
     val key: String
-        get() = listOf(artist, title, album).joinToString("\u0001") { it.trim().lowercase() } + "\u0001$durationSec"
+        get() = songKey + "\u0001$durationSec"
+
+    /** The song without its length (a queue entry often has none): what lyrics fetched ahead are kept by. */
+    val songKey: String
+        get() = listOf(artist, title, album).joinToString("\u0001") { it.trim().lowercase() }
 }
+
+/** Lyrics as found, with the length of the LRCLIB recording they belong to (0 = unknown). */
+data class FoundLyrics(val body: LyricsBody, val recordSec: Double)
 
 /** Lyrics as found (or not): empty [lines] = no lyrics for this track. [converted] = romanized by us. */
 data class LyricsBody(val synced: Boolean, val lines: List<LyricLine>, val converted: Boolean = false) {
@@ -52,6 +59,7 @@ object LrcLib {
         val instrumental: Boolean,
         val syncedLyrics: String?,
         val plainLyrics: String?,
+        val trackName: String? = null,
     ) {
         val body: LyricsBody get() = if (instrumental) LyricsBody.NONE else LyricsBody.from(syncedLyrics, plainLyrics)
     }
@@ -72,25 +80,53 @@ object LrcLib {
 
     /**
      * Best search result for [durationSec]: among results with lyrics (within
-     * [DURATION_TOLERANCE_SEC] when the duration is known), Latin-script first (the ESP32 fonts
+     * [DURATION_TOLERANCE_SEC] when the duration is known), the same title first (the search
+     * matches keywords, so "Love" also finds "Love Again"), then Latin script (the ESP32 fonts
      * can't draw Devanagari or Urdu), then synced, then closest duration.
      */
-    fun pickBest(results: List<Record>, durationSec: Long): LyricsBody {
+    fun pickBest(results: List<Record>, durationSec: Long, title: String? = null): LyricsBody =
+        pickBestFound(results, durationSec, title)?.body ?: LyricsBody.NONE
+
+    /** [pickBest] with the chosen recording's length, or null when nothing fits. */
+    fun pickBestFound(results: List<Record>, durationSec: Long, title: String? = null): FoundLyrics? {
+        val wanted = title?.let(::titleKey)?.takeIf { it.isNotEmpty() }
         val candidates = results
             .map { it to it.body }
             .filter { (_, body) -> body.found }
             .filter { (record, _) -> durationSec <= 0 || abs(record.duration - durationSec) <= DURATION_TOLERANCE_SEC }
         val best = candidates.minWithOrNull(
-            compareBy<Pair<Record, LyricsBody>> { (_, body) -> if (body.isLatin) 0 else 1 }
+            compareBy<Pair<Record, LyricsBody>> { (record, _) ->
+                if (wanted == null || record.trackName?.let(::titleKey) == wanted) 0 else 1
+            }
+                .thenBy { (_, body) -> if (body.isLatin) 0 else 1 }
                 .thenBy { (_, body) -> if (body.synced) 0 else 1 }
                 .thenBy { (record, _) -> if (durationSec > 0) abs(record.duration - durationSec) else 0.0 },
         )
-        return best?.second ?: LyricsBody.NONE
+        return best?.let { (record, body) -> FoundLyrics(body, record.duration) }
     }
 
+    /**
+     * Whether lyrics fetched ahead for a recording of [recordSec] fit the song the player now
+     * reports as [durationSec] long (either unknown: yes, the title already matched).
+     */
+    fun sameRecording(recordSec: Double, durationSec: Long): Boolean =
+        recordSec <= 0 || durationSec <= 0 || abs(recordSec - durationSec) <= DURATION_TOLERANCE_SEC
+
     /** A Latin-script search result within the duration tolerance, if any (used when the exact match isn't Latin). */
-    fun pickLatin(results: List<Record>, durationSec: Long): LyricsBody? =
-        pickBest(results, durationSec).takeIf { it.found && it.isLatin }
+    fun pickLatin(results: List<Record>, durationSec: Long, title: String? = null): LyricsBody? =
+        pickLatinFound(results, durationSec, title)?.body
+
+    fun pickLatinFound(results: List<Record>, durationSec: Long, title: String? = null): FoundLyrics? =
+        pickBestFound(results, durationSec, title)?.takeIf { it.body.found && it.body.isLatin }
+
+    /** A title for comparing: lower case, without "(...)"/"[...]" parts or a " - Remastered"-style tail, letters and digits only. */
+    internal fun titleKey(title: String): String =
+        title.lowercase()
+            .replace(BRACKETS, " ")
+            .substringBefore(" - ")
+            .filter { it.isLetterOrDigit() }
+
+    private val BRACKETS = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
 
     /** Whole seconds for LRCLIB's `duration` parameter. */
     fun durationSec(durationMs: Long): Long = if (durationMs <= 0) 0 else (durationMs / 1000.0).roundToLong()
@@ -100,6 +136,7 @@ object LrcLib {
         instrumental = map["instrumental"] == true,
         syncedLyrics = map["syncedLyrics"] as? String,
         plainLyrics = map["plainLyrics"] as? String,
+        trackName = map["trackName"] as? String,
     )
 
     private fun enc(s: String): String = URLEncoder.encode(s.trim(), "UTF-8").replace("+", "%20")

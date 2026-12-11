@@ -13,13 +13,23 @@ android {
         applicationId = "com.havi.musiclink"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        // Every GitHub Actions build gets a higher versionCode (its run number), so in-app updates
+        // (Settings ▸ App Update) can tell which build is newer. Local builds are 1 / "<base>-dev".
+        val ciRun = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+        val versionBase = providers.gradleProperty("musiclink.versionBase").get()
+        versionCode = ciRun ?: 1
+        versionName = if (ciRun != null) "$versionBase.$ciRun" else "$versionBase-dev"
         // The Library's list (PROTOCOL.md §10): published by GitHub Actions as the release "library".
         buildConfigField(
             "String",
             "LIBRARY_URL",
             "\"https://github.com/havipatel/music-player/releases/download/library/library.json\"",
+        )
+        // In-app updates: app.json + MusicLink.apk, published by GitHub Actions as the release "app".
+        buildConfigField(
+            "String",
+            "APP_UPDATE_URL",
+            "\"https://github.com/havipatel/music-player/releases/download/app/app.json\"",
         )
     }
 

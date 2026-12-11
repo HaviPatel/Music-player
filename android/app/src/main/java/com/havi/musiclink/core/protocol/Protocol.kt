@@ -43,6 +43,16 @@ object Protocol {
     const val MAX_BUILD_ID_BYTES = 63
     const val MAX_SSID_BYTES = 32
 
+    // v1.3 §11: shows
+    const val MAX_SHOW_ID_BYTES = 31
+    const val MAX_SHOW_BUILD_BYTES = 63
+
+    /** File bytes the phone may send past the device's last PROGRESS. */
+    const val SHOW_WINDOW = 4096
+
+    /** No READY / PROGRESS / DONE for this long: the transfer has stopped. */
+    const val SHOW_STATUS_TIMEOUT_MS = 10_000L
+
     const val PLAYBACK_HEARTBEAT_MS = 5_000L
     const val MTU_REQUEST_TIMEOUT_MS = 2_000L
 
@@ -57,6 +67,8 @@ object FrameType {
     const val HELLO = 0x01
     const val TRACK = 0x10
     const val PLAYBACK = 0x11
+    const val TEMPO = 0x12 // v1.4 §12
+    const val COVER_COLORS = 0x13 // v1.5 §13
     const val ART_BEGIN = 0x20
     const val ART_CHUNK = 0x21
     const val ART_END = 0x22
@@ -65,12 +77,23 @@ object FrameType {
 
     // v1.1 (§9)
     const val SET_DISPLAY = 0x40
+    const val POWER_OFF = 0x41 // v1.6 §14
     const val LYRICS_BEGIN = 0x50
     const val LYRICS_LINES = 0x51
     const val LYRICS_NONE = 0x52
+    const val LYRICS_MOODS = 0x53 // v1.5 §13
+    const val LINE_ART_BEGIN = 0x54 // v1.6 §14
+    const val LINE_ART_DATA = 0x55 // v1.6 §14
 
     // v1.2 (§10)
     const val UPDATE_MODE = 0x60
+
+    // v1.3 (§11)
+    const val SHOW_BEGIN = 0x70
+    const val SHOW_CHUNK = 0x71
+    const val SHOW_END = 0x72
+    const val SHOW_DELETE = 0x73
+    const val SET_SCREENSAVER = 0x74
 
     // ESP32 → phone
     const val COMMAND = 0x80
@@ -78,6 +101,8 @@ object FrameType {
     const val SYNC_REQUEST = 0x82
     const val DISPLAY_STATE = 0x83
     const val UPDATE_STATUS = 0x84
+    const val SHOW_STATUS = 0x85
+    const val SHOWS = 0x86
 }
 
 /** PLAYBACK.state values. */

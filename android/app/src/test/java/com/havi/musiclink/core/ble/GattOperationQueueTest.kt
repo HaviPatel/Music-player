@@ -61,6 +61,24 @@ class GattOperationQueueTest {
     }
 
     @Test
+    fun cancelledCallerKeepsTheQueueUntilTheAnswer() = runTest {
+        val started = mutableListOf<String>()
+        // e.g. Diagnostics closing during an RSSI read: Android still has the request.
+        val rssi = async { queue.run("rssi", 2_000, { it is Ev.Mtu }) { started += "rssi"; StartResult.Started } }
+        runCurrent()
+        rssi.cancel()
+        val write = async { queue.run("write", 1_000, { it is Ev.Written }) { started += "write"; StartResult.Started } }
+        runCurrent()
+        assertEquals(listOf("rssi"), started) // the write waits for the RSSI answer
+        assertTrue(queue.onEvent(Ev.Mtu(-60)))
+        runCurrent()
+        assertEquals(listOf("rssi", "write"), started)
+        assertTrue(rssi.isCancelled)
+        assertTrue(queue.onEvent(Ev.Written(3)))
+        assertEquals(Ev.Written(3), write.await())
+    }
+
+    @Test
     fun busyIsRetriedThenFails() = runTest {
         var attempts = 0
         val result = async {

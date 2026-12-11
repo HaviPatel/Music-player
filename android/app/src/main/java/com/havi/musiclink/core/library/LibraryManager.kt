@@ -7,12 +7,16 @@ import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.link.LinkEngine
 import com.havi.musiclink.core.model.BleDevice
+import com.havi.musiclink.core.model.BuildId
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallProblem
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.InstallStep
 import com.havi.musiclink.core.model.LibraryItem
 import com.havi.musiclink.core.model.LibraryState
+import com.havi.musiclink.core.protocol.ShowFile
+import com.havi.musiclink.core.protocol.ShowStatusCode
 import com.havi.musiclink.core.protocol.UpdateSecrets
 import com.havi.musiclink.core.protocol.UpdateStatusCode
 import kotlinx.coroutines.CancellationException
@@ -38,8 +42,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * The Library: the list of programs published on GitHub (the release "library", see
- * firmware/library) and installing one on the connected display (PROTOCOL.md §10):
+ * The Library: the list of programs and shows published on GitHub (the release "library", see
+ * firmware/library) and installing one on the connected display. A show (§11) goes over Bluetooth
+ * (download, check, SHOW_BEGIN … SHOW_END). A program (§10):
  *
  * 1. download the program from GitHub and check its SHA-256 / MD5;
  * 2. ask the display over Bluetooth to start its updater (UPDATE_MODE with this phone's secret
@@ -57,6 +62,8 @@ internal class LibraryManager(
     private val connection: StateFlow<ConnectionState>,
     /** Starts (or restarts) connecting to the device over Bluetooth. */
     private val reconnect: (BleDevice) -> Unit,
+    /** Changes whenever the user connects, disconnects or forgets a device: their choice wins over an install. */
+    private val linkChoice: () -> Long,
     private val catalogUrl: String = BuildConfig.LIBRARY_URL,
 ) {
     private val app = context.applicationContext
@@ -80,9 +87,73 @@ internal class LibraryManager(
     @Volatile
     private var download: HttpURLConnection? = null
 
+    private val _seen = MutableStateFlow<Map<String, DisplayProgram>>(emptyMap())
+
+    /** What each display (by address) last reported running, and the versions it ran (docs/LIBRARY-ROLLBACK.md). */
+    val seen: StateFlow<Map<String, DisplayProgram>> = _seen.asStateFlow()
+
     init {
         // Just the saved list: the network check happens when the Library is opened (refresh()).
         scope.launch { withContext(Dispatchers.IO) { loadSaved() } }
+        scope.launch {
+            withContext(Dispatchers.IO) { loadSeen() }
+            connection.collect { state ->
+                val connected = state as? ConnectionState.Connected ?: return@collect
+                val build = connected.info.buildId
+                if (build.isNotEmpty()) withContext(Dispatchers.IO) { rememberRunning(connected.device.address, build) }
+            }
+        }
+    }
+
+    // ---- what the display runs --------------------------------------------------------------
+
+    private fun loadSeen() {
+        val out = HashMap<String, DisplayProgram>()
+        for (key in prefs.all.keys) {
+            if (!key.startsWith(KEY_SEEN)) continue
+            val address = key.removePrefix(KEY_SEEN)
+            out[address] = DisplayProgram(
+                build = prefs.getString(key, null) ?: continue,
+                seenAt = prefs.getLong(KEY_SEEN_AT + address, 0L),
+                ran = prefs.getStringSet(KEY_RAN + address, null).orEmpty(),
+                didntStart = prefs.getString(KEY_DIDNT_START + address, null),
+            )
+        }
+        _seen.update { out + it }
+    }
+
+    /** The display at [address] reports [build] over Bluetooth: it started, so it works. */
+    private fun rememberRunning(address: String, build: String) {
+        val before = _seen.value[address] ?: prefs.getString(KEY_SEEN + address, null)?.let {
+            DisplayProgram(it, 0L, prefs.getStringSet(KEY_RAN + address, null).orEmpty(), null)
+        }
+        // (the connection's state changes often while connected: write when something changed)
+        if (before != null && before.build == build && before.didntStart == null &&
+            System.currentTimeMillis() - before.seenAt < SEEN_REFRESH_MS
+        ) {
+            return
+        }
+        // "id@version" of the builds it ran (versions count, not commits: each push rebuilds)
+        val ran = BuildId.from(build)?.let { id ->
+            (before?.ran.orEmpty() - "${id.id}@${id.version}").toList().takeLast(MAX_RAN - 1) + "${id.id}@${id.version}"
+        }?.toSet() ?: before?.ran.orEmpty()
+        val now = DisplayProgram(build, System.currentTimeMillis(), ran, didntStart = null)
+        prefs.edit()
+            .putString(KEY_SEEN + address, build)
+            .putLong(KEY_SEEN_AT + address, now.seenAt)
+            .putStringSet(KEY_RAN + address, ran)
+            .remove(KEY_DIDNT_START + address)
+            .apply()
+        _seen.update { it + (address to now) }
+    }
+
+    /** An install of [build] on [address] was sent but the display never came back running it. */
+    private fun rememberDidntStart(address: String, build: String) {
+        prefs.edit().putString(KEY_DIDNT_START + address, build).apply()
+        _seen.update { map ->
+            val old = map[address] ?: DisplayProgram(build = "", seenAt = 0L, ran = emptySet(), didntStart = null)
+            map + (address to old.copy(didntStart = build))
+        }
     }
 
     // ---- the list ---------------------------------------------------------------------------
@@ -180,13 +251,16 @@ internal class LibraryManager(
     // ---- installing -------------------------------------------------------------------------
 
     /**
-     * Installs [itemId] on the connected display. With [overWifi] it skips the Bluetooth step and
+     * Installs [itemId] (with [build], one of its earlier versions: Roll Back) on the connected
+     * display. With [overWifi] it skips the Bluetooth step and
      * goes straight to the display's hotspot (for a display already in update mode, e.g. after a
      * program that didn't start); that needs an earlier install from this phone.
      */
-    fun install(itemId: String, overWifi: Boolean = false) {
+    fun install(itemId: String, overWifi: Boolean = false, build: String? = null) {
         if (installJob?.isActive == true) return
-        val item = _state.value.items.firstOrNull { it.id == itemId } ?: return
+        val current = _state.value.items.firstOrNull { it.id == itemId } ?: return
+        // [build]: one of its earlier versions (Roll Back); the install itself is the same
+        val item = if (build == null) current else current.build(build) ?: return
         _install.value = InstallState.Running(item.id, InstallStep.DOWNLOADING, 0f)
         installJob = scope.launch { runInstall(item, overWifi) }
     }
@@ -207,6 +281,21 @@ internal class LibraryManager(
     fun knowsHotspot(device: BleDevice): Boolean =
         prefs.getString(KEY_SSID + device.address, null) != null && prefs.getString(KEY_SECRET + device.address, null) != null
 
+    /**
+     * A display this phone installed on before and can reach on its update Wi-Fi without Bluetooth:
+     * the one installed on last. For a display waiting in its updater ("Didn't start", §10.4) even
+     * after the user forgot it, where Bluetooth can't find it.
+     */
+    fun rescueDevice(): BleDevice? {
+        val last = prefs.getString(KEY_LAST, null)
+        val address = last?.takeIf { knowsHotspot(BleDevice(it, null)) }
+            ?: prefs.all.keys.filter { it.startsWith(KEY_SSID) }.map { it.removePrefix(KEY_SSID) }
+                .sorted().firstOrNull { knowsHotspot(BleDevice(it, null)) }
+            ?: return null
+        val name = prefs.getString(KEY_NAME + address, null) ?: prefs.getString(KEY_SSID + address, null)
+        return BleDevice(address, name)
+    }
+
     private class Stop(val problem: InstallProblem, val detail: String? = null) : Exception(detail)
 
     private suspend fun runInstall(item: LibraryItem, overWifi: Boolean) {
@@ -214,7 +303,7 @@ internal class LibraryManager(
             _install.value = InstallState.Running(item.id, step, progress)
         }
         try {
-            val result = installSteps(item, overWifi, ::step)
+            val result = if (item.isShow) showSteps(item, ::step) else installSteps(item, overWifi, ::step)
             _install.value = InstallState.Done(item.id, result)
             log.i(TAG, "Installed ${item.build}")
         } catch (e: Stop) {
@@ -239,11 +328,13 @@ internal class LibraryManager(
         overWifi: Boolean,
         step: (InstallStep, Float?) -> Unit,
     ): String {
+        val choice = linkChoice()
         val device: BleDevice
         if (overWifi) {
             device = (connection.value as? ConnectionState.Connected)?.device
                 ?: (connection.value as? ConnectionState.Connecting)?.device
                 ?: (connection.value as? ConnectionState.Disconnected)?.device
+                ?: rescueDevice() // (forgotten, but still waiting on its Wi-Fi)
                 ?: throw Stop(InstallProblem.NOT_CONNECTED)
             if (!knowsHotspot(device)) throw Stop(InstallProblem.NOT_CONNECTED, "no earlier install from this phone")
         } else {
@@ -266,6 +357,9 @@ internal class LibraryManager(
             ssid = prefs.getString(KEY_SSID + device.address, null) ?: throw Stop(InstallProblem.NOT_CONNECTED)
         } else {
             step(InstallStep.ASKING_DISPLAY, null)
+            // The download took a while: still the same display? (Another one would get this one's secret.)
+            val still = connection.value as? ConnectionState.Connected
+            if (still == null || still.device.address != device.address) throw Stop(InstallProblem.NOT_CONNECTED)
             val reply = engine.requestUpdateMode(secret) ?: throw Stop(InstallProblem.NO_ANSWER)
             when (reply.status) {
                 UpdateStatusCode.READY -> Unit
@@ -275,7 +369,11 @@ internal class LibraryManager(
             }
             if (reply.ssid.isEmpty()) throw Stop(InstallProblem.REJECTED, "no hotspot name")
             ssid = reply.ssid
-            prefs.edit().putString(KEY_SSID + device.address, ssid).apply()
+            prefs.edit()
+                .putString(KEY_SSID + device.address, ssid)
+                .putString(KEY_NAME + device.address, device.name)
+                .putString(KEY_LAST, device.address)
+                .apply()
             delay(HANDOVER_MS) // it restarts into the updater and opens the hotspot
         }
 
@@ -302,16 +400,22 @@ internal class LibraryManager(
         } ?: throw Stop(InstallProblem.WIFI_NOT_JOINED)
         check(sent)
 
-        // 4. Back on Bluetooth, running the new build?
+        // 4. Back on Bluetooth, running the new build? Unless the user disconnected, forgot the
+        // device or picked another one meanwhile: then the program is sent, and checking it would
+        // undo their choice.
+        fun reconnectIfStillWanted() {
+            if (linkChoice() != choice) throw Stop(InstallProblem.CANCELLED, "sent; not checked (you disconnected)")
+            reconnect(device)
+        }
         step(InstallStep.RESTARTING, null)
         delay(RESTART_MS)
-        reconnect(device)
+        reconnectIfStillWanted()
         val back = withTimeoutOrNull(COME_BACK_MS) {
             coroutineScope {
                 val nudge = launch {
                     for (wait in NUDGES_MS) {
                         delay(wait)
-                        if (connection.value !is ConnectionState.Connected) reconnect(device)
+                        if (connection.value !is ConnectionState.Connected) reconnectIfStillWanted()
                     }
                 }
                 val connected = connection.first { it is ConnectionState.Connected && it.device.address == device.address }
@@ -321,11 +425,39 @@ internal class LibraryManager(
         }
         if (back == null) {
             // Still in the updater after its 3 tries (§10.4)? Then it's on its hotspot again.
+            withContext(Dispatchers.IO) { rememberDidntStart(device.address, item.build) }
             throw Stop(InstallProblem.DIDNT_COME_BACK)
         }
         val build = back.info.buildId
         if (build != item.build) throw Stop(InstallProblem.WRONG_BUILD, build.ifEmpty { back.info.firmwareName })
         return build
+    }
+
+    /** A show: download it, check it, send it over Bluetooth. Returns its build; throws [Stop] otherwise. */
+    private suspend fun showSteps(item: LibraryItem, step: (InstallStep, Float?) -> Unit): String {
+        val connected = connection.value as? ConnectionState.Connected ?: throw Stop(InstallProblem.NOT_CONNECTED)
+        if (!connected.info.supportsShows) throw Stop(InstallProblem.NOT_SUPPORTED, connected.info.firmwareName)
+        step(InstallStep.DOWNLOADING, 0f)
+        val bytes = withContext(Dispatchers.IO) { program(item) { p -> step(InstallStep.DOWNLOADING, p) } }
+        if (ShowFile.parse(bytes) == null) throw Stop(InstallProblem.CORRUPT_DOWNLOAD, "not a show file")
+        engine.shows.value?.let { shows ->
+            if (shows.totalBytes > 0 && bytes.size > shows.totalBytes) throw Stop(InstallProblem.TOO_BIG)
+        }
+        val still = connection.value as? ConnectionState.Connected
+        if (still == null || still.device.address != connected.device.address) throw Stop(InstallProblem.NOT_CONNECTED)
+        step(InstallStep.SENDING, 0f)
+        return when (val result = engine.installShow(item.id, item.build, bytes) { p -> step(InstallStep.SENDING, p) }) {
+            LinkEngine.ShowResult.Done -> item.build
+            LinkEngine.ShowResult.NotSupported -> throw Stop(InstallProblem.NOT_SUPPORTED, connected.info.firmwareName)
+            LinkEngine.ShowResult.NoAnswer -> throw Stop(InstallProblem.NO_ANSWER)
+            LinkEngine.ShowResult.LinkLost -> throw Stop(InstallProblem.NOT_CONNECTED, "the connection dropped")
+            is LinkEngine.ShowResult.Refused -> throw when (result.status) {
+                ShowStatusCode.NO_SPACE -> Stop(InstallProblem.NO_ROOM)
+                ShowStatusCode.BAD_DATA -> Stop(InstallProblem.UPLOAD_FAILED, "it arrived damaged")
+                ShowStatusCode.ABORTED -> Stop(InstallProblem.UPLOAD_FAILED, "interrupted")
+                else -> Stop(InstallProblem.REJECTED, ShowStatusCode.label(result.code))
+            }
+        }
     }
 
     /** GET /info, retried while the updater is still starting its web server. */
@@ -344,20 +476,23 @@ internal class LibraryManager(
         }
     }
 
-    /** The program's bytes: from the cache if already downloaded, else from GitHub; both checked. */
+    /** The program's (or show's) bytes: from the cache if already downloaded, else from GitHub; both checked. */
     private fun program(item: LibraryItem, progress: (Float) -> Unit): ByteArray {
         val cached = File(cache, "${item.sha256}.bin")
         if (cached.isFile && cached.length() == item.size) {
             val bytes = cached.readBytes()
             if (hex("SHA-256", bytes) == item.sha256) {
+                cached.setLastModified(System.currentTimeMillis())
                 progress(1f)
                 return bytes
             }
             cached.delete()
         }
-        cache.listFiles()?.forEach { if (it.name.endsWith(".bin")) it.delete() } // only ever keep one
+        // Keep the last few (one of them is what Roll Back goes to), the newest first.
+        cache.listFiles { f -> f.name.endsWith(".bin") }?.sortedByDescending { it.lastModified() }
+            ?.drop(KEEP_DOWNLOADS - 1)?.forEach { it.delete() }
         val bytes = try {
-            httpGet(LibraryCatalog.resolve(catalogUrl, item.file), item.size + 1, item.size, progress)
+            httpGet(LibraryCatalog.resolve(catalogUrl, item.file), item.size + 1, item.size, progress, forInstall = true)
         } catch (e: IOException) {
             throw Stop(InstallProblem.DOWNLOAD_FAILED, e.message)
         }
@@ -379,9 +514,16 @@ internal class LibraryManager(
 
     // ---- HTTP (GitHub) ----------------------------------------------------------------------
 
-    private fun httpGet(url: String, maxBytes: Long, expected: Long = -1, progress: ((Float) -> Unit)? = null): ByteArray {
+    /** [forInstall]: the install's own download, the one cancelInstall() stops (a refresh meanwhile mustn't replace it). */
+    private fun httpGet(
+        url: String,
+        maxBytes: Long,
+        expected: Long = -1,
+        progress: ((Float) -> Unit)? = null,
+        forInstall: Boolean = false,
+    ): ByteArray {
         val connection = URL(url).openConnection() as HttpURLConnection
-        download = connection
+        if (forInstall) download = connection
         try {
             connection.connectTimeout = HTTP_TIMEOUT_MS
             connection.readTimeout = HTTP_TIMEOUT_MS
@@ -433,7 +575,22 @@ internal class LibraryManager(
         private const val LIST_FILE = "library.json"
         private const val KEY_SECRET = "secret."
         private const val KEY_SSID = "ssid."
+        private const val KEY_NAME = "name."
+        private const val KEY_LAST = "last_hotspot"
         private const val KEY_CHECKED_AT = "checked_at"
+        private const val KEY_SEEN = "seen."
+        private const val KEY_SEEN_AT = "seen_at."
+        private const val KEY_RAN = "ran."
+        private const val KEY_DIDNT_START = "didnt_start."
+
+        /** How often "last seen" is written while the display stays connected. */
+        private const val SEEN_REFRESH_MS = 5 * 60_000L
+
+        /** Versions remembered per display. */
+        private const val MAX_RAN = 12
+
+        /** Program (and show) downloads kept in the cache. */
+        private const val KEEP_DOWNLOADS = 3
         private const val MAX_LIST_BYTES = 256L * 1024
         private const val MAX_PREVIEW_BYTES = 1024L * 1024
         private const val HTTP_TIMEOUT_MS = 20_000

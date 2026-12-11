@@ -14,18 +14,31 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
+import com.havi.musiclink.core.art.LyricLinePainter
+import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
 import com.havi.musiclink.core.ble.BluetoothEnvironment
 import com.havi.musiclink.core.ble.ConnectionManager
 import com.havi.musiclink.core.library.LibraryManager
+import com.havi.musiclink.core.link.AutoMode
+import com.havi.musiclink.core.link.BulkPacing
 import com.havi.musiclink.core.link.LinkEngine
+import com.havi.musiclink.core.lyrics.LyricsAi
+import com.havi.musiclink.core.lyrics.LyricsAiService
 import com.havi.musiclink.core.lyrics.LyricsService
 import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
 import com.havi.musiclink.core.media.MediaSessionMonitor
 import com.havi.musiclink.core.media.PlayerNotificationTracker
+import com.havi.musiclink.core.model.AiLyricsFailure
+import com.havi.musiclink.core.model.AiLyricsState
+import com.havi.musiclink.core.model.AiLyricsStatus
 import com.havi.musiclink.core.model.AppSettings
+import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMode
+import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
@@ -37,8 +50,12 @@ import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PermissionStatus
 import com.havi.musiclink.core.model.ScanState
 import com.havi.musiclink.core.protocol.DeviceCommand
+import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.service.MusicLinkService
+import com.havi.musiclink.core.settings.AiKeyStore
 import com.havi.musiclink.core.settings.SettingsStore
+import com.havi.musiclink.core.tempo.TempoService
+import com.havi.musiclink.core.update.AppUpdater
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,13 +92,23 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     internal val playerNotifications = PlayerNotificationTracker()
 
     private val media = MediaSessionMonitor(app, mainScope, log, settingsStore.settings, playerNotifications)
-    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings)
+    private val aiKeys = AiKeyStore(app)
+    private val lyricsAi = LyricsAiService(app, log)
+    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings, lyricsAi, aiKeys.key, upNext = media.upNext)
+
+    /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
+    private val eyesConnected = MutableStateFlow(false)
+    private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
         settings = settingsStore.settings,
         artEncoder = ArtEncoder(),
         lyrics = lyricsService.current,
+        tempo = tempoService.current,
+        coverColors = ::coverColorsOf,
+        lineArtPainter = LyricLinePainter.create(app),
+        pacing = BulkPacing(), // (leaves the headphones room while music plays)
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(
@@ -97,14 +124,20 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         connectionManager.state.value is ConnectionState.Connected
     }
     private val _permissions = MutableStateFlow(PermissionStatus())
+
+    /** Bumped by the user's connect / disconnect / forget (LibraryManager doesn't override those). */
+    @Volatile
+    private var linkChoice = 0L
     private val libraryManager = LibraryManager(
         context = app,
         scope = mainScope,
         log = log,
         engine = engine,
         connection = connectionManager.state,
-        reconnect = { device -> connect(device) },
+        reconnect = { device -> startLink(device) },
+        linkChoice = { linkChoice },
     )
+    private val appUpdater = AppUpdater(app, mainScope, log)
 
     override val nowPlaying: StateFlow<NowPlaying?> = media.nowPlaying
     override val connection: StateFlow<ConnectionState> = connectionManager.state
@@ -116,6 +149,17 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
     override val library: StateFlow<LibraryState> = libraryManager.state
     override val install: StateFlow<InstallState> = libraryManager.install
+    override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = libraryManager.seen
+    override val deviceShows: StateFlow<DeviceShows?> = engine.shows
+    override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
+    override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
+        .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
+
+    private fun aiLyricsState(key: String, status: AiLyricsStatus) = AiLyricsState(
+        maskedKey = key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey),
+        provider = LyricsAi.providerFor(key)?.label,
+        status = status,
+    )
 
     /**
      * Live DISPLAY_STATE while connected to a device that supports it; while (re)connecting, the
@@ -144,10 +188,50 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             "Music Link ${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
         )
         bluetooth.register()
+        // AI lyrics switched on, or free / paid changed: ask again right away (no pause from before)
+        mainScope.launch {
+            settingsStore.settings.map { it.aiLyrics to it.aiFree }.distinctUntilChanged().drop(1).collect { lyricsAi.reset() }
+        }
         val initial = recomputePermissions()
         if (initial.notificationAccess) media.start()
 
         mainScope.launch { bluetooth.adapterOn.drop(1).collect { recomputePermissions() } }
+        mainScope.launch {
+            connection.collect { state -> eyesConnected.value = (state as? ConnectionState.Connected)?.info?.supportsEyes == true }
+        }
+        mainScope.launch {
+            engine.devicePicks.collect { mode ->
+                log.i(TAG, "Picked ${mode.name.lowercase()} on the display")
+                notePick(mode)
+            }
+        }
+        mainScope.launch {
+            // Lyrics / Album by themselves (AutoMode): no lyrics for this song shows the cover,
+            // lyrics again show them, while the user's last pick was Lyrics.
+            combine(settingsStore.settings, media.nowPlaying, lyricsService.current, engine.display, connection) {
+                    s, np, found, shown, state ->
+                val lyricsDisplay = (state as? ConnectionState.Connected)?.info?.supportsLyrics == true
+                if (!lyricsDisplay || shown == null) {
+                    null
+                } else {
+                    AutoMode.decide(
+                        auto = s.autoMode,
+                        mode = shown.mode,
+                        trackId = np?.let { TrackIds.of(it.title, it.artist, it.album) },
+                        lyrics = found,
+                        sendLyrics = s.sendLyrics,
+                        pickedLyricsFor = pickedLyricsFor,
+                        albumWasAuto = albumWasAuto,
+                    )
+                }
+            }.collect { target ->
+                if (target != null) {
+                    log.i(TAG, "Auto: switching the display to ${target.name.lowercase()}")
+                    albumWasAuto = target == DisplayMode.NOW_PLAYING
+                    engine.updateDisplay { it.copy(mode = target) }
+                }
+            }
+        }
         mainScope.launch {
             // Remember what each device reports (never pushed back to it: the device wins, §9.2).
             combine(connection, engine.display, ::Pair).collect { (state, live) ->
@@ -173,6 +257,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         }
         // Called while the UI is in the foreground: a good moment to (re)start the link.
         autoStart("app opened")
+        appUpdater.check(onlyIfStale = true)
     }
 
     override fun startScan() = scanner.start()
@@ -180,6 +265,11 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun stopScan() = scanner.stop()
 
     override fun connect(device: BleDevice) {
+        linkChoice++
+        startLink(device)
+    }
+
+    private fun startLink(device: BleDevice) {
         scanner.stopNow()
         settingsStore.setUserDisconnected(false)
         settingsStore.update { it.copy(savedDevice = device) }
@@ -191,12 +281,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     }
 
     override fun disconnect() {
+        linkChoice++
         settingsStore.setUserDisconnected(true)
         connectionManager.stop(settings.value.savedDevice, reason = null)
         log.i(TAG, "Disconnected by user")
     }
 
     override fun forgetDevice() {
+        linkChoice++
         val device = settings.value.savedDevice
         connectionManager.stop(device = null, reason = null)
         settingsStore.setUserDisconnected(false)
@@ -216,15 +308,71 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
 
     override fun updateDisplay(transform: (DisplaySettings) -> DisplaySettings) = engine.updateDisplay(transform)
 
+    /** The song the user picked Lyrics on themselves (it stays on Lyrics even without any). */
+    @Volatile
+    private var pickedLyricsFor: Long? = null
+
+    /** Album is showing because the automatic switching put it there (so lyrics can bring Lyrics back). */
+    @Volatile
+    private var albumWasAuto = false
+
+    override fun selectDisplayMode(mode: DisplayMode) {
+        notePick(mode)
+        engine.updateDisplay { it.copy(mode = mode) }
+    }
+
+    /** The user picked [mode] (here, on the widget or on the device): Lyrics turns the switching on, anything else off. */
+    private fun notePick(mode: DisplayMode) {
+        pickedLyricsFor = if (mode == DisplayMode.LYRICS) nowPlayingTrackId() else null
+        albumWasAuto = false
+        val auto = AutoMode.keepsAutoOn(mode)
+        if (settingsStore.settings.value.autoMode != auto) settingsStore.update { it.copy(autoMode = auto) }
+    }
+
+    private fun nowPlayingTrackId(): Long? = media.nowPlaying.value?.let { TrackIds.of(it.title, it.artist, it.album) }
+
     override fun refreshLibrary() = libraryManager.refresh()
 
-    override fun installFromLibrary(itemId: String, overWifi: Boolean) = libraryManager.install(itemId, overWifi)
+    override fun installFromLibrary(itemId: String, overWifi: Boolean, build: String?) = libraryManager.install(itemId, overWifi, build)
 
     override fun cancelInstall() = libraryManager.cancelInstall()
 
     override fun dismissInstall() = libraryManager.dismissInstall()
 
     override fun knowsUpdateHotspot(device: BleDevice): Boolean = libraryManager.knowsHotspot(device)
+
+    override fun rescueDisplay(): BleDevice? = libraryManager.rescueDevice()
+
+    override fun turnOffDisplay() = engine.powerOffDisplay()
+
+    override fun deleteShow(showId: String) = engine.deleteShow(showId)
+
+    override fun setScreensaver(showId: String, delaySec: Int) = engine.setScreensaver(showId, delaySec)
+
+    override fun checkAppUpdate() = appUpdater.check()
+
+    override fun installAppUpdate() = appUpdater.install()
+
+    override fun setAiKey(key: String?): Boolean {
+        if (key != null && !LyricsAi.looksLikeKey(key)) {
+            lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.NOT_A_KEY, null))
+            return false
+        }
+        aiKeys.set(key)
+        lyricsAi.reset()
+        log.i(TAG, if (key == null) "AI key removed" else "AI key saved (${LyricsAi.providerFor(key)?.label})")
+        return true
+    }
+
+    override fun testAiLyrics() {
+        val key = aiKeys.key.value
+        if (!LyricsAi.looksLikeKey(key)) {
+            lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.NO_KEY, null))
+            return
+        }
+        val free = settingsStore.settings.value.aiFree
+        mainScope.launch(Dispatchers.IO) { lyricsAi.test(key, free) }
+    }
 
     // ---- hooks for the core's Android components -------------------------------------------------
 
@@ -272,6 +420,12 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     }
 
     internal fun logWarning(tag: String, message: String) = log.w(tag, message)
+
+    /** PackageInstaller's answer for an in-app update (AppInstallReceiver). */
+    internal fun onAppInstallStatus(status: Int, message: String?) = appUpdater.onInstallStatus(status, message)
+
+    /** PackageInstaller's "Update this app?" screen for an in-app update (AppInstallReceiver). */
+    internal fun onAppInstallConfirm(intent: Intent) = appUpdater.onConfirmNeeded(intent)
 
     // ---- internals -------------------------------------------------------------------------------
 

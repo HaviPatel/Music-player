@@ -2,6 +2,7 @@ package com.havi.musiclink.core.protocol
 
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.DeviceInfo
+import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplaySettings
 
 /** Encoders for every phone → ESP32 frame (§3.1). u32 arguments use their low 32 bits. */
@@ -35,6 +36,19 @@ object PhoneFrames {
             .u8(actions)
             .build()
 
+    /** §12: the tempo of [trackId] in beats per minute (0 or less = unknown), sent as BPM × 100. */
+    fun tempo(trackId: Long, bpm: Double): ByteArray {
+        val x100 = if (bpm.isNaN() || bpm <= 0) 0 else Math.round(bpm * 100).coerceIn(0L, 0xFFFFL).toInt()
+        return FrameBuilder(FrameType.TEMPO).u32(trackId).u16(x100).build()
+    }
+
+    /** §13: the cover's colours for [trackId] (`hasColors` false: a cover without colour). */
+    fun coverColors(trackId: Long, colors: CoverColors): ByteArray {
+        val b = FrameBuilder(FrameType.COVER_COLORS).u32(trackId).u8(if (colors.hasColors) 0x01 else 0)
+        for (rgb in intArrayOf(colors.main, colors.second)) b.u8(rgb shr 16 and 0xFF).u8(rgb shr 8 and 0xFF).u8(rgb and 0xFF)
+        return b.build()
+    }
+
     fun artBegin(
         artId: Long,
         trackId: Long,
@@ -65,6 +79,9 @@ object PhoneFrames {
     fun artClear(trackId: Long): ByteArray = FrameBuilder(FrameType.ART_CLEAR).u32(trackId).build()
 
     fun sessionClear(): ByteArray = FrameBuilder(FrameType.SESSION_CLEAR).build()
+
+    /** §14.2: switch the display off (as its own power button does; it comes back on with that button). */
+    fun powerOff(): ByteArray = FrameBuilder(FrameType.POWER_OFF).build()
 
     /** §10.2: hand over to the Wi-Fi updater; [secret] is its hotspot password and upload key. */
     fun updateMode(secret: String): ByteArray {
@@ -124,6 +141,19 @@ sealed interface DeviceMessage {
             FrameBuilder(FrameType.UPDATE_STATUS).u8(code).str(ssid, Protocol.MAX_SSID_BYTES).build()
     }
 
+    /** §11.2: how a show transfer is going; [received] = bytes stored so far. */
+    data class ShowStatus(val code: Int, val received: Long, val showId: String) : DeviceMessage {
+        val status: ShowStatusCode? get() = ShowStatusCode.fromWire(code)
+
+        override fun encode(): ByteArray =
+            FrameBuilder(FrameType.SHOW_STATUS).u8(code).u32(received).str(showId, Protocol.MAX_SHOW_ID_BYTES).build()
+    }
+
+    /** §11.2: the shows the device keeps, its space and the screensaver. */
+    data class Shows(val shows: DeviceShows) : DeviceMessage {
+        override fun encode(): ByteArray = ShowFrames.encodeShows(shows)
+    }
+
     companion object {
         /**
          * Decodes one reassembled frame. Returns null for unknown frame types and for frames
@@ -143,6 +173,14 @@ sealed interface DeviceMessage {
                 } else {
                     null
                 }
+                FrameType.SHOW_STATUS -> if (reader.remaining >= 6) {
+                    val code = reader.u8()
+                    val received = reader.u32()
+                    reader.strOrNull()?.let { ShowStatus(code, received, it) }
+                } else {
+                    null
+                }
+                FrameType.SHOWS -> ShowFrames.decodeShows(reader)?.let(::Shows)
                 else -> null
             }
         }
@@ -164,11 +202,21 @@ object DeviceInfoCodec {
         val maxBytes = reader.u32()
         val features = reader.u8()
         val jpegQuality = reader.u8()
-        val name = reader.strOrNull().orEmpty()
+        val nameField = reader.strOrNull()
+        val name = nameField.orEmpty()
+        // A cut-off name: what follows it can't be trusted, so no optional fields.
+        val intact = nameField != null
         // §9.1: optional trailing u16 after the name (absent on v1.0 firmware).
-        val maxLyricsBytes = if (reader.remaining >= 2) reader.u16() else 0
+        val maxLyricsBytes = if (intact && reader.remaining >= 2) reader.u16() else 0
         // §10.1: optional trailing buildId after that (absent before v1.2).
-        val buildId = reader.strOrNull().orEmpty()
+        val buildIdField = if (intact) reader.strOrNull() else null
+        val buildId = buildIdField.orEmpty()
+        // §14.1 (v1.6): features2, lineArtBytes, screen width and height after the buildId.
+        val v16 = buildIdField != null && reader.remaining >= 7
+        val features2 = if (v16) reader.u8() else 0
+        val lineArtBytes = if (v16) reader.u16() else 0
+        val screenWidth = if (v16) reader.u16() else 0
+        val screenHeight = if (v16) reader.u16() else 0
         return DeviceInfo(
             protocolVersion = version,
             artFormat = format,
@@ -184,13 +232,22 @@ object DeviceInfoCodec {
             maxLyricsBytes = maxLyricsBytes,
             supportsUpdateMode = features and 0x10 != 0,
             buildId = buildId,
+            supportsShows = features and 0x20 != 0,
+            supportsEyes = features and 0x40 != 0,
+            supportsColors = features and 0x80 != 0,
+            supportsPowerOff = features2 and 0x01 != 0,
+            supportsDrawnLyrics = features2 and 0x02 != 0,
+            lineArtBytes = lineArtBytes,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
         )
     }
 
     fun encode(info: DeviceInfo): ByteArray {
         val features = (if (info.hasDisplay) 0x01 else 0) or (if (info.hasControls) 0x02 else 0) or
             (if (info.supportsDisplaySettings) 0x04 else 0) or (if (info.supportsLyrics) 0x08 else 0) or
-            (if (info.supportsUpdateMode) 0x10 else 0)
+            (if (info.supportsUpdateMode) 0x10 else 0) or (if (info.supportsShows) 0x20 else 0) or
+            (if (info.supportsEyes) 0x40 else 0) or (if (info.supportsColors) 0x80 else 0)
         // FrameBuilder always starts with a "type" byte: protocolVersion takes that slot.
         val builder = FrameBuilder(info.protocolVersion)
             .u8(info.artFormat.wire)
@@ -200,9 +257,16 @@ object DeviceInfoCodec {
             .u8(features)
             .u8(info.jpegQuality)
             .str(info.firmwareName)
+        val features2 = (if (info.supportsPowerOff) 0x01 else 0) or (if (info.supportsDrawnLyrics) 0x02 else 0)
+        val v16 = features2 != 0 || info.lineArtBytes > 0 || info.screenWidth > 0 || info.screenHeight > 0
         // §10.1: a buildId needs maxLyricsBytes (then always sent, 0 = none) in front of it.
-        if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty()) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))
-        if (info.buildId.isNotEmpty()) builder.str(info.buildId, Protocol.MAX_BUILD_ID_BYTES)
+        if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty() || v16) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))
+        // §14.1: the v1.6 fields need the buildId (then always sent, "" = unknown) in front of them.
+        if (info.buildId.isNotEmpty() || v16) builder.str(info.buildId, Protocol.MAX_BUILD_ID_BYTES)
+        if (v16) {
+            builder.u8(features2).u16(info.lineArtBytes.coerceIn(0, 0xFFFF))
+                .u16(info.screenWidth.coerceIn(0, 0xFFFF)).u16(info.screenHeight.coerceIn(0, 0xFFFF))
+        }
         return builder.build()
     }
 }

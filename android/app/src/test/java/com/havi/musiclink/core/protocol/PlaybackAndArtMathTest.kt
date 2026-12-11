@@ -71,6 +71,10 @@ class PlaybackAndArtMathTest {
         assertEquals(1000, PlaybackWire.rateFor(true, 1f))
         assertEquals(1500, PlaybackWire.rateFor(true, 1.5f))
         assertEquals(0, PlaybackWire.rateFor(false, 1f))
+        // A player reporting nonsense must not end the link (roundToInt throws on NaN).
+        assertEquals(1000, PlaybackWire.rateFor(true, Float.NaN))
+        assertEquals(0xFFFF, PlaybackWire.rateFor(true, Float.POSITIVE_INFINITY))
+        assertEquals(0, PlaybackWire.rateFor(true, -2f))
         assertFalse(PlaybackSync.heartbeatDue(0, 4_999, playing = true))
         assertTrue(PlaybackSync.heartbeatDue(0, 5_000, playing = true))
         assertFalse(PlaybackSync.heartbeatDue(0, 50_000, playing = false))

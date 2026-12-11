@@ -49,6 +49,11 @@ internal class MediaSessionMonitor(
     private val _nowPlaying = MutableStateFlow<NowPlaying?>(null)
     val nowPlaying: StateFlow<NowPlaying?> = _nowPlaying.asStateFlow()
 
+    private val _upNext = MutableStateFlow<UpNextTrack?>(null)
+
+    /** The next song in the followed player's queue, when the player shares its queue. */
+    val upNext: StateFlow<UpNextTrack?> = _upNext.asStateFlow()
+
     private val handler = Handler(Looper.getMainLooper())
     private val sessionManager: MediaSessionManager? = context.getSystemService(MediaSessionManager::class.java)
     private val listenerComponent = ComponentName(context, MediaListenerService::class.java)
@@ -76,6 +81,7 @@ internal class MediaSessionMonitor(
         // copy (artwork bitmap included) every time.
         var metadata: MediaMetadata? = controller.metadata
         var playbackState: PlaybackState? = controller.playbackState
+        var queue: List<QueueEntry> = readQueue(controller.queue)
 
         var lastStatus: PlaybackStatus? = null
         var sampledState: PlaybackState? = null
@@ -91,6 +97,11 @@ internal class MediaSessionMonitor(
         override fun onPlaybackStateChanged(state: PlaybackState?) {
             playbackState = state
             select()
+        }
+
+        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) {
+            this.queue = readQueue(queue)
+            if (this === selected) rebuild()
         }
 
         override fun onSessionDestroyed() {
@@ -261,6 +272,7 @@ internal class MediaSessionMonitor(
         val metadata = session?.metadata
         if (session == null || metadata == null) {
             _nowPlaying.value = null
+            _upNext.value = null
             return
         }
         val title = metadata.text(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -272,10 +284,12 @@ internal class MediaSessionMonitor(
         val album = metadata.text(MediaMetadata.METADATA_KEY_ALBUM, MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)
         if (title.isEmpty() && artist.isEmpty() && album.isEmpty()) {
             _nowPlaying.value = null
+            _upNext.value = null
             return
         }
 
         val state = session.playbackState
+        _upNext.value = UpNext.pick(session.queue, state?.activeQueueItemId ?: UpNext.NO_ID, title, artist)
         val status = mapStatus(state?.state ?: PlaybackState.STATE_NONE, session.lastStatus)
         session.lastStatus = status
 
@@ -394,6 +408,7 @@ internal class MediaSessionMonitor(
         art.uriJob?.cancel()
         art = ArtState(trackKey = null, startedAt = 0L)
         _nowPlaying.value = null
+        _upNext.value = null
     }
 
     private fun appLabel(packageName: String): String = labels.getOrPut(packageName) {
@@ -413,6 +428,22 @@ internal class MediaSessionMonitor(
             MediaMetadata.METADATA_KEY_ART_URI,
             MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
         )
+
+        /** The queue as plain entries (title, artist and album from each item's description). */
+        fun readQueue(items: List<MediaSession.QueueItem>?): List<QueueEntry> = items.orEmpty().map { item ->
+            val d = item.description
+            val extras = d.extras
+            QueueEntry(
+                id = item.queueId,
+                track = UpNextTrack(
+                    title = d.title?.toString()?.trim().orEmpty(),
+                    artist = d.subtitle?.toString()?.trim().orEmpty(),
+                    album = d.description?.toString()?.trim().orEmpty(),
+                    // (some players put the length in the extras; LRCLIB matches better with it)
+                    durationMs = runCatching { extras?.getLong(MediaMetadata.METADATA_KEY_DURATION, 0L) }.getOrNull()?.coerceAtLeast(0) ?: 0L,
+                ),
+            )
+        }
 
         fun MediaMetadata.text(vararg keys: String): String =
             keys.firstNotNullOfOrNull { key -> getString(key)?.trim()?.takeIf { it.isNotEmpty() } }.orEmpty()
