@@ -12,13 +12,13 @@
       "id": "nowplaying-c3",
       "kind": "program",
       "name": "Music player",
-      "summary": "The cover, song and artist from Apple Music, with lyrics, or eyes that bob to the music. BOOT plays and pauses, skips, and switches off; the app can switch it off too.",
-      "version": "1.6.5",
+      "summary": "Two modes: the cover, song and artist from Apple Music, or Picture: your photos and GIFs, or pixel art the phone draws for each part of the song. BOOT plays and pauses, skips, and switches off; the app can switch it off too.",
+      "version": "1.8.0",
       "sketch": "examples/NowPlayingC3",
       "board": "pocket-c3",
       "preview": "previews/nowplaying-c3.png",
       "broken": ["1.6.0"],
-      "keep": [{"version": "1.5.0", "commit": "b7ef23249a796e2d8d943aa1391de68a75232955"}]
+      "keep": [{"version": "1.6.5", "commit": "ee414a33cf4f25f39dbb4cfb576132770cdee42f"}, {"version": "1.5.0", "commit": "b7ef23249a796e2d8d943aa1391de68a75232955"}]
     },
     {
       "id": "xm5",
