@@ -125,6 +125,8 @@ jobs:
         with:
           path: tools/interop/build/deps
           key: interop-deps-${{ hashFiles('tools/interop/run.sh') }}
+          # an edit to run.sh that keeps the pinned versions shouldn't re-download them (Maven rate-limits runners)
+          restore-keys: interop-deps-
       - name: Kotlin LinkEngine vs firmware receiver
         run: bash tools/interop/run.sh --fetch
       - name: Upload interop transcripts
