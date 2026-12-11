@@ -171,10 +171,14 @@ fun LibraryScreen(modifier: Modifier = Modifier, onShowDevices: () -> Unit = {})
     // A display waiting on its update Wi-Fi ("Didn't start") can't be found over Bluetooth, even
     // after Forget: this phone can still reach it there and install the program again.
     val rescue = remember(connection, install) { if (connected == null) musicLink.rescueDisplay() else null }
-    val rescueProgram = programs.firstOrNull()
     // What the display runs, or ran when last seen (docs/LIBRARY-ROLLBACK.md)
     val shownDevice = connected?.device ?: settings.savedDevice ?: rescue
     val seen = shownDevice?.let { displayPrograms[it.address] }
+    // the program that display last tried or ran (once the Library lists more than one board's)
+    val rescueProgram = run {
+        val ids = listOfNotNull(seen?.didntStart, seen?.build).mapNotNull { BuildId.from(it)?.id }
+        ids.firstNotNullOfOrNull { id -> programs.firstOrNull { it.id == id } } ?: programs.firstOrNull()
+    }
     // Roll Back: over Bluetooth when connected, else over the Wi-Fi of a display stuck in its updater
     val canRollBack = (canInstall || (connected == null && rescue != null)) && running == null
     fun rollBack(entry: LibraryItem, to: LibraryItem) = startInstall(entry.id, overWifi = connected == null, build = to.build)
