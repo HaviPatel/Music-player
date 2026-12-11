@@ -79,9 +79,23 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    // The app's own text is English only; drop the translations that libraries bring along.
+    androidResources {
+        localeFilters += "en"
+    }
+
+    // The APK goes out through GitHub, not the Play Store, so it doesn't need the
+    // dependency list Google reads.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging.resources {
         excludes += "/META-INF/AL2.0"
         excludes += "/META-INF/LGPL2.1"
+        excludes += "/META-INF/*.version"
+        excludes += "DebugProbesKt.bin"
     }
 }
 
