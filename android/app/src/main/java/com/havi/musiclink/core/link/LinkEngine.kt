@@ -99,6 +99,20 @@ internal class LinkEngine(
     private val _stats = MutableStateFlow(LinkStats())
     val stats: StateFlow<LinkStats> = _stats.asStateFlow()
 
+    private val _artProgress = MutableStateFlow<Float?>(null)
+
+    /**
+     * Just [LinkStats.artTransferProgress], for the player's progress ring: watching this (unlike
+     * [stats]) doesn't start the 5 s signal-strength reads, so the player costs no radio time.
+     */
+    val artProgress: StateFlow<Float?> = _artProgress.asStateFlow()
+
+    /** Every stats change goes through here, so [artProgress] stays in step. */
+    private fun updateStats(transform: (LinkStats) -> LinkStats) {
+        _stats.update(transform)
+        _artProgress.value = _stats.value.artTransferProgress
+    }
+
     private val resyncRequests = Channel<Unit>(Channel.CONFLATED)
 
     /** Re-send everything (track, playback, artwork) on the current link, if any. */
@@ -268,6 +282,7 @@ internal class LinkEngine(
             val stale = showCommands.tryReceive().getOrNull() ?: break
             if (stale is ShowCommand.Install) stale.install.result.complete(ShowResult.LinkLost)
         }
+        _artProgress.value = null
         _stats.value = LinkStats(
             mtu = setup.mtu,
             phy = transport.phy.value,
@@ -286,7 +301,7 @@ internal class LinkEngine(
             _memory.value = null
             showInFlight?.result?.complete(ShowResult.LinkLost)
             showInFlight = null
-            _stats.update { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
+            updateStats { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
         }
     }
 
@@ -402,7 +417,7 @@ internal class LinkEngine(
             scope.launch { receive() }
             scope.launch { heartbeat() }
             scope.launch { pollRssi() }
-            scope.launch { transport.phy.collect { phy -> _stats.update { it.copy(phy = phy) } } }
+            scope.launch { transport.phy.collect { phy -> updateStats { it.copy(phy = phy) } } }
             scope.launch { nowPlaying.collect { apply(it) } }
             scope.launch { lyrics.collect { updateLyrics() } }
             if (info.supportsEyes) scope.launch { tempo.collect { updateTempo() } }
@@ -923,7 +938,7 @@ internal class LinkEngine(
                 "Artwork #$artId: ${art.format} ${art.width}×${art.height}$quality, ${art.bytes.size} B, " +
                     "${transfer.chunkCount} chunks" + if (retry) " (retry)" else "",
             )
-            _stats.update {
+            updateStats {
                 it.copy(lastArtBytes = art.bytes.size, lastArtPreview = art.preview, artTransferProgress = 0f)
             }
             wake()
@@ -935,7 +950,7 @@ internal class LinkEngine(
             clearedTrackId = trackId
             lastOk = null // the device now shows its placeholder
             scheduler.queueArtClear(PhoneFrames.artClear(trackId))
-            _stats.update { it.copy(lastArtPreview = null, artTransferProgress = null) }
+            updateStats { it.copy(lastArtPreview = null, artTransferProgress = null) }
             wake()
         }
 
@@ -946,7 +961,7 @@ internal class LinkEngine(
             artInput = null
             scheduler.cancelArt()
             inFlight = null
-            _stats.update { it.copy(artTransferProgress = null) }
+            updateStats { it.copy(artTransferProgress = null) }
         }
 
         private fun nextPlaybackFrame(): ByteArray? {
@@ -1031,7 +1046,7 @@ internal class LinkEngine(
             unflushedBytes = 0
             unflushedPackets = 0
             val progress = inFlight?.transfer?.progress
-            _stats.update {
+            updateStats {
                 it.copy(
                     bytesSent = it.bytesSent + bytes,
                     packetsSent = it.packetsSent + packets,
@@ -1061,7 +1076,7 @@ internal class LinkEngine(
         }
 
         private fun handleCommand(message: DeviceMessage.Command) {
-            _stats.update { it.copy(commandsReceived = it.commandsReceived + 1) }
+            updateStats { it.copy(commandsReceived = it.commandsReceived + 1) }
             val command = message.command
             if (command == null) {
                 log.w(TAG, "Unknown command ${message.code} from device")
@@ -1086,10 +1101,10 @@ internal class LinkEngine(
                     inFlight = null
                     lastOk = flight.transfer.trackId to flight.transfer.crc32
                     log.i(TAG, "Artwork #${message.artId} shown (${flight.transfer.size} B in $millis ms)")
-                    _stats.update { it.copy(lastArtStatus = label, lastArtMillis = millis, artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = label, lastArtMillis = millis, artTransferProgress = null) }
                 }
                 ArtStatusCode.CRC_MISMATCH -> {
-                    _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = label, artTransferProgress = null) }
                     if (!flight.retried && flight.transfer.trackId == lastTrackId) {
                         log.w(TAG, "Artwork #${message.artId} arrived corrupted; retrying once")
                         startTransfer(flight.transfer.trackId, flight.art, retry = true)
@@ -1103,7 +1118,7 @@ internal class LinkEngine(
                     // §5: stop streaming an image the device refused (TOO_LARGE, NO_MEMORY, …).
                     if (scheduler.activeTransfer === flight.transfer) scheduler.cancelArt()
                     log.w(TAG, "Device refused artwork #${message.artId}: $label")
-                    _stats.update { it.copy(lastArtStatus = label, artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = label, artTransferProgress = null) }
                 }
             }
         }
@@ -1122,7 +1137,7 @@ internal class LinkEngine(
                 if (flight != null && flight.awaitingStatusTooLong(now)) {
                     inFlight = null
                     log.w(TAG, "No ART_STATUS for artwork #${flight.transfer.artId}")
-                    _stats.update { it.copy(lastArtStatus = "NO_REPLY", artTransferProgress = null) }
+                    updateStats { it.copy(lastArtStatus = "NO_REPLY", artTransferProgress = null) }
                 }
             }
         }
@@ -1132,7 +1147,7 @@ internal class LinkEngine(
             _stats.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { observed ->
                 if (!observed) return@collectLatest
                 while (true) {
-                    transport.readRssi()?.let { rssi -> _stats.update { it.copy(rssi = rssi) } }
+                    transport.readRssi()?.let { rssi -> updateStats { it.copy(rssi = rssi) } }
                     delay(RSSI_INTERVAL_MS)
                 }
             }

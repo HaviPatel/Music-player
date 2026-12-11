@@ -32,7 +32,11 @@ interface MusicLinkFacade {
     val connection: StateFlow<ConnectionState>
     val scan: StateFlow<ScanState>
     val settings: StateFlow<AppSettings>
+    /** Link numbers; while anything watches this, the signal strength is read every 5 s. */
     val stats: StateFlow<LinkStats>
+
+    /** The cover transfer in progress (0..1), or null: [LinkStats.artTransferProgress] without the RSSI reads. */
+    val artProgress: StateFlow<Float?>
     /** Most recent first, capped (~500 entries). */
     val logs: StateFlow<List<LogEntry>>
     val permissions: StateFlow<PermissionStatus>

@@ -71,8 +71,6 @@ import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.DarkAppearance
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 /** Identity of a track, used to key crossfades (artwork, ambient background). */
 @Immutable
@@ -97,10 +95,8 @@ fun NowPlayingScreen(onShowDevices: () -> Unit, modifier: Modifier = Modifier) {
     val connection by musicLink.connection.collectAsStateWithLifecycle()
     val permissions by musicLink.permissions.collectAsStateWithLifecycle()
     val settings by musicLink.settings.collectAsStateWithLifecycle()
-    val artProgressFlow = remember(musicLink) {
-        musicLink.stats.map { it.artTransferProgress }.distinctUntilChanged()
-    }
-    val artProgress by artProgressFlow.collectAsStateWithLifecycle(initialValue = null)
+    // (artProgress, not stats: watching stats would read the signal strength every 5 s)
+    val artProgress by musicLink.artProgress.collectAsStateWithLifecycle()
     val systemActions = rememberSystemActions()
 
     DarkAppearance {

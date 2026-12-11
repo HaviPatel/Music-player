@@ -149,6 +149,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val scan: StateFlow<ScanState> = scanner.state
     override val settings: StateFlow<AppSettings> = settingsStore.settings
     override val stats: StateFlow<LinkStats> = engine.stats
+    override val artProgress: StateFlow<Float?> = engine.artProgress
     override val logs: StateFlow<List<LogEntry>> = log.entries
     override val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
