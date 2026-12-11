@@ -227,13 +227,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
                         lyrics = found,
                         sendLyrics = s.sendLyrics,
                         pickedLyricsFor = pickedLyricsFor,
-                        albumWasAuto = albumWasAuto,
+                        albumWasAuto = s.autoAlbum,
                     )
                 }
             }.collect { target ->
                 if (target != null) {
                     log.i(TAG, "Auto: switching the display to ${target.name.lowercase()}")
-                    albumWasAuto = target == DisplayMode.NOW_PLAYING
+                    val autoAlbum = target == DisplayMode.NOW_PLAYING
+                    if (settingsStore.settings.value.autoAlbum != autoAlbum) settingsStore.update { it.copy(autoAlbum = autoAlbum) }
                     engine.updateDisplay { it.copy(mode = target) }
                 }
             }
@@ -318,10 +319,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     @Volatile
     private var pickedLyricsFor: Long? = null
 
-    /** Album is showing because the automatic switching put it there (so lyrics can bring Lyrics back). */
-    @Volatile
-    private var albumWasAuto = false
-
     override fun selectDisplayMode(mode: DisplayMode) {
         notePick(mode)
         engine.updateDisplay { it.copy(mode = mode) }
@@ -330,9 +327,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     /** The user picked [mode] (here, on the widget or on the device): Lyrics turns the switching on, anything else off. */
     private fun notePick(mode: DisplayMode) {
         pickedLyricsFor = if (mode == DisplayMode.LYRICS) nowPlayingTrackId() else null
-        albumWasAuto = false
         val auto = AutoMode.keepsAutoOn(mode)
-        if (settingsStore.settings.value.autoMode != auto) settingsStore.update { it.copy(autoMode = auto) }
+        val s = settingsStore.settings.value
+        if (s.autoMode != auto || s.autoAlbum) settingsStore.update { it.copy(autoMode = auto, autoAlbum = false) }
     }
 
     private fun nowPlayingTrackId(): Long? = media.nowPlaying.value?.let { TrackIds.of(it.title, it.artist, it.album) }
