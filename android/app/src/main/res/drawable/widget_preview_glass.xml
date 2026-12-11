@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget-picker preview only (Android 12+ previewLayout): a static stand-in for the glass that
+     GlassRenderer draws at runtime. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="32dp" />
+    <gradient
+        android:angle="270"
+        android:centerColor="#0DFFFFFF"
+        android:centerY="0.6"
+        android:endColor="#17FFFFFF"
+        android:startColor="#24FFFFFF" />
+    <stroke
+        android:width="1dp"
+        android:color="#66FFFFFF" />
+</shape>

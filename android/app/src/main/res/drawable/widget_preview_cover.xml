@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget-picker preview only: sample album art (a sunset over the sea), 18 dp corners at 152 dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="152dp"
+    android:height="152dp"
+    android:viewportWidth="152"
+    android:viewportHeight="152">
+    <path android:pathData="M18,0h116a18,18 0,0 1,18 18v116a18,18 0,0 1,-18 18h-116a18,18 0,0 1,-18 -18v-116a18,18 0,0 1,18 -18z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="0"
+                android:endY="152"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF2A0A4A"
+                    android:offset="0" />
+                <item
+                    android:color="#FF8A1F6E"
+                    android:offset="0.45" />
+                <item
+                    android:color="#FFFF5F6D"
+                    android:offset="0.62" />
+                <item
+                    android:color="#FF1A0630"
+                    android:offset="0.63" />
+                <item
+                    android:color="#FF0D0420"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#D9140628"
+        android:pathData="M0,65.4h152v2h-152z M0,74.4h152v2h-152z M0,83.4h152v2h-152z M0,92.4h152v2h-152z" />
+    <path
+        android:fillColor="#FFFF7A59"
+        android:pathData="M76,94m-26.6,0a26.6,26.6 0,1 1,53.2 0a26.6,26.6 0,1 1,-53.2 0" />
+    <path
+        android:fillColor="#FFFFD27A"
+        android:pathData="M76,94m-19.4,0a19.4,19.4 0,1 1,38.8 0a19.4,19.4 0,1 1,-38.8 0" />
+</vector>

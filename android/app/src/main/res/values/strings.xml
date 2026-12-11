@@ -1,0 +1,409 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UI strings. Core-owned strings live in strings_core.xml. -->
+<resources>
+    <string name="app_name">Music Link</string>
+
+    <!-- Tabs -->
+    <string name="tab_now_playing">Now Playing</string>
+    <string name="tab_devices">Devices</string>
+    <string name="tab_settings">Settings</string>
+    <string name="tab_library">Library</string>
+
+    <!-- Common -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_done">Done</string>
+    <string name="common_none" translatable="false">—</string>
+    <string name="common_dbm_value">%1$d dBm</string>
+    <string name="common_milliseconds_value">%1$d ms</string>
+
+    <!-- Now Playing -->
+    <string name="nowplaying_playing_from">Playing from</string>
+    <string name="nowplaying_device_connected">%1$s · Connected</string>
+    <string name="nowplaying_device_connecting">Connecting…</string>
+    <string name="nowplaying_device_not_connected">Not Connected</string>
+    <string name="nowplaying_device_bluetooth_off">Bluetooth Off</string>
+    <string name="nowplaying_device_pill_action">Show devices</string>
+    <string name="nowplaying_sending_artwork">Sending artwork to ESP32…</string>
+    <string name="nowplaying_not_playing_title">Not Playing</string>
+    <string name="nowplaying_not_playing_apple_music">Play something in Apple Music and it’ll appear here — and on your ESP32.</string>
+    <string name="nowplaying_not_playing_any_app">Play something in any music app and it’ll appear here — and on your ESP32.</string>
+    <string name="nowplaying_open_apple_music">Open Apple Music</string>
+    <string name="nowplaying_apple_music_missing">Apple Music isn’t installed on this phone.</string>
+    <string name="nowplaying_access_title">Allow Notification Access</string>
+    <string name="nowplaying_access_message">Music Link sees what Apple Music is playing through Android’s notification access. It’s used for nothing else.</string>
+    <string name="nowplaying_access_button">Open Settings</string>
+    <string name="nowplaying_artwork_description">Artwork for %1$s</string>
+    <string name="nowplaying_unknown_title">Unknown Title</string>
+    <string name="nowplaying_play">Play</string>
+    <string name="nowplaying_pause">Pause</string>
+    <string name="nowplaying_next">Next Track</string>
+    <string name="nowplaying_previous">Previous Track</string>
+    <string name="nowplaying_scrubber">Playback position</string>
+    <string name="nowplaying_scrubber_state">%1$s of %2$s</string>
+
+    <!-- Devices -->
+    <string name="devices_title">Devices</string>
+    <string name="devices_my_device">My Device</string>
+    <string name="devices_nearby">Nearby Devices</string>
+    <string name="devices_footer">Make sure your ESP32 is powered on and running the MusicLink firmware.</string>
+    <string name="devices_status_connected">Connected</string>
+    <string name="devices_status_not_connected">Not Connected</string>
+    <string name="devices_status_connecting">Connecting…</string>
+    <string name="devices_unknown_device">Unknown Device</string>
+    <string name="devices_badge_musiclink" translatable="false">MusicLink</string>
+    <string name="devices_info_button">More info about %1$s</string>
+    <string name="devices_signal">Signal strength: %1$d of 4 bars</string>
+    <string name="devices_connect_action">Connect</string>
+    <string name="devices_scanning_a11y">Searching for devices</string>
+    <string name="devices_none_found">No Devices Found</string>
+    <string name="devices_scan_again">Scan Again</string>
+    <string name="devices_permission_title">Allow Bluetooth Access</string>
+    <string name="devices_permission_message">Music Link needs permission to find and connect to your ESP32.</string>
+    <string name="devices_bluetooth_off_title">Bluetooth Is Off</string>
+    <string name="devices_bluetooth_off_message">Turn on Bluetooth to find your ESP32.</string>
+    <string name="devices_location_title">Turn On Location</string>
+    <string name="devices_location_message">On Android 11 and earlier, Bluetooth devices can only be found while Location is on.</string>
+    <string name="devices_unsupported_title">Bluetooth Unavailable</string>
+    <string name="devices_unsupported_message">This phone doesn’t support Bluetooth Low Energy.</string>
+
+    <!-- Device detail -->
+    <string name="device_detail_connect">Connect</string>
+    <string name="device_detail_disconnect">Disconnect</string>
+    <string name="device_detail_cancel_connecting">Cancel</string>
+    <string name="device_detail_device_header">Device</string>
+    <string name="device_detail_program">Program</string>
+    <string name="device_detail_info_footer">Firmware details appear once the device is connected.</string>
+    <string name="device_detail_name">Name</string>
+    <string name="device_detail_firmware">Firmware</string>
+    <string name="device_detail_connection_header">Connection</string>
+    <string name="device_detail_status">Status</string>
+    <string name="device_detail_connected_since">Connected Since</string>
+    <string name="device_detail_address">Address</string>
+    <string name="device_detail_forget">Forget This Device</string>
+    <string name="device_detail_forget_title">Forget “%1$s”?</string>
+    <string name="device_detail_forget_message">Music Link will stop connecting to this ESP32. You can add it again from Nearby Devices.</string>
+    <string name="device_detail_forget_confirm">Forget Device</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_source_header">Source</string>
+    <string name="settings_source_apple_music">Apple Music Only</string>
+    <string name="settings_source_any">Any Music App</string>
+    <string name="settings_source_footer">Choose which app’s playback is sent to your ESP32.</string>
+    <string name="settings_artwork_header">Artwork</string>
+    <string name="settings_send_artwork">Send Artwork</string>
+    <string name="settings_artwork_footer_requested">Your ESP32 requested %1$d × %2$d %3$s.</string>
+    <string name="settings_artwork_footer_no_display">Your ESP32 doesn’t ask for artwork, so none is sent.</string>
+    <string name="settings_artwork_footer_disconnected">Artwork is resized to whatever your ESP32 asks for when it connects.</string>
+    <string name="settings_connection_header">Connection</string>
+    <string name="settings_auto_reconnect">Reconnect Automatically</string>
+    <string name="settings_start_on_boot">Start on Boot</string>
+    <string name="settings_resync">Resync Now</string>
+    <string name="settings_connection_footer">Resync sends the current track, playback state and artwork to your ESP32 again.</string>
+    <string name="settings_permissions_header">Permissions</string>
+    <string name="settings_permissions_footer">Tap a permission to change it in Android Settings.</string>
+    <string name="settings_permission_off">Off</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_haptics">Haptics</string>
+    <string name="settings_about_header">About</string>
+    <string name="settings_version">Version</string>
+    <string name="app_update_header">App Update</string>
+    <string name="app_update_title">Music Link %1$s</string>
+    <string name="app_update_installed">You have %1$s</string>
+    <string name="app_update_footer">A newer version of the app is on GitHub. It installs over this one: your settings and devices stay.</string>
+    <string name="app_update_permission_footer">Android asks once before an app may install its own updates. Tap Allow Installs, switch on “Allow from this source”, come back and tap Install.</string>
+    <string name="app_update_installing_footer">Android asks “Update this app?”: tap Update. The app restarts as the new version. No question? Tap Continue.</string>
+    <string name="app_update_failed_footer">Couldn’t update: %1$s</string>
+    <string name="app_update_allow">Allow Installs</string>
+    <string name="app_update_install">Install</string>
+    <string name="app_update_continue">Continue</string>
+    <string name="common_back">Back</string>
+    <string name="app_update_check">Check for Updates</string>
+    <string name="app_update_checking">Checking…</string>
+    <string name="app_update_up_to_date">Up to date (checked %1$s)</string>
+    <string name="app_update_check_failed">Couldn’t check: %1$s</string>
+    <string name="app_update_available_short">Version %1$s is ready: see the top of this page</string>
+    <string name="settings_acknowledgements">Acknowledgements</string>
+    <string name="settings_about_footer">Apple Music is a trademark of Apple Inc. Music Link is not affiliated with Apple.</string>
+
+    <!-- Permissions (onboarding and Settings) -->
+    <string name="permission_notification_access">Notification Access</string>
+    <string name="permission_notification_access_detail">See what Apple Music is playing</string>
+    <string name="permission_bluetooth">Bluetooth Access</string>
+    <string name="permission_bluetooth_detail">Find and connect to your ESP32</string>
+    <string name="permission_bluetooth_detail_location">Android needs Location access to find Bluetooth devices</string>
+    <string name="permission_bluetooth_on">Bluetooth</string>
+    <string name="permission_bluetooth_on_detail">Bluetooth must be on to reach your ESP32</string>
+    <string name="permission_bluetooth_on_needs_access">Allow Bluetooth access first</string>
+    <string name="permission_notifications">Notifications</string>
+    <string name="permission_notifications_detail">Shows a small indicator while your ESP32 stays connected in the background</string>
+    <string name="permission_battery">Unrestricted Battery</string>
+    <string name="permission_battery_detail">Keeps the connection alive while the screen is off</string>
+    <string name="permission_action_allow">Allow</string>
+    <string name="permission_action_turn_on">Turn On</string>
+    <string name="permission_action_open">Settings</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permissions_title">Allow Access</string>
+    <string name="permissions_subtitle">Music Link needs a few permissions to see what’s playing and to talk to your ESP32.</string>
+    <string name="permissions_required">Required</string>
+    <string name="permissions_recommended">Recommended</string>
+    <string name="permissions_open_app_info">Open App Info</string>
+    <string name="permissions_restricted_hint">If Android won’t let you turn on Notification Access, open App Info, tap ⋮ and choose “Allow restricted settings”, then try again.</string>
+    <string name="permissions_done">Done</string>
+    <string name="permissions_later">Set Up Later</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_welcome_prefix">Welcome to</string>
+    <string name="onboarding_feature_display_title">Now Playing on Your ESP32</string>
+    <string name="onboarding_feature_display_body">Title, artist and album art appear on your device the moment a song changes.</string>
+    <string name="onboarding_feature_control_title">Control from the Device</string>
+    <string name="onboarding_feature_control_body">Play, pause and skip with your ESP32’s buttons.</string>
+    <string name="onboarding_feature_background_title">Runs Quietly in the Background</string>
+    <string name="onboarding_feature_background_body">Music Link reconnects on its own and stays out of your way.</string>
+    <string name="onboarding_privacy">Music Link only reads what’s playing, and only sends it to your own device.</string>
+    <string name="onboarding_continue">Continue</string>
+
+    <!-- Diagnostics -->
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_link_header">Link</string>
+    <string name="diagnostics_mtu" translatable="false">MTU</string>
+    <string name="diagnostics_phy" translatable="false">PHY</string>
+    <string name="diagnostics_signal">Signal</string>
+    <string name="diagnostics_connected_for">Connected For</string>
+    <string name="diagnostics_status_connecting">Connecting (attempt %1$d)…</string>
+    <string name="diagnostics_status_idle">No Device</string>
+    <string name="diagnostics_traffic_header">Traffic</string>
+    <string name="diagnostics_bytes_sent">Bytes Sent</string>
+    <string name="diagnostics_packets_sent">Packets Sent</string>
+    <string name="diagnostics_commands_received">Commands Received</string>
+    <string name="diagnostics_artwork_header">Last Artwork</string>
+    <string name="diagnostics_last_art_size">Size</string>
+    <string name="diagnostics_last_art_time">Transfer Time</string>
+    <string name="diagnostics_last_art_status">Status</string>
+    <string name="diagnostics_artwork_footer">The preview is decoded from the exact bytes sent, so it shows what your ESP32 received.</string>
+    <string name="diagnostics_preview_description">Artwork as received by the ESP32</string>
+    <string name="diagnostics_preview_size">%1$d × %2$d</string>
+    <string name="diagnostics_preview_caption">As received by your ESP32</string>
+    <string name="diagnostics_preview_empty">No artwork sent yet</string>
+    <string name="diagnostics_debug_header">Debug</string>
+    <string name="diagnostics_show_all_devices">Show All Bluetooth Devices</string>
+    <string name="diagnostics_show_all_footer">Lists every Bluetooth LE device in Devices, not only ones running MusicLink.</string>
+    <string name="diagnostics_log_header">Log</string>
+    <string name="diagnostics_clear_logs">Clear Logs</string>
+    <string name="diagnostics_clear_logs_title">Clear Logs?</string>
+    <string name="diagnostics_clear_logs_message">All log entries will be removed. This can’t be undone.</string>
+
+    <!-- Acknowledgements -->
+    <string name="acknowledgements_title">Acknowledgements</string>
+    <string name="acknowledgements_fonts_header">Fonts</string>
+    <string name="acknowledgements_inter" translatable="false">Inter</string>
+    <string name="acknowledgements_inter_detail">Typeface by Rasmus Andersson and the Inter Project Authors, used under the SIL Open Font License 1.1.</string>
+    <string name="acknowledgements_license_header">SIL Open Font License 1.1</string>
+
+    <!-- Display (ESP32 screen settings, v1.1) -->
+    <string name="display_title">Display</string>
+    <string name="display_mock_title">Song Title</string>
+    <string name="display_mock_artist">Artist</string>
+    <string name="display_mock_description">Preview of your ESP32’s screen</string>
+    <string name="display_unavailable_disconnected">Connect your ESP32 to change its screen.</string>
+    <string name="display_unavailable_waiting">Waiting for your ESP32 to share its screen settings…</string>
+    <string name="display_unavailable_firmware">Your ESP32’s firmware doesn’t support screen settings yet. Update it to MusicLink 1.1 or newer.</string>
+    <string name="display_mode_header">Screen</string>
+    <string name="display_mode_now_playing">Now Playing</string>
+    <string name="display_mode_lyrics">Lyrics</string>
+    <string name="display_mode_eyes">Eyes</string>
+    <string name="display_mode_footer_now_playing">Shows the cover, song and artist.</string>
+    <string name="display_mode_footer_lyrics">Shows the song’s words full-screen, following along as it plays, in the colours of the cover. When a song has no lyrics it shows the cover instead, and goes back to the words on the next song that has them.</string>
+    <string name="display_mode_footer_now_playing_auto">Showing the cover because this song has no lyrics. The words come back by themselves on the next song that has them. Tap Now Playing to keep it on the cover.</string>
+    <string name="display_mode_footer_eyes">A pair of eyes that live with your music: they bob on the beat while a song plays, look surprised when a new one starts, take on the cover’s colour, react to feelings in the lyrics (hearts for love, tears for sad lines), get bored when it stays paused and fall asleep after a few minutes.</string>
+    <string name="display_mode_footer_lyrics_off">Lyrics are turned off in Settings, so there won’t be any words to show until you turn them back on.</string>
+    <string name="display_orientation_header">Orientation</string>
+    <string name="display_orientation_portrait">Portrait</string>
+    <string name="display_orientation_landscape">Landscape</string>
+    <string name="display_orientation_portrait_flipped">Portrait (Flipped)</string>
+    <string name="display_orientation_landscape_flipped">Landscape (Flipped)</string>
+    <string name="display_landscape_lyrics">Lyrics in Landscape</string>
+    <string name="display_show_progress">Progress Line</string>
+    <string name="display_options_footer">Lyrics in Landscape shows the words next to the cover when the screen is sideways. Progress Line adds a thin bar showing how far into the song you are.</string>
+    <string name="display_brightness_header">Brightness</string>
+    <string name="display_color_header">Color</string>
+    <string name="display_color_footer">Deep Blacks lifts the darkest shades; Midtones above 1 makes the in-between shades darker.</string>
+    <string name="display_contrast">Contrast</string>
+    <string name="display_black_level">Deep Blacks</string>
+    <string name="display_gamma">Midtones</string>
+    <string name="display_saturation">Saturation</string>
+    <string name="display_percent_value">%1$d%%</string>
+    <string name="display_reset">Reset to Defaults</string>
+    <string name="display_memory_header">Display Memory</string>
+    <string name="display_memory_free">Free</string>
+    <string name="display_memory_largest">Biggest Free Piece</string>
+    <string name="display_memory_lowest">Lowest Since Start</string>
+    <string name="display_memory_kb">%1$d KB</string>
+    <string name="display_memory_footer">The display reports this every few seconds while it\'s connected. It should stay about the same from song to song.</string>
+    <string name="display_memory_footer_pieces">The free memory is in small pieces, so the lyrics strip may not fit. Restarting the display joins it up again.</string>
+    <string name="display_memory_footer_no_strip">The lyrics strip didn\'t fit in memory. The display keeps trying by itself every second.</string>
+    <string name="display_memory_footer_recovered">Memory ran low once, so the display let go of its copy of the cover to keep the lyrics on screen.</string>
+    <string name="display_saved_footer">Saved on the device automatically.</string>
+    <string name="display_turn_off">Turn Off Display</string>
+    <string name="display_turn_off_footer">The screen goes dark and the display disconnects. Press its BOOT button to turn it back on.</string>
+    <string name="display_turn_off_title">Turn off the display?</string>
+    <string name="display_turn_off_message">It will disconnect from your phone. Press the BOOT button on the display to turn it back on.</string>
+    <string name="display_turn_off_confirm">Turn Off</string>
+
+    <!-- Settings ▸ Lyrics -->
+    <string name="settings_lyrics">Lyrics</string>
+    <string name="settings_lyrics_synced">Synced</string>
+    <string name="settings_lyrics_plain">Plain</string>
+    <string name="settings_lyrics_not_found">Not Found</string>
+    <string name="settings_lyrics_searching">Searching…</string>
+    <string name="settings_lyrics_footer">Lyrics come from LRCLIB (lrclib.net), a free, community-made lyrics library.</string>
+
+    <!-- Settings ▸ AI Lyrics -->
+    <string name="ai_lyrics_header">AI Lyrics</string>
+    <string name="ai_lyrics_footer">NVIDIA’s Nemotron 3 Ultra reads each new song once: it finds every line’s feeling by its meaning (for the eyes) and writes Hindi, Urdu, Punjabi and other scripts the way fans type them. It uses your own key from openrouter.ai (free) or build.nvidia.com, so the song’s title and lyrics are sent there. Answers are saved, so a song is only asked once; until it answers, the normal version shows.</string>
+    <string name="ai_lyrics_switch">Improve with AI</string>
+    <string name="ai_lyrics_key">Key</string>
+    <string name="ai_lyrics_key_none">Not Set</string>
+    <string name="ai_lyrics_paste">Paste Key</string>
+    <string name="ai_lyrics_paste_replace">Paste New Key</string>
+    <string name="ai_lyrics_free">Free Model</string>
+    <string name="ai_lyrics_free_on">About 50 songs a day</string>
+    <string name="ai_lyrics_free_off">Paid model: faster, about $0.0003 a song</string>
+    <string name="ai_lyrics_test">Test</string>
+    <string name="ai_lyrics_remove">Remove Key</string>
+    <string name="ai_lyrics_working">Asking about “%1$s”…</string>
+    <string name="ai_lyrics_done">“%1$s” improved (%2$s s)</string>
+    <string name="ai_lyrics_test_ok">Works: “%1$s” (%2$s s)</string>
+    <string name="ai_lyrics_fail_no_key">Paste your key first.</string>
+    <string name="ai_lyrics_fail_not_a_key">That isn’t an OpenRouter (sk-or-…) or NVIDIA (nvapi-…) key. Copy it again and tap Paste.</string>
+    <string name="ai_lyrics_fail_bad_key">The key was refused. Check it, or make a new one.</string>
+    <string name="ai_lyrics_fail_no_credit">No credit left for the paid model. Turn Free Model on.</string>
+    <string name="ai_lyrics_fail_rate_limited">The free limit is used up for now; it tries again later.</string>
+    <string name="ai_lyrics_fail_unreachable">Couldn’t reach the AI; it tries again in a bit.</string>
+    <string name="ai_lyrics_fail_bad_answer">The AI’s answer didn’t fit, so the normal version stays.</string>
+
+    <!-- Home-screen widgets -->
+    <string name="widget_prism_label">Now Playing</string>
+    <string name="widget_prism_description">The song that’s playing, with its cover, progress and controls, on clear glass.</string>
+    <string name="widget_droplet_label">Mini Player</string>
+    <string name="widget_droplet_description">A slim bar of clear glass with the cover and controls.</string>
+    <string name="widget_not_playing">Not Playing</string>
+    <string name="widget_setup_title">Music Link</string>
+    <string name="widget_setup_subtitle">Tap to set up</string>
+    <string name="widget_mark_music">Music</string>
+    <string name="widget_remaining_format" formatted="false">−%s</string>
+    <string name="widget_cd_play">Play</string>
+    <string name="widget_cd_pause">Pause</string>
+    <string name="widget_cd_next">Next track</string>
+    <string name="widget_cd_previous">Previous track</string>
+    <string name="widget_cd_track">%1$s, %2$s. Opens %3$s.</string>
+    <string name="widget_cd_track_no_artist">%1$s. Opens %2$s.</string>
+    <string name="widget_cd_open">Opens %1$s.</string>
+    <string name="widget_cd_setup">Music Link needs access to your music. Tap to set up.</string>
+    <string name="widget_apple_music">Apple Music</string>
+    <string name="widget_mode_label">Display Mode</string>
+    <string name="widget_mode_description">Switch your display between Lyrics, Eyes and Album with one tap, on a small slab of glass.</string>
+    <string name="widget_mode_lyrics">Lyrics</string>
+    <string name="widget_mode_eyes">Eyes</string>
+    <string name="widget_mode_album">Album</string>
+    <string name="widget_mode_cd_selected">%1$s, showing on your display</string>
+    <string name="widget_mode_cd_switch">%1$s. Shows it on your display.</string>
+    <string name="widget_mode_cd_disconnected">%1$s. Your display isn’t connected; opens Music Link.</string>
+    <string name="widget_mode_cd_no_eyes">%1$s. Your display’s program doesn’t have Eyes yet; opens Music Link.</string>
+    <string name="widget_sample_title" translatable="false">Neon Rivers</string>
+    <string name="widget_sample_artist" translatable="false">Lumen &amp; Sol</string>
+    <string name="widget_sample_elapsed" translatable="false">01:24</string>
+    <string name="widget_sample_remaining" translatable="false">−01:58</string>
+
+    <!-- Library (installs programs on the display, PROTOCOL.md §10) -->
+    <string name="library_title">Library</string>
+    <string name="library_display_header">Your Display</string>
+    <string name="library_no_display">No Display</string>
+    <string name="library_running">Display Program</string>
+    <string name="library_running_seen">%1$s, seen %2$s</string>
+    <string name="library_running_didnt_start">%1$s didn’t start</string>
+    <string name="library_running_value">%1$s %2$s</string>
+    <string name="library_running_local">%1$s %2$s (from your computer)</string>
+    <string name="library_running_unknown">Unknown</string>
+    <string name="library_footer_connect">Connect to your display to install programs on it.</string>
+    <string name="library_footer_unsupported">The program on this display can’t install from the phone yet. Put the new music player on once from your computer (firmware/README.md: “Installs from the phone”); after that everything installs from here.</string>
+    <string name="library_footer_ready">Tap Install: the app sends the program over the display’s own Wi-Fi. Android asks once to connect to it.</string>
+    <string name="library_item_meta">Version %1$s · %2$s</string>
+    <string name="library_install">Install</string>
+    <string name="library_update">Update</string>
+    <string name="library_reinstall">Reinstall</string>
+    <string name="library_installed">Installed</string>
+    <string name="library_rollback">Roll Back</string>
+    <string name="library_rollback_more">Other Versions</string>
+    <string name="library_rollback_earlier">Earlier version %1$s</string>
+    <string name="library_rollback_ran">%1$s worked on this display</string>
+    <string name="library_versions_title">Earlier Versions</string>
+    <string name="library_versions_message">Pick the %1$s version to put back on your display.</string>
+    <string name="library_version_action">Version %1$s</string>
+    <string name="library_preview_description">%1$s on the display</string>
+    <string name="library_step_downloading">Downloading…</string>
+    <string name="library_step_asking">Getting the display ready…</string>
+    <string name="library_step_joining">Connecting to the display’s Wi-Fi… tap Connect if Android asks</string>
+    <string name="library_step_sending">Installing… don’t switch the display off</string>
+    <string name="library_step_restarting">Starting the new program…</string>
+    <string name="library_check">Check for Updates</string>
+    <string name="library_source">From github.com/havipatel/music-player</string>
+    <string name="library_checked_ago">Checked %1$s.</string>
+    <string name="library_check_failed">Couldn’t check for updates: %1$s</string>
+    <string name="library_empty_title">Nothing Here Yet</string>
+    <string name="library_empty_loading">Getting the list from GitHub…</string>
+    <string name="library_empty_message">The list comes from GitHub. Check your internet connection and tap Check for Updates.</string>
+    <string name="library_done_title">Installed</string>
+    <string name="library_done_message">%1$s %2$s is running on your display.</string>
+    <string name="library_failed_title">Couldn’t Install %1$s</string>
+    <string name="library_try_again">Try Again</string>
+    <string name="library_try_over_wifi">Install Over Its Wi-Fi</string>
+    <string name="library_rescue">Display Says “Didn’t Start”?</string>
+    <string name="library_rescue_footer">Tap this if your display is stuck on “Didn’t start”. Your phone joins %1$s’s own Wi-Fi and puts the music player back on it. If its screen has gone dark, press BOOT once first.</string>
+    <string name="library_open_wifi">Wi-Fi Settings</string>
+    <string name="library_problem_not_connected">Connect to your display first (Devices tab), then try again.</string>
+    <string name="library_problem_not_supported">The program on your display can’t install from the phone yet. Put the new music player on once from your computer, then try again.</string>
+    <string name="library_problem_no_updater">Your display has no updater program yet. Put C3Updater on once from your computer (firmware/README.md), then try again.</string>
+    <string name="library_problem_updater_too_old">Your display’s updater is an older one. Put the new C3Updater on once from your computer (firmware/README.md), then try again.</string>
+    <string name="library_problem_no_answer">The display didn’t answer. Make sure it’s on and close by, then try again.</string>
+    <string name="library_problem_old_android">Installing needs Android 10 or newer.</string>
+    <string name="library_problem_wifi_off">Turn Wi-Fi on (it doesn’t have to be connected to anything), then try again.</string>
+    <string name="library_problem_download_failed">The program couldn’t be downloaded from GitHub. Check your internet connection and try again.</string>
+    <string name="library_problem_corrupt_download">The download came out damaged. Try again.</string>
+    <string name="library_problem_wifi_not_joined">The phone couldn’t join the display’s Wi-Fi. Keep the phone close, tap Connect when Android asks, and try again. If Android can’t find it, turn Location on too.</string>
+    <string name="library_problem_updater_unreachable">The phone joined the display’s Wi-Fi, but the display didn’t answer. It goes back to its music by itself; try again in a moment.</string>
+    <string name="library_problem_too_big">This program doesn’t fit on your display.</string>
+    <string name="library_problem_upload_failed">Sending the program was interrupted. The display kept its old program; try again.</string>
+    <string name="library_problem_rejected">The display refused the program. It kept its old program.</string>
+    <string name="library_problem_didnt_come_back">The program was sent, but the display didn’t come back on Bluetooth. If its screen says “Didn’t start”, install again over its Wi-Fi (or pick another program).</string>
+    <string name="library_problem_wrong_build">The display restarted, but it’s running something else. Try again.</string>
+    <string name="library_problem_cancelled">Cancelled.</string>
+    <string name="library_problem_internal">Something went wrong in the app. The display kept its old program; try again.</string>
+    <string name="library_problem_detail">%1$s (%2$s)</string>
+    <!-- v1.3: screensavers (shows) -->
+    <string name="library_shows_header">Screensavers</string>
+    <string name="library_shows_footer_connect">Connect to your display to put screensavers on it.</string>
+    <string name="library_shows_footer_unsupported">The program on this display can’t keep screensavers yet. Update the Music player above first.</string>
+    <string name="library_show_meta">Version %1$s · %2$s · over Bluetooth</string>
+    <string name="library_step_sending_show">Sending to the display…</string>
+    <string name="library_use_as_screensaver">Use as Screensaver</string>
+    <string name="library_remove_from_display">Remove from Display</string>
+    <string name="library_remove">Remove</string>
+    <string name="library_remove_title">Remove %1$s?</string>
+    <string name="library_remove_message">It comes off the display. You can put it back from here any time.</string>
+    <string name="library_screensaver_header">Screensaver Starts</string>
+    <string name="library_screensaver_footer">When the music has been paused (or nothing has played) this long. Music, a button or a new song brings Now Playing back; after 10 minutes the screen dims as usual.</string>
+    <string name="library_screensaver_after_seconds">After %1$d seconds</string>
+    <plurals name="library_screensaver_after_minutes">
+        <item quantity="one">After %1$d minute</item>
+        <item quantity="other">After %1$d minutes</item>
+    </plurals>
+    <string name="library_done_show">%1$s is on your display. Turn on Use as Screensaver to play it when the music stops.</string>
+    <string name="library_done_show_saver">%1$s is your display’s screensaver now: it plays when the music has stopped for a while.</string>
+    <string name="library_problem_no_room">There isn’t enough room on the display. Remove a screensaver you don’t use, then try again.</string>
+    <string name="library_show_problem_too_big">This screensaver is too big for your display.</string>
+    <string name="library_show_problem_not_supported">The program on your display can’t keep screensavers yet. Update the Music player first, then try again.</string>
+    <string name="library_show_problem_interrupted">Sending was interrupted. The display kept what it had; try again.</string>
+    <string name="library_show_problem_rejected">The display couldn’t store it. It kept what it had.</string>
+    <string name="library_show_problem_no_answer">The display stopped answering. Keep it close and on, then try again.</string>
+</resources>
