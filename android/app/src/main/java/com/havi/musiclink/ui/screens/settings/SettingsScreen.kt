@@ -12,8 +12,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.R
 import com.havi.musiclink.core.model.AppUpdateState
-import com.havi.musiclink.core.model.ArtFormat
-import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.LyricsStatus
@@ -36,9 +34,6 @@ import com.havi.musiclink.ui.system.RestrictedSettingsMayApply
 import com.havi.musiclink.ui.system.rememberSystemActions
 import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
-
-/** Protocol version this app speaks (docs/PROTOCOL.md). */
-private const val ProtocolVersion = 1
 
 @Composable
 fun SettingsScreen(
@@ -109,26 +104,6 @@ fun SettingsScreen(
         }
         if (settings.sendLyrics) {
             item(key = "ai-lyrics") { AiLyricsSection(settings, aiLyrics, musicLink) }
-        }
-        if (settings.sendArtwork) {
-            item(key = "quality") {
-                GroupedSection(
-                    header = stringResource(R.string.settings_quality_header),
-                    footer = qualityFooter(deviceInfo),
-                ) {
-                    ArtQuality.entries.forEach { quality ->
-                        CheckmarkRow(
-                            title = stringResource(quality.titleRes()),
-                            subtitle = qualitySubtitle(quality),
-                            selected = settings.artQuality == quality,
-                            onClick = {
-                                if (settings.artQuality != quality) haptics.selection()
-                                musicLink.updateSettings { it.copy(artQuality = quality) }
-                            },
-                        )
-                    }
-                }
-            }
         }
         item(key = "connection") {
             GroupedSection(
@@ -245,10 +220,6 @@ fun SettingsScreen(
                     GroupedRow(title = status, titleColor = colors.secondaryLabel)
                 }
                 GroupedRow(
-                    title = stringResource(R.string.settings_protocol),
-                    value = stringResource(R.string.common_protocol_version, ProtocolVersion),
-                )
-                GroupedRow(
                     title = stringResource(R.string.settings_acknowledgements),
                     accessory = RowAccessory.Chevron,
                     onClick = { showAcknowledgements = true },
@@ -312,28 +283,3 @@ private fun artworkFooter(info: DeviceInfo?): String = when {
     )
     else -> stringResource(R.string.settings_artwork_footer_no_display)
 }
-
-@Composable
-private fun qualityFooter(info: DeviceInfo?): String =
-    if (info != null && info.artFormat == ArtFormat.JPEG && info.jpegQuality in 1..100) {
-        stringResource(R.string.settings_quality_footer_device, info.jpegQuality)
-    } else if (info != null && info.artFormat == ArtFormat.RGB565) {
-        stringResource(R.string.settings_quality_footer_rgb565)
-    } else {
-        stringResource(R.string.settings_quality_footer)
-    }
-
-private fun ArtQuality.titleRes(): Int = when (this) {
-    ArtQuality.AUTO -> R.string.settings_quality_auto
-    ArtQuality.HIGH -> R.string.settings_quality_high
-    ArtQuality.BALANCED -> R.string.settings_quality_balanced
-    ArtQuality.SMALL -> R.string.settings_quality_small
-}
-
-@Composable
-private fun qualitySubtitle(quality: ArtQuality): String =
-    if (quality == ArtQuality.AUTO) {
-        stringResource(R.string.settings_quality_auto_detail)
-    } else {
-        stringResource(R.string.settings_quality_value, quality.jpegQuality)
-    }

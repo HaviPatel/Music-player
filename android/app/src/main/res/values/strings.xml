@@ -12,12 +12,9 @@
     <!-- Common -->
     <string name="common_cancel">Cancel</string>
     <string name="common_done">Done</string>
-    <string name="common_yes">Yes</string>
-    <string name="common_no">No</string>
     <string name="common_none" translatable="false">—</string>
     <string name="common_dbm_value">%1$d dBm</string>
     <string name="common_milliseconds_value">%1$d ms</string>
-    <string name="common_protocol_version">v%1$d</string>
 
     <!-- Now Playing -->
     <string name="nowplaying_playing_from">Playing from</string>
@@ -78,13 +75,6 @@
     <string name="device_detail_info_footer">Firmware details appear once the device is connected.</string>
     <string name="device_detail_name">Name</string>
     <string name="device_detail_firmware">Firmware</string>
-    <string name="device_detail_protocol">Protocol</string>
-    <string name="device_detail_artwork">Artwork</string>
-    <string name="device_detail_artwork_value">%1$s · %2$d × %3$d</string>
-    <string name="device_detail_artwork_none">None</string>
-    <string name="device_detail_artwork_limit">Artwork Buffer</string>
-    <string name="device_detail_display">Display</string>
-    <string name="device_detail_controls">Buttons</string>
     <string name="device_detail_connection_header">Connection</string>
     <string name="device_detail_status">Status</string>
     <string name="device_detail_connected_since">Connected Since</string>
@@ -105,16 +95,6 @@
     <string name="settings_artwork_footer_requested">Your ESP32 requested %1$d × %2$d %3$s.</string>
     <string name="settings_artwork_footer_no_display">Your ESP32 doesn’t ask for artwork, so none is sent.</string>
     <string name="settings_artwork_footer_disconnected">Artwork is resized to whatever your ESP32 asks for when it connects.</string>
-    <string name="settings_quality_header">Artwork Quality</string>
-    <string name="settings_quality_auto">Auto</string>
-    <string name="settings_quality_auto_detail">Best quality that fits your ESP32’s buffer</string>
-    <string name="settings_quality_high">High</string>
-    <string name="settings_quality_balanced">Balanced</string>
-    <string name="settings_quality_small">Small</string>
-    <string name="settings_quality_value">JPEG quality %1$d</string>
-    <string name="settings_quality_footer">Lower quality sends faster and uses less of your ESP32’s memory.</string>
-    <string name="settings_quality_footer_device">Your ESP32 sets its own JPEG quality (%1$d), so this setting has no effect while it’s connected.</string>
-    <string name="settings_quality_footer_rgb565">Your ESP32 receives raw RGB565 pixels, so quality doesn’t apply.</string>
     <string name="settings_connection_header">Connection</string>
     <string name="settings_auto_reconnect">Reconnect Automatically</string>
     <string name="settings_start_on_boot">Start on Boot</string>
@@ -143,7 +123,6 @@
     <string name="app_update_up_to_date">Up to date (checked %1$s)</string>
     <string name="app_update_check_failed">Couldn’t check: %1$s</string>
     <string name="app_update_available_short">Version %1$s is ready: see the top of this page</string>
-    <string name="settings_protocol">Protocol</string>
     <string name="settings_acknowledgements">Acknowledgements</string>
     <string name="settings_about_footer">Apple Music is a trademark of Apple Inc. Music Link is not affiliated with Apple.</string>
 
@@ -255,6 +234,15 @@
     <string name="display_saturation">Saturation</string>
     <string name="display_percent_value">%1$d%%</string>
     <string name="display_reset">Reset to Defaults</string>
+    <string name="display_memory_header">Display Memory</string>
+    <string name="display_memory_free">Free</string>
+    <string name="display_memory_largest">Biggest Free Piece</string>
+    <string name="display_memory_lowest">Lowest Since Start</string>
+    <string name="display_memory_kb">%1$d KB</string>
+    <string name="display_memory_footer">The display reports this every few seconds while it\'s connected. It should stay about the same from song to song.</string>
+    <string name="display_memory_footer_pieces">The free memory is in small pieces, so the lyrics strip may not fit. Restarting the display joins it up again.</string>
+    <string name="display_memory_footer_no_strip">The lyrics strip didn\'t fit in memory. The display keeps trying by itself every second.</string>
+    <string name="display_memory_footer_recovered">Memory ran low once, so the display let go of its copy of the cover to keep the lyrics on screen.</string>
     <string name="display_saved_footer">Saved on the device automatically.</string>
     <string name="display_turn_off">Turn Off Display</string>
     <string name="display_turn_off_footer">The screen goes dark and the display disconnects. Press its BOOT button to turn it back on.</string>
