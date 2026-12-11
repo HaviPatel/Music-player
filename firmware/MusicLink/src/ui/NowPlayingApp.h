@@ -364,7 +364,14 @@ class NowPlayingApp {
     });
     link_.onArtwork([this](const MusicLinkArtwork& a) {
       activity();
+      // a new cover repaints the whole screen (its colour is the background): drawn in the dark
+      const bool dip = coverDipWanted(a);
+      if (dip) fadeOutNow(kCoverOutMs);
       ui_.setArtwork(a);
+      if (dip) {
+        dip_ = Dip::Hold;  // tickDip brings the light back up
+        dipAt_ = millis();
+      }
       Serial.printf("[art] %u bytes %ux%u, drawn in %lu ms\n", static_cast<unsigned>(a.length), a.width, a.height,
                     static_cast<unsigned long>(ui_.lastJpegMs()));
       nptui::printMemory("art");
@@ -883,8 +890,8 @@ class NowPlayingApp {
   bool startDip(bool turned) {
     if (cfg_.backlightPin < 0 || ui_.testPattern()) return false;
     dipTurned_ = dipTurned_ || turned;
-    if (dip_ == Dip::Out || dip_ == Dip::Hold) return true;  // already going dark: the newest view is drawn then
-    if (backlightNow_ <= 0) {  // already dark (just switched on, say): draw, then come up
+    if (dip_ == Dip::Out) return true;  // already going dark: the newest view is drawn then
+    if (dip_ == Dip::Hold || backlightNow_ <= 0) {  // dark now (or just switched on): draw, then come up
       applyDipView();
       return true;
     }
@@ -892,6 +899,27 @@ class NowPlayingApp {
     dipFrom_ = backlightNow_;
     dipAt_ = millis();
     return true;
+  }
+
+  // A new cover on the now playing screen (not under the lyrics or the eyes, which don't redraw
+  // for it): the same dip, so the repaint isn't seen as a wipe.
+  static constexpr uint32_t kCoverOutMs = 100;
+  bool coverDipWanted(const MusicLinkArtwork& a) {
+    return cfg_.backlightPin >= 0 && dip_ == Dip::None && backlightNow_ > 0 && !eyes_.running() &&
+           ui_.mode() == 0 && !ui_.showing() && !ui_.testPattern() && !ui_.idle() && a.valid() &&
+           link_.hasTrack() && a.trackId == link_.track().id;
+  }
+
+  // Fades to dark now (blocking for ms; Bluetooth runs in its own task meanwhile).
+  void fadeOutNow(uint32_t ms) {
+    const int from = backlightNow_;
+    const uint32_t start = millis();
+    for (uint32_t t = 0; t < ms; t = millis() - start) {
+      const float u = static_cast<float>(t) / ms;
+      writeBacklight(dipLevel(from, 1.0f - u * u));
+      delay(4);
+    }
+    writeBacklight(0);
   }
 
   void applyDipView() {
