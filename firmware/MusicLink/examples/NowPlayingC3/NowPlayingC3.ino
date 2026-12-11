@@ -35,7 +35,7 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.6.2"
+#define NOWPLAYING_C3_VERSION "1.6.3"
 // The exact build, sent to the phone (its Library compares it with the list on GitHub). The
 // library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
 #ifndef LIBRARY_BUILD_ID
@@ -65,6 +65,7 @@
 #define OTA_UPDATES 1
 #endif
 #include "display_c3.h"
+#include <ui/LgfxFonts.h>  // fonts built once and shared by the UI (no heap churn on font switches)
 #if OTA_UPDATES
 #include "updater_c3.h"
 #endif

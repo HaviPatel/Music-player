@@ -292,6 +292,16 @@ bool parseSetDisplay(const uint8_t* f, size_t len, DisplaySettings& out) {
   return true;
 }
 
+size_t encodeMemory(uint8_t* out, size_t cap, const MemoryReport& m) {
+  if (out == nullptr || cap < kMemoryFrameSize) return 0;
+  out[0] = static_cast<uint8_t>(FrameType::Memory);
+  wr32(out + 1, m.freeHeap);
+  wr32(out + 5, m.largestBlock);
+  wr32(out + 9, m.lowestFree);
+  out[13] = m.flags;
+  return kMemoryFrameSize;
+}
+
 size_t encodeDisplayState(uint8_t* out, size_t cap, const DisplaySettings& s) {
   if (out == nullptr || cap < kDisplayStateFrameSize) return 0;
   out[0] = static_cast<uint8_t>(FrameType::DisplayState);

@@ -3,6 +3,7 @@ package com.havi.musiclink.core.protocol
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplaySettings
 
 /** Encoders for every phone → ESP32 frame (§3.1). u32 arguments use their low 32 bits. */
@@ -154,6 +155,12 @@ sealed interface DeviceMessage {
         override fun encode(): ByteArray = ShowFrames.encodeShows(shows)
     }
 
+    /** §16: how much memory the display has free. */
+    data class Memory(val memory: DisplayMemory) : DeviceMessage {
+        override fun encode(): ByteArray = FrameBuilder(FrameType.MEMORY)
+            .u32(memory.freeBytes).u32(memory.largestBlock).u32(memory.lowestFree).u8(memory.flags).build()
+    }
+
     companion object {
         /**
          * Decodes one reassembled frame. Returns null for unknown frame types and for frames
@@ -181,6 +188,11 @@ sealed interface DeviceMessage {
                     null
                 }
                 FrameType.SHOWS -> ShowFrames.decodeShows(reader)?.let(::Shows)
+                FrameType.MEMORY -> if (reader.remaining >= 13) {
+                    Memory(DisplayMemory(reader.u32(), reader.u32(), reader.u32(), reader.u8()))
+                } else {
+                    null
+                }
                 else -> null
             }
         }

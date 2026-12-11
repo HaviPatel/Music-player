@@ -17,6 +17,7 @@ import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.ShowEntry
 import com.havi.musiclink.core.model.DisplayMode
@@ -86,6 +87,8 @@ class FakeMusicLink(
     override val install: StateFlow<InstallState> = installState.asStateFlow()
     override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = MutableStateFlow(emptyMap<String, DisplayProgram>()).asStateFlow()
     override val deviceShows: StateFlow<DeviceShows?> = showsState.asStateFlow()
+    override val displayMemory: StateFlow<DisplayMemory?> =
+        MutableStateFlow(DisplayMemory(47_104, 38_912, 31_744, DisplayMemory.FLAG_LYRICS_STRIP)).asStateFlow()
     override val appUpdate: StateFlow<AppUpdateState> = appUpdateState.asStateFlow()
     private val aiLyricsState = MutableStateFlow(AiLyricsState())
     override val aiLyrics: StateFlow<AiLyricsState> = aiLyricsState.asStateFlow()

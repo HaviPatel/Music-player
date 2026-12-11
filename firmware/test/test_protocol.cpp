@@ -1187,6 +1187,19 @@ TEST(v11_set_display_and_display_state) {
   CHECK(!parseSetDisplay(ds.data(), ds.size(), untouched));
 }
 
+TEST(v18_memory_report) {
+  MemoryReport m;
+  m.freeHeap = 47104;
+  m.largestBlock = 38912;
+  m.lowestFree = 31744;
+  m.flags = kMemLyricsStrip | kMemCoverCopy;
+  uint8_t buf[kMemoryFrameSize];
+  const size_t n = encodeMemory(buf, sizeof buf, m);
+  CHECK_EQ(n, kMemoryFrameSize);
+  CHECK_BYTES(Bytes(buf, buf + n), frameVec("memory"));
+  CHECK_EQ(encodeMemory(buf, n - 1, m), 0u);
+}
+
 TEST(v11_display_settings_clamp) {
   DisplaySettings d;
   d.brightness = 255;

@@ -37,6 +37,7 @@ import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.DisplaySettings
@@ -151,6 +152,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val install: StateFlow<InstallState> = libraryManager.install
     override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = libraryManager.seen
     override val deviceShows: StateFlow<DeviceShows?> = engine.shows
+    override val displayMemory: StateFlow<DisplayMemory?> = engine.memory
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
     override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))

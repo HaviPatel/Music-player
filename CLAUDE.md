@@ -275,6 +275,20 @@ karaoke sweep: the sung word fills from its `at` to the next word's (KDraw `lit`
 both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. Plan and next step (LRCLIB
 word tags, after the mood thread): docs/WORD-TIMING.md. Not tried on the board yet.
 
+**C3 memory (Dec 11, display 1.6.3):** "Not enough memory for lyrics" after a few songs came from the
+heap getting chopped up, not from lyrics piling up: LovyanGFX `loadFont()` mallocs ~5 glyph tables per
+call and the karaoke code switches fonts many times a frame, and every Album/Lyrics switch (the app now
+does it per song) deleted and re-created the 15 KB lyrics strip, with no retry when that failed. Now
+`ui/LgfxFonts.h` loads each VLW font once before BLE starts and switches with `setFont` (`FontOps<G>`
+hook in `ui/FontOps.h`; TFT_eSPI keeps loadFont), and the text sprites and lyrics strip are carved from
+one block (`arena_`, LGFX `setBuffer`, sized for the biggest layout, never freed). Anything else: strip
+32→16→8 rows, retried each second (`lyricsStarved()`); if that fails the app drops the cover copy and
+drawn lines. Device reports free/largest/lowest heap every 5 s (frame 0x87 MEMORY, PROTOCOL §16) shown
+in Display ▸ Display Memory. Serial `mem` prints arena and font bytes. New code must use
+`useFont()`/`lyLoadFontPtr()`, never `loadFont` on the LGFX objects, and allocate sprites only in
+`applySprites()`. Cost: ~13 KB of fonts + the arena stay held, so lyrics mode has a few KB less free than
+1.6.2 at best, but it no longer shrinks song by song. Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

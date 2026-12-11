@@ -231,3 +231,30 @@ sealed interface AiLyricsStatus {
 }
 
 enum class AiLyricsFailure { NO_KEY, NOT_A_KEY, BAD_KEY, NO_CREDIT, RATE_LIMITED, UNREACHABLE, BAD_ANSWER }
+
+/**
+ * PROTOCOL.md §16: the display's memory, as its last MEMORY frame said (bytes). [largestBlock] is the
+ * biggest piece that can be handed out at once, so a gap between it and [freeBytes] means chopped-up memory.
+ */
+data class DisplayMemory(
+    val freeBytes: Long,
+    val largestBlock: Long,
+    /** The least free memory since the display started. */
+    val lowestFree: Long,
+    val flags: Int,
+) {
+    /** The full-screen lyrics have their drawing strip. */
+    val lyricsStripReady: Boolean get() = flags and FLAG_LYRICS_STRIP != 0
+
+    /** The display keeps its own copy of the cover. */
+    val coverCopyKept: Boolean get() = flags and FLAG_COVER_COPY != 0
+
+    /** Memory ran low and the display let go of pictures to keep the lyrics going. */
+    val recovered: Boolean get() = flags and FLAG_RECOVERED != 0
+
+    companion object {
+        const val FLAG_LYRICS_STRIP = 1
+        const val FLAG_COVER_COPY = 2
+        const val FLAG_RECOVERED = 4
+    }
+}

@@ -606,3 +606,23 @@ In rotations 1 and 3 (§9.2) the screen is `screenHeight` wide and `screenWidth`
   either it is not sent.
 
 Golden vectors: `power_off`, `line_art_begin`, `line_art_data`, `info_example_v16`.
+
+## 16. Memory report (v1.8, backward compatible)
+
+`protocolVersion` stays **1**. The display tells the phone how much memory it has, so the app can show
+it (Display ▸ Display Memory) and a shrinking heap is easy to spot. (§15 is song energy, v1.7.)
+
+| Type | Direction | Name | Payload |
+|---|---|---|---|
+| `0x87` | ESP32 → phone | **MEMORY** | `freeBytes u32`, `largestBlock u32`, `lowestFree u32`, `flags u8` |
+
+* `freeBytes`: free heap now. `largestBlock`: the biggest single piece that can be allocated now; far
+  below `freeBytes` means the free memory is chopped up. `lowestFree`: the least free heap since boot.
+* `flags`: bit0 **LYRICS_STRIP** (the full-screen lyrics have their drawing strip), bit1 **COVER_COPY**
+  (the display keeps its own copy of the cover), bit2 **RECOVERED** (memory ran low and the display let
+  go of the cover copy and the drawn lyric lines to keep the lyrics on screen). Other bits are reserved.
+* The device sends it right after `HELLO` once it has a reading, then at most every ~5 s while
+  connected, only when a value changed. It is informational: the phone never answers it.
+* Older phones ignore the unknown frame type (§3); older devices never send it.
+
+Golden vector: `memory`.

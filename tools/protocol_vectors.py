@@ -101,6 +101,7 @@ def show_chunk(offset, data): return u8(0x71) + u32(offset) + data
 def show_end(): return u8(0x72)
 def show_delete(show_id): return u8(0x73) + string(show_id)
 def set_screensaver(show_id, delay_s): return u8(0x74) + string(show_id) + u16(delay_s)
+def memory(free, largest, lowest, flags): return u8(0x87) + u32(free) + u32(largest) + u32(lowest) + u8(flags)
 def show_status(status, received, show_id): return u8(0x85) + u8(status) + u32(received) + string(show_id)
 def shows(free, total, screensaver, delay_s, items):
     out = u8(0x86) + u32(free) + u32(total) + string(screensaver) + u16(delay_s) + u8(len(items))
@@ -183,6 +184,7 @@ def main():
         "lyrics_moods": lyrics_moods(tid, 1, [0, 2, 1, 5]),
         # v1.6 additions (PROTOCOL.md §14): line 2 ("Café ☕ 日本") as two 4-bit words on a 240x320 screen
         "power_off": power_off(),
+        "memory": memory(47104, 38912, 31744, 0b011),
         "line_art_begin": line_art_begin(tid, 2, crc32("Café ☕ 日本".encode("utf-8")), 240, 320, 4, 6,
                                          [(14, 120, 3, 2, 0), (-2, 160, 2, 2, 450)]),
         "line_art_data": line_art_data(tid, 2, 0, bytes([0x0F, 0x80, 0xFF, 0xF0, 0x7F, 0xF7])),

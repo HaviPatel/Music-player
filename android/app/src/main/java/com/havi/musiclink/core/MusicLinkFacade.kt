@@ -8,6 +8,7 @@ import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
@@ -56,6 +57,9 @@ interface MusicLinkFacade {
 
     /** The shows on the connected display and its screensaver (PROTOCOL.md §11); null if it keeps none. */
     val deviceShows: StateFlow<DeviceShows?>
+
+    /** The connected display's free memory (PROTOCOL.md §16); null until it reports it. */
+    val displayMemory: StateFlow<DisplayMemory?>
 
     /** Updates of this app from GitHub (Settings ▸ App Update). */
     val appUpdate: StateFlow<AppUpdateState>

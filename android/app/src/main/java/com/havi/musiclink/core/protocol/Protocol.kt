@@ -103,6 +103,9 @@ object FrameType {
     const val UPDATE_STATUS = 0x84
     const val SHOW_STATUS = 0x85
     const val SHOWS = 0x86
+
+    // v1.8 (§16)
+    const val MEMORY = 0x87
 }
 
 /** PLAYBACK.state values. */

@@ -37,6 +37,7 @@ import com.havi.musiclink.ui.components.AlertAction
 import com.havi.musiclink.ui.components.AlertActionStyle
 import com.havi.musiclink.ui.components.AppleText
 import com.havi.musiclink.ui.components.CheckmarkRow
+import com.havi.musiclink.ui.components.GroupedRow
 import com.havi.musiclink.ui.components.GroupedSection
 import com.havi.musiclink.ui.components.IOSAlertDialog
 import com.havi.musiclink.ui.components.IOSSegmentedControl
@@ -73,6 +74,7 @@ fun DisplayScreen(
     val connection by musicLink.connection.collectAsStateWithLifecycle()
     val nowPlaying by musicLink.nowPlaying.collectAsStateWithLifecycle()
     val settings by musicLink.settings.collectAsStateWithLifecycle()
+    val memory by musicLink.displayMemory.collectAsStateWithLifecycle()
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
 
@@ -304,6 +306,25 @@ fun DisplayScreen(
                 )
             }
         }
+        memory?.let { mem ->
+            item(key = "memory") {
+                GroupedSection(
+                    header = stringResource(R.string.display_memory_header),
+                    footer = when {
+                        mem.recovered -> stringResource(R.string.display_memory_footer_recovered)
+                        shown.mode == DisplayMode.LYRICS && !mem.lyricsStripReady ->
+                            stringResource(R.string.display_memory_footer_no_strip)
+                        mem.largestBlock * 2 < mem.freeBytes ->
+                            stringResource(R.string.display_memory_footer_pieces)
+                        else -> stringResource(R.string.display_memory_footer)
+                    },
+                ) {
+                    GroupedRow(title = stringResource(R.string.display_memory_free), value = kbText(mem.freeBytes))
+                    GroupedRow(title = stringResource(R.string.display_memory_largest), value = kbText(mem.largestBlock))
+                    GroupedRow(title = stringResource(R.string.display_memory_lowest), value = kbText(mem.lowestFree))
+                }
+            }
+        }
         if (canTurnOff) {
             item(key = "power") {
                 GroupedSection(footer = stringResource(R.string.display_turn_off_footer)) {
@@ -430,5 +451,8 @@ private fun orientationTitle(rotation: Int): Int = when (rotation) {
 @Composable
 private fun percentText(fraction: Float): String =
     stringResource(R.string.display_percent_value, (fraction * 100f).roundToInt())
+
+@Composable
+private fun kbText(bytes: Long): String = stringResource(R.string.display_memory_kb, ((bytes + 512) / 1024).toInt())
 
 private fun decimalText(value: Float): String = String.format(Locale.getDefault(), "%.2f", value)

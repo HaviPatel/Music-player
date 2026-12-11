@@ -255,6 +255,15 @@
     <string name="display_saturation">Saturation</string>
     <string name="display_percent_value">%1$d%%</string>
     <string name="display_reset">Reset to Defaults</string>
+    <string name="display_memory_header">Display Memory</string>
+    <string name="display_memory_free">Free</string>
+    <string name="display_memory_largest">Biggest Free Piece</string>
+    <string name="display_memory_lowest">Lowest Since Start</string>
+    <string name="display_memory_kb">%1$d KB</string>
+    <string name="display_memory_footer">The display reports this every few seconds while it\'s connected. It should stay about the same from song to song.</string>
+    <string name="display_memory_footer_pieces">The free memory is in small pieces, so the lyrics strip may not fit. Restarting the display joins it up again.</string>
+    <string name="display_memory_footer_no_strip">The lyrics strip didn\'t fit in memory. The display keeps trying by itself every second.</string>
+    <string name="display_memory_footer_recovered">Memory ran low once, so the display let go of its copy of the cover to keep the lyrics on screen.</string>
     <string name="display_saved_footer">Saved on the device automatically.</string>
     <string name="display_turn_off">Turn Off Display</string>
     <string name="display_turn_off_footer">The screen goes dark and the display disconnects. Press its BOOT button to turn it back on.</string>

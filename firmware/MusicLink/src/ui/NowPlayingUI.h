@@ -29,12 +29,22 @@
 #include <string.h>
 
 #include <new>
+#include <type_traits>
+#include <utility>
 
+#include "FontOps.h"
 #include "InterFonts.h"
 
 // At namespace scope so the file also builds as C++11 (arduino-esp32 2.0.x), where odr-used
 // static constexpr class members need a separate definition.
 namespace nptui {
+// Sprites that can draw into memory we hand them (LovyanGFX's setBuffer; TFT_eSPI has none).
+template <class S, class = void>
+struct HasSetBuffer : std::false_type {};
+template <class S>
+struct HasSetBuffer<S, decltype(std::declval<S&>().setBuffer(static_cast<void*>(nullptr), 1, 1), void())>
+    : std::true_type {};
+
 struct RGB {
   float r, g, b;
 };
@@ -95,11 +105,15 @@ class NowPlayingUI {
     H_ = tft_.height() < kMaxH ? tft_.height() : kMaxH;
     showProgress_ = showProgress;
     tft_.setSwapBytes(true);  // our pixel buffers are native-endian RGB565
-    if (!fontsLoaded_) {  // sprites keep their font (glyph metrics ~6 KB each, bitmaps in flash)
+    if (!fontsLoaded_) {
+      // With LgfxFonts.h every font's glyph table (~1-4.5 KB, bitmaps stay in flash) is built
+      // here, once, while the big blocks are still free, and shared by all sprites: switching
+      // fonts later allocates nothing (FontOps.h). Without it each sprite loads its own.
+      prepareFonts();
       titleSpr_.setColorDepth(16);
       bodySpr_.setColorDepth(16);
-      titleSpr_.loadFont(InterSemiBold20);
-      bodySpr_.loadFont(InterRegular16);
+      useFont(titleSpr_, InterSemiBold20);
+      useFont(bodySpr_, InterRegular16);
       fontsLoaded_ = true;
     }
     // The cover size the phone sends is the portrait one (the biggest): a landscape layout
@@ -112,6 +126,7 @@ class NowPlayingUI {
       copyCap_ = static_cast<int>(s * kPausedScale + 0.5f);
     }
     computeLayout();
+    allocArena();
     applySprites();
     if (jpeg_ == nullptr && jpegMem_ == nullptr) {  // (raw memory + placement new: it can be lent)
       jpegMem_ = malloc(sizeof(JPEGDEC));
@@ -191,6 +206,22 @@ class NowPlayingUI {
   }
 
   bool spritesOk() const { return spritesOk_; }
+  // The full-screen lyrics have no strip to draw with (not even 8 rows: only without the arena,
+  // when the heap is in pieces). The app then frees the cover copy and calls retryLyricsStrip().
+  bool lyricsStarved() const { return lyricsFull() && L_.lyrics.w > 0 && lyBandW_ == 0 && !lent_; }
+  bool retryLyricsStrip() {
+    if (lyBandW_ > 0 || L_.lyrics.w <= 0) return lyBandW_ > 0;
+    applySprites();
+    if (lyBandW_ == 0) return false;
+    lyInvalidate();
+    redraw();
+    return true;
+  }
+  // Memory numbers for the [mem] log and the phone (v1.8 MEMORY): the sprites' shared block (0
+  // without one) and the shared font tables.
+  uint32_t arenaBytes() const { return arenaCap_; }
+  uint32_t fontBytes() const { return nptui::FontOps<Sprite>::bytes(); }
+  bool lyricsStripOk() const { return !lyricsFull() || lyBandW_ > 0; }
   bool decoderOk() const { return jpeg_ != nullptr && band_ != nullptr; }
   // (in full-screen lyrics the copy is lent out for the phone's line pictures: still ours)
   bool coverCopyOk() const { return copy_ != nullptr || copyArt_ != nullptr; }
@@ -1536,30 +1567,30 @@ class NowPlayingUI {
   void drawText(const uint8_t* font, const char* text, int cx, int y, uint16_t color, uint16_t bg) {
     char clean[96];
     displayText(text, clean, sizeof clean);
-    tft_.loadFont(font);
+    useFont(tft_, font);
     tft_.setTextDatum(1);  // top centre
     tft_.setTextColor(color, bg);
     tft_.drawString(clean, cx, y);
-    tft_.unloadFont();
+    nptui::FontOps<Gfx>::done(tft_);
   }
 
 
   // ---------------------------------------------------------------------------
   // Sprites for the current view: the two text lines (now playing) and/or the lyrics strip.
-  // Freed before anything new is allocated, so switching views reuses the same RAM.
+  //
+  // LovyanGFX (sprites that take an outside buffer): all three live in one block, arena_, taken
+  // once in begin() (before Bluetooth) and big enough for every layout. Switching views (the
+  // phone switches Album <-> Lyrics by itself, often on every song) only re-carves it: nothing is
+  // freed or allocated, so the heap can't get chopped up and the lyrics strip always has its RAM.
+  //
+  // TFT_eSPI, or no arena: each sprite is allocated for the view, the old ones freed first. The
+  // full-screen lyrics strip then tries 32, 16 and 8 rows (a thinner strip only draws in more
+  // passes), and lyricsStarved() tells the app when even that failed (it frees the cover copy).
   // ---------------------------------------------------------------------------
   void applySprites() {
+    waitDma();  // (a sprite's last push may still be reading the memory)
     const bool text = !lyricsFull();
     const int bandW = L_.lyrics.w > 0 ? L_.lyrics.w : 0;
-    if (textSprW_ != 0 && (!text || textSprW_ != L_.textW)) {
-      titleSpr_.deleteSprite();
-      bodySpr_.deleteSprite();
-      textSprW_ = 0;
-    }
-    if (lyBandW_ != 0 && lyBandW_ != bandW) {
-      lyBand_.deleteSprite();
-      lyBandW_ = 0;
-    }
     for (int i = 0; i < 2; ++i) {
       Line& l = lines_[i];
       l.spr = i == 0 ? &titleSpr_ : &bodySpr_;
@@ -1570,29 +1601,130 @@ class NowPlayingUI {
       l.dirty = true;
       l.shown = -1;
     }
+    if (!(kArenaSprites && arenaSprites(text, bandW))) ownSprites(text, bandW);
+    spritesOk_ = !text || textSprW_ != 0;
+    if (lyBandW_ > 0) {  // row heights of the lyrics fonts
+      for (int f = 0; f < 2; ++f) {
+        useFont(lyBand_, lyFont(f));
+        lyLh_[f] = lyBand_.fontHeight() + 1;
+      }
+      for (int f = 0; f < kKFonts; ++f) {
+        useFont(lyBand_, kFont(f));
+        kFh_[f] = lyBand_.fontHeight();
+      }
+      useFont(lyBand_, lyFont(1));
+      lyFontLoaded_ = 2;
+      lyFontPtr_ = lyFont(1);
+    }
+  }
+
+  static uint32_t align4(uint32_t n) { return (n + 3u) & ~3u; }
+  int fullStripRows() const { return kKStrip; }
+  // Sprite bytes the current layout needs (L_): the two text lines and/or the lyrics strip.
+  uint32_t layoutSpriteBytes() const {
+    uint32_t n = 0;
+    if (!lyricsFull() && L_.textW > 0)
+      n += align4(static_cast<uint32_t>(L_.textW) * L_.lineH[0] * 2) + align4(static_cast<uint32_t>(L_.textW) * L_.lineH[1] * 2);
+    if (L_.lyrics.w > 0)
+      n += align4(static_cast<uint32_t>(L_.lyrics.w) * (lyricsFull() ? fullStripRows() : kLyBandH) * 2);
+    return n;
+  }
+  // The biggest of every view (now playing with lyrics beside, full-screen lyrics) in both
+  // orientations: the arena's size.
+  uint32_t arenaBytesNeeded() {
+    const int w = W_, h = H_;
+    const uint8_t m = mode_, f = flags_;
+    uint32_t need = 0;
+    for (int o = 0; o < 2; ++o) {
+      const int pw = o == 0 ? w : h, ph = o == 0 ? h : w;
+      W_ = pw < kMaxW ? pw : kMaxW;
+      H_ = ph < kMaxH ? ph : kMaxH;
+      for (int md = 0; md < 2; ++md) {
+        mode_ = static_cast<uint8_t>(md);
+        flags_ = static_cast<uint8_t>(f | 1);
+        computeLayout();
+        const uint32_t n = layoutSpriteBytes();
+        if (n > need) need = n;
+      }
+    }
+    W_ = w;
+    H_ = h;
+    mode_ = m;
+    flags_ = f;
+    computeLayout();
+    return need;
+  }
+  void allocArena() {
+    if (!kArenaSprites || arena_ != nullptr) return;
+    const uint32_t need = arenaBytesNeeded();
+    arena_ = static_cast<uint8_t*>(malloc(need));
+    arenaCap_ = arena_ != nullptr ? need : 0;
+  }
+  void detachSprites() {
+    titleSpr_.deleteSprite();  // (an outside buffer is only let go, not freed)
+    bodySpr_.deleteSprite();
+    lyBand_.deleteSprite();
+    textSprW_ = 0;
+    lyBandW_ = 0;
+  }
+  // Carves the sprites for this view out of arena_. False: no arena (the caller allocates).
+  bool arenaSprites(bool text, int bandW) {
+    if (arena_ == nullptr) return false;
+    const uint32_t need = layoutSpriteBytes();
+    if (need > arenaCap_) {  // (not expected: arenaBytesNeeded() covers every view) grow it
+      detachSprites();
+      free(arena_);
+      arena_ = static_cast<uint8_t*>(malloc(need));
+      arenaCap_ = arena_ != nullptr ? need : 0;
+      if (arena_ == nullptr) return false;
+    }
+    detachSprites();
+    uint8_t* p = arena_;
+    if (text && L_.textW > 0) {
+      titleSpr_.setColorDepth(16);
+      bodySpr_.setColorDepth(16);
+      setSpriteBuffer(titleSpr_, p, L_.textW, L_.lineH[0]);
+      p += align4(static_cast<uint32_t>(L_.textW) * L_.lineH[0] * 2);
+      setSpriteBuffer(bodySpr_, p, L_.textW, L_.lineH[1]);
+      p += align4(static_cast<uint32_t>(L_.textW) * L_.lineH[1] * 2);
+      textSprW_ = L_.textW;
+    }
+    if (bandW > 0) {
+      lyBand_.setColorDepth(16);
+      lyBandH_ = lyricsFull() ? fullStripRows() : kLyBandH;
+      setSpriteBuffer(lyBand_, p, bandW, lyBandH_);
+      lyBandW_ = bandW;
+    }
+    return true;
+  }
+  // Without an arena: free what this view doesn't use, then allocate what it does.
+  void ownSprites(bool text, int bandW) {
+    if (textSprW_ != 0 && (!text || textSprW_ != L_.textW)) {
+      titleSpr_.deleteSprite();
+      bodySpr_.deleteSprite();
+      textSprW_ = 0;
+    }
+    if (lyBandW_ != 0 && lyBandW_ != bandW) {
+      lyBand_.deleteSprite();
+      lyBandW_ = 0;
+    }
     if (text && textSprW_ == 0) {
       const bool ok = titleSpr_.createSprite(L_.textW, L_.lineH[0]) != nullptr &&
                       bodySpr_.createSprite(L_.textW, L_.lineH[1]) != nullptr;
       textSprW_ = ok ? L_.textW : 0;
     }
-    spritesOk_ = !text || textSprW_ != 0;
     if (bandW > 0 && lyBandW_ == 0) {
       lyBand_.setColorDepth(16);
-      lyBandH_ = lyricsFull() ? kKStrip : kLyBandH;
-      if (lyBand_.createSprite(bandW, lyBandH_) != nullptr) lyBandW_ = bandW;
-    }
-    if (lyBandW_ > 0) {  // row heights of the lyrics fonts
-      for (int f = 0; f < 2; ++f) {
-        lyBand_.loadFont(lyFont(f));
-        lyLh_[f] = lyBand_.fontHeight() + 1;
+      if (lyricsFull()) {
+        static const int kRows[3] = {kKStrip, 16, 8};
+        for (int i = 0; i < 3 && lyBandW_ == 0; ++i) {
+          lyBandH_ = kRows[i];
+          if (lyBand_.createSprite(bandW, lyBandH_) != nullptr) lyBandW_ = bandW;
+        }
+      } else {
+        lyBandH_ = kLyBandH;
+        if (lyBand_.createSprite(bandW, lyBandH_) != nullptr) lyBandW_ = bandW;
       }
-      for (int f = 0; f < kKFonts; ++f) {
-        lyBand_.loadFont(kFont(f));
-        kFh_[f] = lyBand_.fontHeight();
-      }
-      lyBand_.loadFont(lyFont(1));
-      lyFontLoaded_ = 2;
-      lyFontPtr_ = lyFont(1);
     }
   }
 
@@ -1629,7 +1761,7 @@ class NowPlayingUI {
   void lyLoadFont(int f) { lyLoadFontPtr(lyFont(f)); }
   void lyLoadFontPtr(const uint8_t* font) {
     if (lyFontPtr_ == font) return;
-    lyBand_.loadFont(font);
+    useFont(lyBand_, font);
     lyFontPtr_ = font;
   }
 
@@ -2706,6 +2838,7 @@ class NowPlayingUI {
 
   // Full-screen lyrics mode: lyrics, or a centred message (title, artist, status).
   void drawLyricsScreen() {
+    if (lyBandW_ == 0 && L_.lyrics.w > 0) applySprites();  // (it didn't get its RAM: try again)
     const bool canDraw = lyBandW_ > 0;  // the lyrics band (sprite) got its RAM
     const bool lines = screen_ == Screen::NowPlaying && hasTrack_ && canDraw && lyReload();
     lyMessage_ = !lines;
@@ -2731,7 +2864,7 @@ class NowPlayingUI {
   void drawTextFit(const uint8_t* font, const char* text, int cx, int y, uint16_t color, uint16_t bg, int maxW) {
     char clean[kLyTextCap * 2];
     displayText(text, clean, sizeof clean - 4);
-    tft_.loadFont(font);
+    useFont(tft_, font);
     if (tft_.textWidth(clean) > maxW) {
       size_t n = strlen(clean);
       while (n > 0) {
@@ -2745,7 +2878,7 @@ class NowPlayingUI {
     tft_.setTextDatum(1);
     tft_.setTextColor(color, bg);
     tft_.drawString(clean, cx, y);
-    tft_.unloadFont();
+    nptui::FontOps<Gfx>::done(tft_);
   }
 
   // ---------------------------------------------------------------------------
@@ -2863,6 +2996,26 @@ class NowPlayingUI {
   }
   static uint16_t* spriteBuffer(Sprite& s) { return static_cast<uint16_t*>(spriteBufferOf(s, 0)); }
 
+  // The sprite draws into p (w x h, 16-bit) from now on (only called when kArenaSprites).
+  static constexpr bool kArenaSprites = nptui::HasSetBuffer<Sprite>::value;
+  template <class S>
+  static auto setSpriteBufferOf(S& s, void* p, int w, int h, int) -> decltype(s.setBuffer(p, w, h), void()) {
+    s.setBuffer(p, w, h);
+  }
+  template <class S>
+  static void setSpriteBufferOf(S&, void*, int, int, long) {}
+  static void setSpriteBuffer(Sprite& s, void* p, int w, int h) { setSpriteBufferOf(s, p, w, h, 0); }
+
+  // Fonts go through FontOps (FontOps.h): with LgfxFonts.h, built once and shared.
+  template <class G>
+  static void useFont(G& g, const uint8_t* font) {
+    nptui::FontOps<G>::use(g, font);
+  }
+  static void prepareFonts() {
+    static const uint8_t* const kAll[] = {InterSemiBold20, InterRegular16, InterBold48, InterBold36, InterBold28};
+    for (const uint8_t* f : kAll) nptui::FontOps<Sprite>::prepare(f);
+  }
+
   // LovyanGFX's pushSprite() sends a sprite in DMA-capable RAM asynchronously: the buffer must
   // not be touched until the transfer is done (waitDMA). TFT_eSPI's pushSprite() blocks.
   template <class G>
@@ -2877,6 +3030,8 @@ class NowPlayingUI {
   Gfx& tft_;
   Sprite titleSpr_, bodySpr_;
   Sprite lyBand_;  // lyrics strip (only while lyrics are on screen)
+  uint8_t* arena_ = nullptr;  // the sprites' shared memory (LovyanGFX), taken once in begin()
+  uint32_t arenaCap_ = 0;
   int lyBandW_ = 0;   // its width (0 = not allocated)
   int lyFontLoaded_ = 0;  // 1 small, 2 big font loaded in lyBand_
   int lyLh_[2] = {20, 26};

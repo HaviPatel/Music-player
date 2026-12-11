@@ -14,6 +14,7 @@ import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.ArtQuality
 import com.havi.musiclink.core.model.DeviceShows
+import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PlaybackStatus
@@ -179,6 +180,11 @@ internal class LinkEngine(
     /** The shows on the connected display (its last SHOWS); null without a session that supports them. */
     val shows: StateFlow<DeviceShows?> = _shows.asStateFlow()
 
+    private val _memory = MutableStateFlow<DisplayMemory?>(null)
+
+    /** The connected display's memory (its last MEMORY, §16); null until it sends one. */
+    val memory: StateFlow<DisplayMemory?> = _memory.asStateFlow()
+
     /** How a show install ended. */
     sealed interface ShowResult {
         data object Done : ShowResult
@@ -274,6 +280,7 @@ internal class LinkEngine(
         } finally {
             _display.value = null
             _shows.value = null
+            _memory.value = null
             showInFlight?.result?.complete(ShowResult.LinkLost)
             showInFlight = null
             _stats.update { it.copy(rssi = null, connectedSince = null, artTransferProgress = null) }
@@ -1018,6 +1025,7 @@ internal class LinkEngine(
                     is DeviceMessage.UpdateStatus -> handleUpdateStatus(message)
                     is DeviceMessage.ShowStatus -> handleShowStatus(message)
                     is DeviceMessage.Shows -> if (info.supportsShows) _shows.value = message.shows
+                    is DeviceMessage.Memory -> _memory.value = message.memory
                     DeviceMessage.SyncRequest -> {
                         log.i(TAG, "Device requested a full sync")
                         fullSync(forgetDeliveredArt = true)

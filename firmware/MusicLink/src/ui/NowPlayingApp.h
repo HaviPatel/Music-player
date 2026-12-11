@@ -354,6 +354,7 @@ class NowPlayingApp {
     link_.onTrackChanged([this](const MusicLinkTrack& t) {
       ui_.setTrack(t);
       wake();  // (after setTrack: ending a show redraws with the new track)
+      nptui::printMemory("track");  // (should stay level song after song)
     });
     link_.onPlaybackChanged([this](const MusicLinkPlayback& p) {
       activity();
@@ -443,6 +444,8 @@ class NowPlayingApp {
     activity();
     syncEyes(false);
     Serial.printf("cover %ux%u, advertising as \"%s\"\n", artSize, artSize, link_.deviceName());
+    Serial.printf("[mem] screen strips %lu bytes (one block), fonts %lu bytes\n",
+                  static_cast<unsigned long>(ui_.arenaBytes()), static_cast<unsigned long>(ui_.fontBytes()));
     nptui::printMemory("ready");
     Serial.println("type \"help\" for live colour / brightness tuning");
     return ok;
@@ -485,6 +488,7 @@ class NowPlayingApp {
       saveSettings(false);
     }
     syncCoverColors();
+    memoryTick();
     if (eyes_.running()) {
       eyesFrame();
       return;
@@ -495,6 +499,37 @@ class NowPlayingApp {
 
  private:
   static const uint32_t kOptimisticTimeoutMs = 1500;
+  static const uint32_t kMemReportMs = 5000;
+
+  // v1.8 memory. If the full-screen lyrics found no memory for their strip (only possible when
+  // the sprites have no shared block, and the heap is in pieces), try again; if that fails, give
+  // up the paused-cover copy (and the phone's drawn lyrics, which live in it) and try once more,
+  // instead of leaving "Not enough memory for lyrics" on screen. And every 5 s while connected:
+  // the heap numbers to the phone (MEMORY, the app's Display tab).
+  void memoryTick() {
+    const uint32_t now = millis();
+    if (ui_.lyricsStarved() && now - memRetryAt_ >= 1000) {
+      memRetryAt_ = now;
+      if (!ui_.retryLyricsStrip() && ui_.coverCopyOk()) {
+        ui_.releaseCoverCopy();
+        link_.dropLineArt();
+        memRecovered_ = true;
+        Serial.println("[mem] low: gave up the cover copy so the lyrics can draw");
+        ui_.retryLyricsStrip();
+      }
+      nptui::printMemory("lyrics strip");
+    }
+    if (!link_.isConnected() || now - memReportAt_ < kMemReportMs) return;
+    memReportAt_ = now;
+    MusicLinkMemoryReport m;
+    m.freeHeap = ESP.getFreeHeap();
+    m.largestBlock = ESP.getMaxAllocHeap();
+    m.lowestFree = ESP.getMinFreeHeap();
+    m.flags = static_cast<uint8_t>((ui_.lyricsStripOk() ? musiclink::kMemLyricsStrip : 0) |
+                                   (ui_.coverCopyOk() ? musiclink::kMemCoverCopy : 0) |
+                                   (memRecovered_ ? musiclink::kMemRecovered : 0));
+    link_.reportMemory(m);
+  }
   static const uint8_t kLedcChannel = 1;  // core 2.x only (C3 has channels 0-5)
   static const uint32_t kSavedMagic = 0x4E505433;  // "NPT3" (v1.1 layout)
   static const uint32_t kSaveDelayMs = 2000;
@@ -985,6 +1020,10 @@ class NowPlayingApp {
       Serial.println("back to config.h (saved values cleared)");
     } else if (strcmp(line, "mem") == 0) {
       nptui::printMemory("now");
+      Serial.printf("[mem] screen strips %lu bytes (one block), fonts %lu bytes, lyrics store %lu bytes%s\n",
+                    static_cast<unsigned long>(ui_.arenaBytes()), static_cast<unsigned long>(ui_.fontBytes()),
+                    static_cast<unsigned long>(link_.lyricsMemoryBytes()),
+                    memRecovered_ ? ", cover copy given up for the lyrics" : "");
       return;
     } else if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
       printHelp();
@@ -1021,6 +1060,8 @@ class NowPlayingApp {
   const char* buildId_ = nullptr;
   uint32_t powerOffMs_ = 0;  // enablePowerOff(): BOOT hold time, 0 = off
   bool bleStarted_ = false;
+  uint32_t memRetryAt_ = 0, memReportAt_ = 0;
+  bool memRecovered_ = false;  // the cover copy was given up for the lyrics strip
   bool saveDue_ = false;
   uint32_t changedAt_ = 0;
   nptui::GestureButton boot_;
