@@ -281,7 +281,7 @@ last word), half a beat per syllable at the Deezer tempo (300 ms unknown), the s
 the line's slot, 1.3 x the estimate), so a line before a break no longer spreads over the break.
 LinkEngine re-times each line after the painter. Display program 1.6.2 (NowPlayingUI) adds the
 karaoke sweep: the sung word fills from its `at` to the next word's (KDraw `lit`, `kSweepEnd`), on
-both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. Plan and next step (LRCLIB
+both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. 1.6.4 makes it smooth: no bounce, 14 px soft edge in 1/16 px steps, 16 ms frames while it moves. Plan and next step (LRCLIB
 word tags, after the mood thread): docs/WORD-TIMING.md. Not tried on the board yet.
 
 **C3 memory (Dec 11, display 1.6.3):** "Not enough memory for lyrics" after a few songs came from the

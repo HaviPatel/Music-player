@@ -2134,7 +2134,10 @@ class NowPlayingUI {
   // the karaoke sweep: at most this long through one word (then it waits, lit), the last word
   // 1.5 x the line's average word so far (within these limits), a soft edge this wide
   static constexpr uint32_t kKSweepMaxMs = 1500, kKLastMinMs = 250, kKLastMaxMs = 900;
-  static constexpr int kKFeather = 4;
+  // 1.6.4: the sweep's light edge fades over kKSoftPx pixels and moves in 1/kKSub pixel steps, and
+  // frames come every kKSweepFrameMs while a word is being swept (or a sung word dims after it).
+  static constexpr int kKSoftPx = 14, kKSub = 16;
+  static constexpr uint32_t kKSweepFrameMs = 16, kKDimMs = 300;
   static constexpr int16_t kKLitAll = 32767;
 
   static constexpr uint8_t kArtFont = 7;  // KDraw::font of a word drawn from the phone's picture
@@ -2164,8 +2167,9 @@ class NowPlayingUI {
     uint8_t font, grey;  // grey: brightness x fade (the look on black)
     int8_t block, word;  // block 0 current, 1 old, 2 dots, 3 old dots
     uint8_t level, alpha;  // words: brightness (72 unsung .. 255 sung) and fade, apart (cover colours)
-    // the karaoke sweep: columns from x drawn at this brightness; the rest unsung (72).
-    // kKLitAll: the whole word as above.
+    // the karaoke sweep: the light's front edge, in 1/kKSub pixels from x. Fully lit up to
+    // kKSoftPx before it, fading to unsung (72) at it, unsung after. It runs from 0 (all unsung)
+    // to (w + kKSoftPx) * kKSub (all lit). kKLitAll: the whole word as above.
     int16_t lit = kKLitAll;
   };
 
@@ -2598,19 +2602,25 @@ class NowPlayingUI {
       float q = static_cast<float>(static_cast<int32_t>(since) - 80 - static_cast<int32_t>(kKStaggerMs) * k) / kKPopMs;
       if (q <= 0) continue;
       q = q > 1 ? 1 : q;
-      float dy = 10.0f * (1.0f - easeOutBack(q));
-      // sung: pop (a little lift); the light sweeps through the word being sung, then it stays lit
+      float dy = 10.0f * (1.0f - easeOutCubic(q));  // (1.6.4: no overshoot, no bounce)
+      // sung: the light flows through the word being sung, then it stays lit and eases down a
+      // little once the next word takes over (1.6.4: no lift, no jumps)
       float grey = 72.0f;
       int16_t lit = kKLitAll;
       if (k <= sungLast) {
-        const uint32_t at = kWordAt(kCur_, k);
-        float s = static_cast<float>(pos - at) / kKPopMs;
-        s = s > 1 ? 1 : s;
-        dy -= 4.0f * sinf(3.1416f * s);
-        grey = k == sungLast ? 255.0f : 200.0f;
+        grey = 255.0f;
         if (k == sungLast) {
-          const uint32_t end = kSweepEnd(kCur_, k);
-          if (pos < end) lit = static_cast<int16_t>(static_cast<int64_t>(w.w) * (pos - at) / (end - at));
+          const uint32_t at = kWordAt(kCur_, k), end = kSweepEnd(kCur_, k);
+          if (pos < end) {
+            const int64_t span = static_cast<int64_t>(w.w + kKSoftPx) * kKSub;
+            lit = static_cast<int16_t>(span * (pos - at) / (end - at));
+            kMoving_ = true;
+          }
+        } else {  // dims from when the next word starts
+          const uint32_t since = pos - kWordAt(kCur_, k + 1);
+          const float t = since >= kKDimMs ? 1.0f : static_cast<float>(since) / kKDimMs;
+          if (t < 1.0f) kMoving_ = true;
+          grey = 255.0f - 55.0f * (t * t * (3 - 2 * t));
         }
       }
       KDraw& d = out[n++];
@@ -2679,8 +2689,9 @@ class NowPlayingUI {
         if (d.font != kArtFont || d.block >= 2 || d.grey < 4 || d.y + d.h <= top || d.y >= top + lyBandH_) continue;
         const KBlock& b = d.block == 0 ? kCur_ : kOld_;
         if (b.art == nullptr) continue;
-        const bool sweep = d.lit < d.w;
-        kBlitArt(buf, top, d, b, kInk(d), sweep ? kInk(kUnsungPart(d)) : 0, sweep ? d.x + d.lit : kKLitAll);
+        const bool sweep = d.lit != kKLitAll;
+        kBlitArt(buf, top, d, b, kInk(d), sweep ? kInk(kUnsungPart(d)) : 0,
+                 sweep ? d.x * kKSub + d.lit : static_cast<int32_t>(0x3FFFFFFF));
       }
       for (int f = 0; f < kKFonts; ++f) {
         for (int i = 0; i < n; ++i) {
@@ -2697,17 +2708,7 @@ class NowPlayingUI {
           memcpy(tmp, b.text + w.start, w.len);
           tmp[w.len] = '\0';
           lyLoadFontPtr(kFont(f));
-          if (d.lit < d.w && kClip(lyBand_, d.x + d.lit, 0, W_, lyBandH_, 0)) {  // the sweep: two halves
-            lyBand_.setTextColor(kInk(kUnsungPart(d)));
-            lyBand_.drawString(tmp, d.x, d.y - top);
-            kUnclip(lyBand_, 0);
-            if (d.lit > 0 && kClip(lyBand_, 0, 0, d.x + d.lit, lyBandH_, 0)) {
-              lyBand_.setTextColor(c);
-              lyBand_.drawString(tmp, d.x, d.y - top);
-              kUnclip(lyBand_, 0);
-            }
-            continue;
-          }
+          if (d.lit != kKLitAll && kSweepFont(tmp, d, top, c)) continue;
           lyBand_.setTextColor(c);
           lyBand_.drawString(tmp, d.x, d.y - top);
         }
@@ -2717,10 +2718,50 @@ class NowPlayingUI {
     tft_.endWrite();
   }
 
+  // 0..256 -> 0..256 along a smoothstep (soft at both ends of the light's edge).
+  static int kSmooth256(int t) {
+    t = t < 0 ? 0 : (t > 256 ? 256 : t);
+    return t * t * (768 - 2 * t) >> 16;
+  }
+  static uint16_t kMix565(uint16_t a, uint16_t b, int t) {  // t 0 (a) .. 256 (b)
+    const int r = (a >> 11) + (((b >> 11) - (a >> 11)) * t >> 8);
+    const int g = ((a >> 5) & 63) + ((((b >> 5) & 63) - ((a >> 5) & 63)) * t >> 8);
+    const int bl = (a & 31) + (((b & 31) - (a & 31)) * t >> 8);
+    return static_cast<uint16_t>(r << 11 | g << 5 | bl);
+  }
+  // A word in our own font being swept: drawn lit left of the soft edge, unsung right of the
+  // light's front, and in between in strips of kKStripPx with the colour graded across (each
+  // strip clipped). false: this sprite can't clip (the word is drawn plainly).
+  static constexpr int kKStripPx = 3;
+  bool kSweepFont(const char* text, const KDraw& d, int top, uint16_t lit) {
+    const uint16_t dim = kInk(kUnsungPart(d));
+    const int32_t edge = d.x * kKSub + d.lit, soft = kKSoftPx * kKSub;
+    const int xa = static_cast<int>((edge - soft) >> 4), xb = static_cast<int>((edge + kKSub - 1) >> 4);
+    const int left = d.x, right = d.x + d.w;
+    auto part = [&](int x0, int x1, uint16_t col) {
+      if (x0 < left) x0 = left;
+      if (x1 > right) x1 = right;
+      if (x1 <= x0) return true;
+      if (!kClip(lyBand_, x0, 0, x1 - x0, lyBandH_, 0)) return false;
+      lyBand_.setTextColor(col);
+      lyBand_.drawString(text, d.x, d.y - top);
+      kUnclip(lyBand_, 0);
+      return true;
+    };
+    if (!part(left, xa, lit)) return false;
+    for (int x = xa; x < xb; x += kKStripPx) {
+      const int x1 = x + kKStripPx < xb ? x + kKStripPx : xb;
+      const int32_t mid = (x + x1) * kKSub / 2;
+      part(x, x1, kMix565(lit, dim, kSmooth256(static_cast<int>((mid - (edge - soft)) * 256 / soft))));
+    }
+    return part(xb, right, dim);
+  }
+
   // One word's picture (alpha, b.bpp bits), scaled to d.w x d.h, in colour c over strip rows
   // [top, top + lyBandH_) of buf (byte-swapped RGB565, as the sprite keeps it). The karaoke sweep:
-  // columns from split on in colour c2, with a soft edge kKFeather wide.
-  void kBlitArt(uint16_t* buf, int top, const KDraw& d, const KBlock& b, uint16_t c, uint16_t c2, int split) const {
+  // left of `edge` (screen x in 1/kKSub pixels) minus kKSoftPx in colour c, fading smoothly to
+  // colour c2 at the edge and beyond.
+  void kBlitArt(uint16_t* buf, int top, const KDraw& d, const KBlock& b, uint16_t c, uint16_t c2, int32_t edge) const {
     const KWord& w = b.w[d.word];
     const int sw = w.w, sh = w.h, bpp = b.bpp;
     if (sw <= 0 || sh <= 0 || d.w <= 0 || d.h <= 0) return;
@@ -2728,7 +2769,7 @@ class NowPlayingUI {
     const int stride = (sw * bpp + 7) / 8, maxA = (1 << bpp) - 1;
     const int c1r = c >> 11, c1g = (c >> 5) & 63, c1b = c & 31;
     const int c2r = c2 >> 11, c2g = (c2 >> 5) & 63, c2b = c2 & 31;
-    const int edge0 = split - kKFeather / 2;
+    const int32_t soft = kKSoftPx * kKSub, edge0 = edge - soft;
     const int y0 = d.y > top ? d.y : top;
     const int y1 = d.y + d.h < top + lyBandH_ ? d.y + d.h : top + lyBandH_;
     const int x0 = d.x > 0 ? d.x : 0;
@@ -2742,8 +2783,9 @@ class NowPlayingUI {
         if (v == 0) continue;
         const int a = v * 256 / maxA;
         int cr = c1r, cg = c1g, cb = c1b;
-        if (x >= edge0) {
-          const int t = x - edge0 >= kKFeather ? 256 : (x - edge0 + 1) * 256 / (kKFeather + 1);
+        const int32_t xc = x * kKSub + kKSub / 2;  // the pixel's centre
+        if (xc > edge0) {
+          const int t = xc >= edge ? 256 : kSmooth256(static_cast<int>((xc - edge0) * 256 / soft));
           cr = c1r + ((c2r - c1r) * t >> 8);
           cg = c1g + ((c2g - c1g) * t >> 8);
           cb = c1b + ((c2b - c1b) * t >> 8);
@@ -2796,9 +2838,10 @@ class NowPlayingUI {
       kLayout(kCur_, target);
       kChangeAt_ = now;
     }
-    if (!kFull_ && now - kLastFrame_ < kKFrameMs) return;
+    if (!kFull_ && now - kLastFrame_ < (kMoving_ ? kKSweepFrameMs : kKFrameMs)) return;
     kLastFrame_ = now;
     KDraw scene[kKMaxDraw];
+    kMoving_ = false;  // (kScene sets it while the light moves: faster frames then)
     const int n = kScene(now, pos, scene);
     // dirty rows: everything that moved / changed / appeared / disappeared
     int y0 = H_, y1 = 0;
@@ -3054,6 +3097,7 @@ class NowPlayingUI {
   KDraw kPrev_[kKMaxDraw] = {};
   int kPrevN_ = 0;
   uint32_t kChangeAt_ = 0, kLastFrame_ = 0;
+  bool kMoving_ = false;  // 1.6.4: the last scene had a word being swept or dimming
   uint32_t kArtVersion_ = 0;  // lineArtVersion() last looked at (v1.6)
   bool kOldActive_ = false, kFull_ = true, kRelayout_ = false;
   int kFh_[kKFonts] = {59, 44, 36, 26};

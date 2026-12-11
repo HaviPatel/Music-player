@@ -54,6 +54,12 @@ redrawn, so the panel link stays light. Checked in the PC preview (`render_c3.sh
 variant `art-sweep`, which fails if the left of a half-sung word isn't lit and its right is); not
 yet on the board.
 
+1.6.4 (Havi: "works perfectly but not smooth", no bounce wanted): the sung-word lift and the entry
+overshoot are gone; the light's edge fades over 14 px with a smoothstep and moves in 1/16 px steps
+(it runs from fully unsung to fully lit, so nothing jumps at either end); font words grade the edge
+in 3 px clipped strips; a sung word eases from full to 200 brightness over 300 ms once the next word
+starts; frames come every 16 ms (was 30) while the light moves. No new memory.
+
 ## Later, if timing feels early or late
 Bluetooth headphones play sound ~0.2 s after the phone reports it. If the words lead the voice, a
 "Lyrics timing" slider in the app can shift line start times when lyrics are sent (one resend on a
