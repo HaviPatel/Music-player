@@ -42,6 +42,11 @@ internal object ModeWidgetMath {
 
     const val SLOTS = 3
 
+    /** v1.9 two-mode displays (INFO features2 bit3): only Album and Picture, in two halves. */
+    val TWO_ORDER: List<DisplayMode> = listOf(DisplayMode.NOW_PLAYING, DisplayMode.PICTURE)
+
+    fun orderFor(twoModes: Boolean): List<DisplayMode> = if (twoModes) TWO_ORDER else ORDER
+
     /** The render's widget: 180 × 84 dp, two icons wide on a Pixel medium grid. */
     const val DESIGN_WIDTH_DP = 180f
     const val DESIGN_HEIGHT_DP = 84f
@@ -77,9 +82,9 @@ internal object ModeWidgetMath {
     /** Close enough to call it landed: the last frames are sub-pixel wiggles. */
     const val LANDED = 0.03f
 
-    fun slotOf(mode: DisplayMode): Int = ORDER.indexOf(mode).coerceAtLeast(0)
+    fun slotOf(mode: DisplayMode, order: List<DisplayMode> = ORDER): Int = order.indexOf(mode).coerceAtLeast(0)
 
-    fun modeAt(slot: Int): DisplayMode = ORDER[slot.coerceIn(0, SLOTS - 1)]
+    fun modeAt(slot: Int, order: List<DisplayMode> = ORDER): DisplayMode = order[slot.coerceIn(0, order.size - 1)]
 
     /**
      * The bitmap's size for a widget cell of [cell]: the full width, and the render's height
@@ -91,12 +96,12 @@ internal object ModeWidgetMath {
         return SizeDp(width, height)
     }
 
-    fun geometry(size: SizeDp): ModeGeometry {
+    fun geometry(size: SizeDp, slots: Int = SLOTS): ModeGeometry {
         val panel = BoxDp(EDGE_SIDE_DP, EDGE_TOP_DP, size.width - EDGE_SIDE_DP, size.height - EDGE_BOTTOM_DP)
         // A short widget squeezes the padding a little rather than the icons.
         val padding = min(PANEL_PADDING_DP, max(4f, (panel.height - 52f) / 2f))
         val track = BoxDp(panel.left + padding, panel.top + padding, panel.right - padding, panel.bottom - padding)
-        val slot = track.width / SLOTS
+        val slot = track.width / slots
         val lensWidth = max(8f, slot - 2 * LENS_GAP_DP)
         val lensHeight = max(8f, track.height - 2 * LENS_GAP_DP)
         return ModeGeometry(

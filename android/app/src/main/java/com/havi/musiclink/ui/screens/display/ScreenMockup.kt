@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -215,6 +218,7 @@ private fun ScreenContent(
 ) {
     when {
         face.mode == DisplayMode.EYES -> EyesFace(landscape = face.landscape)
+        face.mode == DisplayMode.PICTURE -> PictureFace()
         face.mode == DisplayMode.LYRICS -> Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
             LyricLines(lines = if (face.landscape) 5 else 7, modifier = Modifier.fillMaxWidth())
         }
@@ -428,4 +432,21 @@ private fun panelMatrix(contrast: Float, blackLevel: Float, saturation: Float): 
     liftMatrix.timesAssign(contrastMatrix)
     liftMatrix.timesAssign(saturationMatrix)
     return liftMatrix
+}
+
+/** Picture mode: a small pixel scene (dusk sky in bands, a sun, dark hills), like song art. */
+@Composable
+private fun PictureFace() {
+    Canvas(Modifier.fillMaxSize()) {
+        val bands = listOf(0xFF2A2350, 0xFF4A2F63, 0xFF7A3E6A, 0xFFB5566A, 0xFFE07A5F).map { Color(it) }
+        val bandH = size.height * 0.7f / bands.size
+        bands.forEachIndexed { i, c -> drawRect(c, topLeft = Offset(0f, i * bandH), size = Size(size.width, bandH + 1f)) }
+        drawCircle(Color(0xFFFFD27A), radius = size.minDimension * 0.11f, center = Offset(size.width * 0.66f, size.height * 0.5f))
+        drawRect(Color(0xFF1E1730), topLeft = Offset(0f, size.height * 0.7f), size = Size(size.width, size.height * 0.3f))
+        val step = size.width / 12f
+        for (k in 0 until 12) {
+            val h = size.height * (0.04f + 0.03f * ((k * 7) % 4))
+            drawRect(Color(0xFF2C2140), topLeft = Offset(k * step, size.height * 0.7f - h), size = Size(step + 1f, h))
+        }
+    }
 }

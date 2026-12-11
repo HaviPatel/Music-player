@@ -235,6 +235,7 @@ internal class LinkEngine(
         class Install(val install: ShowInstall) : ShowCommand
         class Delete(val showId: String) : ShowCommand
         class Screensaver(val showId: String, val delaySec: Int) : ShowCommand
+        class Picture(val showId: String) : ShowCommand
     }
 
     private val showCommands = Channel<ShowCommand>(Channel.UNLIMITED)
@@ -264,6 +265,11 @@ internal class LinkEngine(
     /** SET_SCREENSAVER ([showId] "" = none, [delaySec] 0 = keep). The display answers with SHOWS. */
     fun setScreensaver(showId: String, delaySec: Int = 0) {
         showCommands.trySend(ShowCommand.Screensaver(showId, delaySec))
+    }
+
+    /** v1.9 SET_PICTURE ([showId] "" = none): what Picture mode shows. The display answers with SHOWS. */
+    fun setPicture(showId: String) {
+        showCommands.trySend(ShowCommand.Picture(showId))
     }
 
     /** Runs the protocol on a freshly set-up link until it goes down; returns the reason. */
@@ -765,6 +771,11 @@ internal class LinkEngine(
                     is ShowCommand.Screensaver -> if (info.supportsShows) {
                         log.i(TAG, "Screensaver: ${command.showId.ifEmpty { "none" }}")
                         scheduler.queueShowControl(ShowFrames.setScreensaver(command.showId, command.delaySec))
+                        wake()
+                    }
+                    is ShowCommand.Picture -> if (info.canShowPictures) {
+                        log.i(TAG, "Picture: ${command.showId.ifEmpty { "none" }}")
+                        scheduler.queueShowControl(ShowFrames.setPicture(command.showId))
                         wake()
                     }
                 }

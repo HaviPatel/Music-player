@@ -1,5 +1,8 @@
 package com.havi.musiclink.ui.screens.display
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -75,6 +78,11 @@ fun DisplayScreen(
     val nowPlaying by musicLink.nowPlaying.collectAsStateWithLifecycle()
     val settings by musicLink.settings.collectAsStateWithLifecycle()
     val memory by musicLink.displayMemory.collectAsStateWithLifecycle()
+    val pictures by musicLink.pictures.collectAsStateWithLifecycle()
+    val shows by musicLink.deviceShows.collectAsStateWithLifecycle()
+    val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) musicLink.addPicture(uri)
+    }
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
 
@@ -138,12 +146,16 @@ fun DisplayScreen(
                         connected?.info?.supportsLyrics == true ->
                         stringResource(R.string.display_mode_footer_now_playing_auto)
                     shown.mode == DisplayMode.EYES -> stringResource(R.string.display_mode_footer_eyes)
+                    shown.mode == DisplayMode.PICTURE -> stringResource(R.string.display_mode_footer_picture)
+                    connected?.info?.twoModes == true -> stringResource(R.string.display_mode_footer_two_modes)
                     else -> stringResource(R.string.display_mode_footer_now_playing)
                 },
             ) {
-                // Eyes only for firmware that has them (INFO bit 6), or when the device already shows them.
-                val eyesOffered = connected?.info?.supportsEyes == true || shown.mode == DisplayMode.EYES
-                val modes = DisplayMode.entries.filter { it != DisplayMode.EYES || eyesOffered }
+                // What the device offers (Eyes and Picture only where it has them, v1.9 two-mode
+                // displays only Now Playing and Picture), plus whatever it shows now.
+                val offered = connected?.info?.displayModes
+                    ?: listOf(DisplayMode.NOW_PLAYING, DisplayMode.LYRICS)
+                val modes = DisplayMode.entries.filter { it in offered || it == shown.mode }
                 Box(
                     Modifier
                         .layoutId(SeparatorInset(16.dp))
@@ -157,6 +169,7 @@ fun DisplayScreen(
                                     DisplayMode.NOW_PLAYING -> R.string.display_mode_now_playing
                                     DisplayMode.LYRICS -> R.string.display_mode_lyrics
                                     DisplayMode.EYES -> R.string.display_mode_eyes
+                                    DisplayMode.PICTURE -> R.string.display_mode_picture
                                 },
                             )
                         },
@@ -168,6 +181,19 @@ fun DisplayScreen(
                         reselect = true,
                     )
                 }
+            }
+        }
+        if (connected?.info?.canShowPictures == true && shown.mode == DisplayMode.PICTURE) {
+            item(key = "pictures") {
+                PictureSection(
+                    state = pictures,
+                    shows = shows,
+                    enabled = enabled,
+                    onAdd = { pickPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onChoose = musicLink::choosePicture,
+                    onDelete = musicLink::deleteShow,
+                    onSongArt = musicLink::setSongArt,
+                )
             }
         }
         item(key = "orientation") {

@@ -31,6 +31,8 @@ internal data class ModeContent(
     val connected: Boolean,
     /** The connected display has the Eyes screen (or we don't know yet: assume it does). */
     val eyesAvailable: Boolean,
+    /** The buttons left to right: three, or Album and Picture on a two-mode display. */
+    val order: List<DisplayMode> = ModeWidgetMath.ORDER,
 )
 
 /**
@@ -139,7 +141,7 @@ internal class ModeWidgetRenderer(private val context: Context) {
         val unit = context.resources.displayMetrics.density * scale
         val w = px(size.width, unit)
         val h = px(size.height, unit)
-        val g = ModeWidgetMath.geometry(size)
+        val g = ModeWidgetMath.geometry(size, content.order.size)
         val inactive = rowCache.getOrPut(RowKey(w, h, light, false, content)) { drawRow(g, w, h, unit, light, active = false, content) }
         val active = rowCache.getOrPut(RowKey(w, h, light, true, content)) { drawRow(g, w, h, unit, light, active = true, content) }
 
@@ -199,7 +201,7 @@ internal class ModeWidgetRenderer(private val context: Context) {
         val labelTop = top + iconPx + ModeWidgetMath.ICON_GAP_DP * unit
         val baseline = labelTop + (lineHeight - (metrics.descent - metrics.ascent)) / 2f - metrics.ascent
 
-        for ((slot, mode) in ModeWidgetMath.ORDER.withIndex()) {
+        for ((slot, mode) in content.order.withIndex()) {
             var colour = when {
                 active -> ACCENT
                 light -> Color.argb(alpha(0.58f), 30, 20, 50)
@@ -414,12 +416,14 @@ internal class ModeWidgetRenderer(private val context: Context) {
             DisplayMode.LYRICS -> R.drawable.ic_widget_mode_lyrics
             DisplayMode.EYES -> R.drawable.ic_widget_mode_eyes
             DisplayMode.NOW_PLAYING -> R.drawable.ic_widget_mode_album
+            DisplayMode.PICTURE -> R.drawable.ic_widget_mode_picture
         }
 
         fun labelFor(mode: DisplayMode): Int = when (mode) {
             DisplayMode.LYRICS -> R.string.widget_mode_lyrics
             DisplayMode.EYES -> R.string.widget_mode_eyes
             DisplayMode.NOW_PLAYING -> R.string.widget_mode_album
+            DisplayMode.PICTURE -> R.string.widget_mode_picture
         }
 
         /** Signed distance to the lens map's rounded rectangle (negative inside). */

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mode widget: Picture (a framed picture with hills and a sun), in the style of the others. Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M6.5,4.2h11a2.8,2.8 0,0 1,2.8 2.8v10a2.8,2.8 0,0 1,-2.8 2.8h-11a2.8,2.8 0,0 1,-2.8 -2.8v-10a2.8,2.8 0,0 1,2.8 -2.8z"
+        android:strokeWidth="1.8"
+        android:strokeColor="@android:color/white" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M4.6,17.2l4.6,-5.2l3.2,3.4l2.4,-2.4l4.6,4.6v0.4h-14.8z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:fillAlpha="0.6"
+        android:pathData="M14.4,8.6a1.7,1.7 0,1 0,3.4 0a1.7,1.7 0,1 0,-3.4 0z" />
+</vector>

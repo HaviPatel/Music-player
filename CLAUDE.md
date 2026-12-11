@@ -306,6 +306,13 @@ while dark, then brings it up (240 ms, ease-out), shaped by perceived lightness 
 Not while Eyes run, a show plays, idle or test pattern; no backlight pin = old behaviour. +1.3 KB flash,
 16 B RAM on the C3. Not tried on the board yet.
 
+**Picture mode (branch `claude/picture-mode`, Dec 11, not pushed):** Havi wants the display to be
+Album or Picture, nothing else, with his photos and GIFs in high quality, plus pixel song art the phone
+draws per song section from an AI scene plan (themes only, never the words). Protocol v1.9 (PROTOCOL §17),
+notes in `docs/PICTURE-MODE.md`. The C3 sketch calls `enablePictures(true)` (TWO_MODES: Lyrics and Eyes
+off). Pictures are `pic-` shows sharing the 8 places with Library shows; song art uses `pic-art-a`/`-b`.
+Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). Use made-up lines in tests.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

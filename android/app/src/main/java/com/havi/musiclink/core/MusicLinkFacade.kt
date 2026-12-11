@@ -18,6 +18,7 @@ import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaCommand
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PermissionStatus
+import com.havi.musiclink.core.model.PictureState
 import com.havi.musiclink.core.model.ScanState
 import kotlinx.coroutines.flow.StateFlow
 
@@ -147,6 +148,18 @@ interface MusicLinkFacade {
 
     /** Makes [showId] the display's screensaver ("" = none); [delaySec] 0 keeps its delay. */
     fun setScreensaver(showId: String, delaySec: Int = 0)
+
+    /** v1.9 picture mode: adding photos and GIFs, and song art (docs/PICTURE-MODE.md). */
+    val pictures: StateFlow<PictureState>
+
+    /** Makes a photo or GIF ([uri] from the system picker) fit the screen and sends it to the display. */
+    fun addPicture(uri: android.net.Uri)
+
+    /** Shows picture [id] in Picture mode (turns song art off). */
+    fun choosePicture(id: String)
+
+    /** Song art: the phone draws a pixel scene for each part of the song while Picture mode shows. */
+    fun setSongArt(on: Boolean)
 
     /** Looks for a newer build of this app on GitHub. */
     fun checkAppUpdate()

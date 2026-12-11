@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -43,6 +44,8 @@ import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.DisplaySettings
 import com.havi.musiclink.core.model.InstallState
+import com.havi.musiclink.core.model.PictureState
+import com.havi.musiclink.core.pictures.PictureManager
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
 import com.havi.musiclink.core.model.LogEntry
@@ -143,6 +146,19 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         linkChoice = { linkChoice },
     )
     private val appUpdater = AppUpdater(app, mainScope, log)
+    private val pictureManager = PictureManager(
+        app = app,
+        scope = mainScope,
+        log = log,
+        engine = engine,
+        connection = connectionManager.state,
+        nowPlaying = media.nowPlaying,
+        lyrics = lyricsService.current,
+        tempo = tempoService.current,
+        aiKey = aiKeys.key,
+        aiFree = { settingsStore.settings.value.aiFree },
+        libraryBusy = { libraryManager.install.value is InstallState.Running },
+    )
 
     override val nowPlaying: StateFlow<NowPlaying?> = media.nowPlaying
     override val connection: StateFlow<ConnectionState> = connectionManager.state
@@ -217,7 +233,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             // lyrics again show them, while the user's last pick was Lyrics.
             combine(settingsStore.settings, media.nowPlaying, lyricsService.current, engine.display, connection) {
                     s, np, found, shown, state ->
-                val lyricsDisplay = (state as? ConnectionState.Connected)?.info?.supportsLyrics == true
+                // (v1.9 two-mode displays offer no Lyrics mode to switch to.)
+                val info = (state as? ConnectionState.Connected)?.info
+                val lyricsDisplay = info?.supportsLyrics == true && !info.twoModes
                 if (!lyricsDisplay || shown == null) {
                     null
                 } else {
@@ -352,6 +370,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun deleteShow(showId: String) = engine.deleteShow(showId)
 
     override fun setScreensaver(showId: String, delaySec: Int) = engine.setScreensaver(showId, delaySec)
+
+    override val pictures: StateFlow<PictureState> = pictureManager.state
+
+    override fun addPicture(uri: Uri) = pictureManager.addPicture(uri)
+
+    override fun choosePicture(id: String) = pictureManager.choosePicture(id)
+
+    override fun setSongArt(on: Boolean) = pictureManager.setSongArt(on)
 
     override fun checkAppUpdate() = appUpdater.check()
 

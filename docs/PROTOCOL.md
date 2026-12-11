@@ -626,3 +626,42 @@ it (Display ▸ Display Memory) and a shrinking heap is easy to spot. (§15 is s
 * Older phones ignore the unknown frame type (§3); older devices never send it.
 
 Golden vector: `memory`.
+
+## 17. Picture mode (v1.9, backward compatible)
+
+`protocolVersion` stays **1**. A fourth display mode shows a picture or GIF from the phone, full
+screen, or the phone's pixel song art. Pictures are ordinary shows (§11) whose id starts with
+`pic-`, so they use the same install, storage and delete frames.
+
+| Type | Direction | Name | Payload |
+|---|---|---|---|
+| `0x75` | phone → ESP32 | **SET_PICTURE** | `id str` (≤31 bytes, `""` = none) |
+
+* `DISPLAY_STATE` / `SET_DISPLAY` `mode` **3** = PICTURE. A device without picture mode treats 3 as 0.
+* `INFO.features2` bit2 **PICTURES**: the device has mode 3, `SET_PICTURE`, and the trailing picture
+  field in `SHOWS`. bit3 **TWO_MODES**: the device offers only modes 0 (Album) and 3 (Picture); it
+  turns `SET_DISPLAY` mode 1 or 2 into 0, and the app shows just those two (Display tab and widget).
+* `SET_PICTURE` picks which stored picture mode 3 shows. An id that isn't stored is refused. The
+  device answers with `SHOWS` either way, so the phone sees what it holds.
+* `SHOWS` (§11.2) gets one more `str` after the list on devices with bit2: the picture's id (`""` = none).
+  Older phones stop reading after the list.
+* The first `pic-` show installed becomes the picture (never the screensaver). Deleting the picture
+  sets it to none. The device keeps the id in a 40-byte extension after the show directory
+  (`"MLSP"`, id 32, CRC-32), so it survives a restart.
+* `SHOW_BEGIN.flags` bit1 **PIXELS**: pixel art. The device scales the frames up by whole steps (up
+  to 8x) with no smoothing, so a 120×160 picture fills a 240×320 screen sharply.
+* In mode 3 the device plays the picture (looping when flag bit0 is set) and fades through dark when
+  the picture changes. With no picture it shows a short note.
+
+### 17.1 What the phone sends
+
+* **Photos and GIFs**: one JPEG frame per picture (4:4:4, made at the screen's exact size, cropped to
+  fill), or the GIF's frames held at least 100 ms each. The show must fit the device's free space
+  (≤1 MB): the phone lowers quality first, then the frame rate, then the length, and says which.
+* **Song art** uses two fixed ids, `pic-art-a` and `pic-art-b`. While one shows, the phone sends the
+  next scene into the other, then `SET_PICTURE` switches at the start of the next part of the song.
+  Each scene is 8 frames of pixel art at half the screen size, 250 ms apart, flags `LOOP|PIXELS`
+  (about 15 to 70 KB). Sends wait for the song to settle after a change (§10 pacing) and never run
+  while a Library install or a photo send is going.
+
+Pictures and song art share the 8 show places and ~1.4 MB with Library shows.

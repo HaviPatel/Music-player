@@ -195,3 +195,36 @@ enum class InstallAction {
         }
     }
 }
+
+/** v1.9: picture mode on the phone's side (adding photos and GIFs, and song art). */
+data class PictureState(
+    /** Song art: the phone draws a pixel scene for each part of the song (instead of your pictures). */
+    val songArt: Boolean = false,
+    /** A photo or GIF being made or sent; null when idle. */
+    val adding: PictureAdding? = null,
+    /** What the last add came to, until the next one; null if nothing to say. */
+    val lastAdd: PictureAddResult? = null,
+    /** Song art for the current song: its parts and which one shows; null when off or not playing. */
+    val songArtNow: SongArtNow? = null,
+)
+
+data class PictureAdding(val name: String, val sending: Boolean, val progress: Float)
+
+sealed interface PictureAddResult {
+    /** Sent. The flags say what had to give to fit (all false: as it was). */
+    data class Added(val id: String, val qualityLowered: Boolean, val slowed: Boolean, val shortened: Boolean) : PictureAddResult
+
+    data object TooBig : PictureAddResult
+    data object CantRead : PictureAddResult
+    data object NoRoom : PictureAddResult
+    data object NotConnected : PictureAddResult
+
+    /** The connected display has no picture mode (or its screen size is unknown). */
+    data object NotSupported : PictureAddResult
+
+    /** The display said no (its status code, PROTOCOL §11). */
+    data class Refused(val code: Int) : PictureAddResult
+}
+
+/** [parts] scenes for this song, [showing] the one on screen (-1 before the first arrives). */
+data class SongArtNow(val trackId: Long, val parts: Int, val showing: Int, val fromAi: Boolean)

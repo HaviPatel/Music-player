@@ -61,7 +61,7 @@ internal class ModeWidgetController private constructor(
 
     /** Where the lens is now; only the render coroutine moves it. */
     @Volatile
-    private var lens = LensState(ModeWidgetMath.slotOf(savedMode()).toFloat())
+    private var lens = LensState(ModeWidgetMath.slotOf(savedMode(), ModeWidgetMath.orderFor(savedTwoModes())).toFloat())
 
     @Volatile
     private var hasAny = false
@@ -85,6 +85,7 @@ internal class ModeWidgetController private constructor(
             musicLink.display.collectLatest { display ->
                 if (display == null) return@collectLatest
                 savedModeIs(display.mode)
+                (musicLink.connection.value as? ConnectionState.Connected)?.info?.let { savedTwoModesIs(it.twoModes) }
                 val (mode, until) = pendingTap ?: return@collectLatest
                 pendingTap = null
                 if (SystemClock.elapsedRealtime() <= until) switchTo(mode)
@@ -107,12 +108,14 @@ internal class ModeWidgetController private constructor(
     private fun shownFor(display: DisplaySettings?, connection: ConnectionState): Shown {
         val info = (connection as? ConnectionState.Connected)?.info
         val mode = display?.mode ?: savedMode()
+        val order = ModeWidgetMath.orderFor(info?.twoModes ?: savedTwoModes())
         return Shown(
             mode = mode,
             content = ModeContent(
                 connected = display != null,
                 // Unknown (not connected) counts as available, so the icon isn't dimmed for nothing.
                 eyesAvailable = info == null || info.supportsEyes || mode == DisplayMode.EYES,
+                order = order,
             ),
         )
     }
@@ -120,7 +123,7 @@ internal class ModeWidgetController private constructor(
     /** Slides the lens to [shown]'s mode if it isn't there yet, then draws it settled. */
     private suspend fun show(shown: Shown) {
         val ids = widgetIds()
-        val target = ModeWidgetMath.slotOf(shown.mode)
+        val target = ModeWidgetMath.slotOf(shown.mode, shown.content.order)
         if (ids.isNotEmpty() && shown.content.connected && !ModeWidgetMath.landed(lens, target.toFloat())) {
             for (frame in ModeWidgetMath.slide(lens, target)) {
                 val began = SystemClock.elapsedRealtime()
@@ -146,7 +149,7 @@ internal class ModeWidgetController private constructor(
         for (id in ids) {
             try {
                 val size = ModeWidgetMath.bitmapSizeDp(cellSize(manager.getAppWidgetOptions(id)))
-                val views = RemoteViews(app.packageName, R.layout.widget_mode)
+                val views = RemoteViews(app.packageName, layoutFor(content))
                 views.setImageViewBitmap(R.id.mode_content, renderer.content(size, light, content, frame, FRAME_SCALE))
                 manager.partiallyUpdateAppWidget(id, views)
             } catch (e: Exception) {
@@ -184,10 +187,10 @@ internal class ModeWidgetController private constructor(
 
     private fun build(options: Bundle?, shown: Shown, light: Boolean): RemoteViews {
         val size = ModeWidgetMath.bitmapSizeDp(cellSize(options))
-        val views = RemoteViews(app.packageName, R.layout.widget_mode)
+        val views = RemoteViews(app.packageName, layoutFor(shown.content))
         views.setImageViewBitmap(R.id.mode_panel, renderer.panel(size, light))
         views.setImageViewBitmap(R.id.mode_content, renderer.content(size, light, shown.content, lens))
-        for (mode in ModeWidgetMath.ORDER) {
+        for (mode in shown.content.order) {
             val viewId = buttonFor(mode)
             val name = app.getString(ModeWidgetRenderer.labelFor(mode))
             val usable = shown.content.connected && (mode != DisplayMode.EYES || shown.content.eyesAvailable)
@@ -205,6 +208,9 @@ internal class ModeWidgetController private constructor(
         return views
     }
 
+    private fun layoutFor(content: ModeContent): Int =
+        if (content.order.size == 2) R.layout.widget_mode_two else R.layout.widget_mode
+
     private fun cellSize(options: Bundle?): SizeDp {
         val portrait = app.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
         return WidgetMath.widgetSizeDp(
@@ -220,7 +226,7 @@ internal class ModeWidgetController private constructor(
     private fun switchIntent(mode: DisplayMode): PendingIntent =
         PendingIntent.getBroadcast(
             app,
-            REQUEST_MODE + ModeWidgetMath.slotOf(mode),
+            REQUEST_MODE + mode.wire,
             Intent(app, WidgetActionReceiver::class.java).setAction(actionFor(mode)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -264,10 +270,17 @@ internal class ModeWidgetController private constructor(
         if (prefs.getInt(KEY_MODE, -1) != mode.wire) prefs.edit().putInt(KEY_MODE, mode.wire).apply()
     }
 
+    private fun savedTwoModes(): Boolean = prefs.getBoolean(KEY_TWO_MODES, false)
+
+    private fun savedTwoModesIs(two: Boolean) {
+        if (prefs.getBoolean(KEY_TWO_MODES, !two) != two) prefs.edit().putBoolean(KEY_TWO_MODES, two).apply()
+    }
+
     companion object {
         private const val TAG = "MusicLinkWidget"
         private const val PREFS = "mode_widget"
         private const val KEY_MODE = "last_mode"
+        private const val KEY_TWO_MODES = "two_modes"
 
         /** ~30 frames a second on the home screen. */
         private const val FRAME_MS = 33L
@@ -282,6 +295,7 @@ internal class ModeWidgetController private constructor(
         const val ACTION_LYRICS = "com.havi.musiclink.widget.MODE_LYRICS"
         const val ACTION_EYES = "com.havi.musiclink.widget.MODE_EYES"
         const val ACTION_ALBUM = "com.havi.musiclink.widget.MODE_ALBUM"
+        const val ACTION_PICTURE = "com.havi.musiclink.widget.MODE_PICTURE"
 
         @Volatile
         private var instance: ModeWidgetController? = null
@@ -302,6 +316,7 @@ internal class ModeWidgetController private constructor(
                 ACTION_LYRICS -> DisplayMode.LYRICS
                 ACTION_EYES -> DisplayMode.EYES
                 ACTION_ALBUM -> DisplayMode.NOW_PLAYING
+                ACTION_PICTURE -> DisplayMode.PICTURE
                 else -> return false
             }
             instance?.onTap(mode) ?: musicLink.selectDisplayMode(mode)
@@ -312,12 +327,14 @@ internal class ModeWidgetController private constructor(
             DisplayMode.LYRICS -> ACTION_LYRICS
             DisplayMode.EYES -> ACTION_EYES
             DisplayMode.NOW_PLAYING -> ACTION_ALBUM
+            DisplayMode.PICTURE -> ACTION_PICTURE
         }
 
         fun buttonFor(mode: DisplayMode): Int = when (mode) {
             DisplayMode.LYRICS -> R.id.mode_lyrics
             DisplayMode.EYES -> R.id.mode_eyes
             DisplayMode.NOW_PLAYING -> R.id.mode_album
+            DisplayMode.PICTURE -> R.id.mode_picture
         }
     }
 }

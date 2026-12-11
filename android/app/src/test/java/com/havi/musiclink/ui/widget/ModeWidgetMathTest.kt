@@ -17,6 +17,18 @@ class ModeWidgetMathTest {
     }
 
     @Test
+    fun aTwoModeDisplayShowsAlbumThenPicture() {
+        val two = ModeWidgetMath.orderFor(twoModes = true)
+        assertEquals(listOf(DisplayMode.NOW_PLAYING, DisplayMode.PICTURE), two)
+        assertEquals(ModeWidgetMath.ORDER, ModeWidgetMath.orderFor(twoModes = false))
+        assertEquals(1, ModeWidgetMath.slotOf(DisplayMode.PICTURE, two))
+        for (slot in two.indices) assertEquals(slot, ModeWidgetMath.slotOf(ModeWidgetMath.modeAt(slot, two), two))
+        // Two buttons share the track: each slot is half of it.
+        val g = ModeWidgetMath.geometry(SizeDp(180f, 84f), two.size)
+        assertEquals(g.track.width / 2f, g.slot, 0.01f)
+    }
+
+    @Test
     fun aTallCellKeepsTheRendersProportions() {
         val size = ModeWidgetMath.bitmapSizeDp(SizeDp(180f, 120f))
         assertEquals(180f, size.width, 0.01f)
