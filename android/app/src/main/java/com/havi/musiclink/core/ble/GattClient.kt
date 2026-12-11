@@ -245,6 +245,12 @@ internal class GattClient(
 
         enableNotifications(g, txChar)
         rx = rxChar
+        // Settle on the normal connection speed: some phones keep the fast setting they used while
+        // connecting, and that takes air time from Bluetooth headphones until something changes it.
+        highThroughput = false
+        if (guard("requestConnectionPriority") { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED) } != true) {
+            log.d(TAG, "Connection priority request not accepted")
+        }
         return LinkSetup(info, mtu)
     }
 

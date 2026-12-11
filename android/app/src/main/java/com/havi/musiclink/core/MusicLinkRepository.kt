@@ -27,6 +27,7 @@ import com.havi.musiclink.core.lyrics.LyricsAi
 import com.havi.musiclink.core.lyrics.LyricsAiService
 import com.havi.musiclink.core.lyrics.LyricsService
 import com.havi.musiclink.core.media.APPLE_MUSIC_PACKAGE
+import com.havi.musiclink.core.media.AudioRoute
 import com.havi.musiclink.core.media.MediaSessionMonitor
 import com.havi.musiclink.core.media.PlayerNotificationTracker
 import com.havi.musiclink.core.model.AiLyricsFailure
@@ -100,6 +101,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
     private val eyesConnected = MutableStateFlow(false)
     private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
+    private val audioRoute = AudioRoute(app)
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -110,6 +112,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
         pacing = BulkPacing(), // (leaves the headphones room while music plays)
+        bluetoothAudio = { audioRoute.bluetooth },
+        musicActive = audioRoute::musicActive,
         onCommand = ::onDeviceCommand,
     )
     private val connectionManager = ConnectionManager(

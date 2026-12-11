@@ -223,6 +223,15 @@ and best version") for lyric feelings + romanization.
   per song. The user's key is on OpenRouter's free plan (~50 requests a day). openrouter.ai is
   allowed in the user's Default cloud environment. NVIDIA's own API path is untested.
 
+**Headphone stutter (Dec 11, app only):** `core/link/BulkPacing.kt` + `MusicWatch`. While music plays
+through Bluetooth (`core/media/AudioRoute`: A2DP / LE Audio / hearing aid output, plus
+`AudioManager.isMusicActive`), PLAYING *or BUFFERING*, and for 8 s after it stops: nothing bulky for
+2.5 s after a song change, bulky frames (cover, lyrics, drawn lines) in packets of at most 244 B
+(one LE data packet) with a pause after each (10 KB/s), and never CONNECTION_PRIORITY_HIGH. The
+1.2.102 version paced only PLAYING, so a song change that passed through BUFFERING went out at full
+speed on the fastest connection setting. GattClient asks for BALANCED once the link is set up.
+No Bluetooth audio output: full speed.
+
 **Display Mode widget (Dec 10, app only):** 2x1 home-screen widget with Lyrics, Eyes, Album
 (Album = now playing, mode 0), from the approved render `mode-widget/design-render.html` in the
 project files. `ui/widget/ModeWidget{Math,Renderer,Controller}.kt`, `res/layout/widget_mode.xml`.

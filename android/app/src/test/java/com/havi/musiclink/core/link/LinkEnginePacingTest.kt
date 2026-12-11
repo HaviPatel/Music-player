@@ -87,6 +87,7 @@ class LinkEnginePacingTest {
     private val nowPlaying = MutableStateFlow<NowPlaying?>(song("Morning Tide"))
     private val lyrics = MutableStateFlow<TrackLyrics?>(linesFor("Morning Tide"))
     private val pacing = BulkPacing(bytesPerSecond = 1_000, quietAfterTrackMs = 1_500)
+    private var bluetoothAudio = true
     private val engine = LinkEngine(
         log = CoreLog(),
         nowPlaying = nowPlaying,
@@ -94,11 +95,24 @@ class LinkEnginePacingTest {
         artEncoder = ArtEncoder(),
         lyrics = lyrics,
         pacing = pacing,
+        bluetoothAudio = { bluetoothAudio },
     ) { _, _ -> }
 
     private fun TestScope.start(transport: FakeTransport) {
         launch { engine.runSession(transport, LinkSetup(device, transport.mtu)) }
         runCurrent()
+    }
+
+    /** Plays one song with lyrics for 5 s, then changes to [next] with [status]; returns the frames sent at once. */
+    private fun TestScope.changeSong(transport: FakeTransport, frames: Frames, next: String, status: PlaybackStatus): List<Int> {
+        start(transport)
+        advanceTimeBy(5_000)
+        runCurrent()
+        frames.take()
+        nowPlaying.value = song(next, status)
+        lyrics.value = linesFor(next)
+        runCurrent()
+        return frames.take().types()
     }
 
     private fun TestScope.stop(transport: FakeTransport) {
@@ -163,6 +177,72 @@ class LinkEnginePacingTest {
         assertTrue(FrameType.TRACK in types)
         assertTrue(FrameType.LYRICS_LINES in types)
         stop(transport)
+    }
+
+    @Test
+    fun aSongThatIsStillLoadingCountsAsPlaying() = runTest {
+        // Streaming players report BUFFERING while the next song loads: that's the busiest moment
+        // for the headphones, so the quiet time and the pacing must apply (they didn't before).
+        val transport = FakeTransport()
+        val frames = Frames(transport)
+        val now = changeSong(transport, frames, "Harbour Wall", PlaybackStatus.BUFFERING)
+        assertTrue(FrameType.TRACK in now)
+        assertFalse(FrameType.LYRICS_BEGIN in now)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertTrue(FrameType.LYRICS_BEGIN in frames.take().types())
+        assertFalse(true in transport.highThroughput)
+        stop(transport)
+    }
+
+    @Test
+    fun aPauseBetweenSongsKeepsThePacingForAMoment() = runTest {
+        val transport = FakeTransport()
+        val frames = Frames(transport)
+        val now = changeSong(transport, frames, "Harbour Wall", PlaybackStatus.PAUSED)
+        assertFalse(FrameType.LYRICS_BEGIN in now) // just stopped: the headphones may still be streaming
+        nowPlaying.value = song("Harbour Wall", PlaybackStatus.PLAYING)
+        runCurrent()
+        stop(transport)
+    }
+
+    @Test
+    fun pacedFramesGoInSmallPacketsWithGaps() = runTest {
+        val transport = FakeTransport(mtu = 517)
+        start(transport)
+        advanceTimeBy(10_000)
+        runCurrent()
+        // every bulky packet fits one radio data packet, even though the MTU allows 514 bytes
+        assertTrue(transport.packets.isNotEmpty())
+        assertTrue(transport.packets.all { it.size <= pacing.maxPacketBytes })
+        stop(transport)
+    }
+
+    @Test
+    fun withoutBluetoothHeadphonesNothingWaits() = runTest {
+        bluetoothAudio = false
+        val transport = FakeTransport()
+        val frames = Frames(transport)
+        val now = changeSong(transport, frames, "Harbour Wall", PlaybackStatus.PLAYING)
+        assertTrue(FrameType.LYRICS_LINES in now)
+        stop(transport)
+    }
+
+    @Test
+    fun musicWatchLingersAfterAStop() {
+        val watch = MusicWatch(lingerMs = 8_000)
+        assertFalse(watch.active(0))
+        watch.onStatus(PlaybackStatus.PAUSED, 0)
+        assertFalse(watch.active(1)) // never played: no linger
+        watch.onStatus(PlaybackStatus.PLAYING, 100)
+        assertTrue(watch.active(1_000_000))
+        watch.onStatus(PlaybackStatus.BUFFERING, 200)
+        assertTrue(watch.active(1_000_000))
+        watch.onStatus(PlaybackStatus.STOPPED, 1_000)
+        assertTrue(watch.active(8_999))
+        assertFalse(watch.active(9_000))
+        watch.onStatus(PlaybackStatus.PAUSED, 9_500) // another non-playing state doesn't extend it
+        assertFalse(watch.active(9_600))
     }
 
     @Test

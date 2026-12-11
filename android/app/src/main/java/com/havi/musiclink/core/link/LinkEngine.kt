@@ -90,6 +90,10 @@ internal class LinkEngine(
     private val lineArtPainter: LineArtPainter? = null,
     /** How the bulky frames share the radio with headphones while music plays (null: as fast as the link goes). */
     private val pacing: BulkPacing? = null,
+    /** Whether the phone's sound goes to Bluetooth headphones or speakers right now ([pacing] only matters then). */
+    private val bluetoothAudio: () -> Boolean = { true },
+    /** The phone's own "music is playing" signal (AudioManager), on top of the player's state. */
+    private val musicActive: () -> Boolean = { false },
     /** Device COMMAND frames, already decoded; `arg` is the SEEK_TO position. Called on the link thread. */
     private val onCommand: (command: DeviceCommand, arg: Int) -> Unit,
 ) {
@@ -341,6 +345,9 @@ internal class LinkEngine(
         private var bulkHeld = false
         private var quietJob: Job? = null
 
+        /** [pacing]: has music been playing recently (it lingers a few seconds after a stop). */
+        private val musicWatch = MusicWatch(pacing?.lingerMs ?: 0L)
+
         /** §14: the phone draws the full-screen lyric lines for this device. */
         private val drawsLyrics = info.canDrawLyrics && info.supportsDisplaySettings && lineArtPainter != null
         private val lineArtChunk = LineArtFrames.dataChunk(setup.mtu)
@@ -444,6 +451,7 @@ internal class LinkEngine(
 
         private fun apply(np: NowPlaying?) {
             current = np
+            musicWatch.onStatus(np?.status, SystemClock.elapsedRealtime())
             if (np == null) {
                 if (!sessionCleared) {
                     sessionCleared = true
@@ -465,7 +473,8 @@ internal class LinkEngine(
             sessionCleared = false
             val trackId = TrackIds.of(np.title, np.artist, np.album)
             if (trackId != lastTrackId) {
-                if (lastTrackId != null && np.isPlaying) quietAfterTrackChange()
+                // (also when the new song is still loading, or the player passed through pause/stop)
+                if (lastTrackId != null && pacingNow() != null) quietAfterTrackChange()
                 // The previous track's artwork must not finish arriving under the new title.
                 dropArt()
                 dropLyrics() // the device clears its lyrics on a new TRACK (§9.3)
@@ -505,8 +514,15 @@ internal class LinkEngine(
             }
         }
 
-        /** Music playing while [pacing] is on: the bulky frames go slower and the link never asks for its fastest speed. */
-        private fun pacingNow(): BulkPacing? = pacing?.takeIf { current?.isPlaying == true }
+        /**
+         * Music playing (or loading, or stopped only seconds ago) through Bluetooth while [pacing] is
+         * on: the bulky frames go slower, in small packets, and the link never asks for its fastest speed.
+         */
+        private fun pacingNow(): BulkPacing? {
+            val p = pacing ?: return null
+            val audible = musicWatch.active(SystemClock.elapsedRealtime()) || musicActive()
+            return p.takeIf { audible && bluetoothAudio() }
+        }
 
         /** §13: the cover's colours, once per track (and again after a full sync), when it has artwork. */
         private fun updateColors(np: NowPlaying) {
@@ -983,16 +999,19 @@ internal class LinkEngine(
                     transport.setHighThroughput(paced == null)
                     inFlight?.takeIf { it.transfer === out.transfer }?.beganAt = SystemClock.elapsedRealtime()
                 }
-                for (packet in writer.packetize(out.frame, maxPacketSize)) {
+                // Paced: one radio data packet at a time with a pause after each, so the headphones
+                // never wait behind a burst (a whole frame back to back held the radio for ~4 ms+).
+                val packetSize = if (paced != null) minOf(maxPacketSize, paced.maxPacketBytes) else maxPacketSize
+                for (packet in writer.packetize(out.frame, packetSize)) {
                     transport.writePacket(packet)
                     unflushedBytes += packet.size
                     unflushedPackets++
+                    if (paced != null) delay(paced.pauseAfterMs(packet.size))
                 }
                 if (out.kind == LinkScheduler.Kind.ART_END) {
                     inFlight?.takeIf { it.transfer === out.transfer }?.endedAt = SystemClock.elapsedRealtime()
                 }
                 flushStats(force = false)
-                if (paced != null) delay(paced.pauseAfterMs(out.frame.size))
             }
         }
 
