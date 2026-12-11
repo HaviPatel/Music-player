@@ -658,13 +658,18 @@ internal class LinkEngine(
                 val text = lines[index]
                 if (text.isBlank()) continue
                 val slot = index % LineArtFrames.SLOTS
-                val key = "${lyrics.trackId}:$index:${LineArtFrames.textCrc(text)}:${w}x$h"
-                if (artSlots[slot] == key) continue
-                artSlots[slot] = key // (also when it can't be drawn: the device then draws it itself)
-                val drawn = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
                 // word by word: when each word is sung, from its syllables and the song's tempo (docs/WORD-TIMING.md)
                 val lineMs = WordTiming.slotMs(lineStarts(lyrics, lines.size), index, lyrics.synced, np.durationMs)
-                val art = WordTiming.retime(drawn, text, lineMs, tempoBpm(lyrics.trackId), lyrics.synced)
+                val bpm = tempoBpm(lyrics.trackId)
+                val picture = "${lyrics.trackId}:$index:${LineArtFrames.textCrc(text)}:${w}x$h"
+                // (the timing is part of the key, so a tempo that arrives late re-times the lines; but
+                // never the line on screen now: resending it mid-line would restart its words)
+                val key = "$picture:$lineMs:$bpm"
+                val held = artSlots[slot]
+                if (held == key || (index == at && held != null && held.startsWith("$picture:"))) continue
+                artSlots[slot] = key // (also when it can't be drawn: the device then draws it itself)
+                val drawn = lineArtPainter!!.paint(lyrics.trackId, index, text, w, h, info.lineArtBytes) ?: continue
+                val art = WordTiming.retime(drawn, text, lineMs, bpm, lyrics.synced)
                 scheduler.queueLineArt(LineArtFrames.frames(art, lineArtChunk))
                 wake()
             }
