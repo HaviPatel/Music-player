@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -630,6 +631,12 @@ internal class LinkEngine(
         private suspend fun drawLines() {
             while (true) {
                 delay(LINE_ART_CHECK_MS)
+                // Outside Lyrics (and with nothing left to tidy up) there's nothing to draw: sleep
+                // until the display shows lyrics again instead of waking 5 times a second.
+                if (artContext == null && _display.value?.mode != DisplayMode.LYRICS) {
+                    _display.first { it?.mode == DisplayMode.LYRICS }
+                    continue
+                }
                 try {
                     updateLines()
                 } catch (e: RuntimeException) {
