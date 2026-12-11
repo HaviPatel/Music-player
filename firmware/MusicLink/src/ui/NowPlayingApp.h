@@ -1040,7 +1040,9 @@ class NowPlayingApp {
   void applySettings(const Settings& next) {
     const Settings prev = settings_;
     settings_ = next;
-    if (next.backlight != prev.backlight && dip_ == Dip::None) writeBacklight(next.backlight);  // (a dip comes up to it)
+    // A new brightness glides there (updateBacklight, ~150 ms) so the phone's slider steps don't
+    // show; a dip comes up to it by itself. Only a dark or unset backlight jumps straight to it.
+    if (next.backlight != prev.backlight && dip_ == Dip::None && backlightNow_ <= 0) writeBacklight(next.backlight);
     const bool toneChanged = next.tone.contrast != prev.tone.contrast || next.tone.black != prev.tone.black ||
                              next.tone.gamma != prev.tone.gamma || next.tone.saturation != prev.tone.saturation;
     const bool viewChanged = next.rotation != prev.rotation || next.mode != prev.mode || next.flags != prev.flags;
