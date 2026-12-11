@@ -21,6 +21,7 @@
 #include "ui/EyesScreen.h"
 
 #ifdef RENDER_LGFX
+#include "ui/LgfxFonts.h"  // fonts loaded once, as on the C3
 using Screen = LGFX_Sprite;
 using NowPlayingTFTUI = NowPlayingUI<LGFX_Sprite, LGFX_Sprite>;
 #else

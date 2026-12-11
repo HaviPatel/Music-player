@@ -67,6 +67,7 @@ struct MusicLinkArtwork {
 // (x1000), rotation 0-3, mode (0 now playing, 1 lyrics), flags (musiclink::kDisplay* bits).
 using MusicLinkDisplaySettings = musiclink::DisplaySettings;
 using MusicLinkDisplayMode = musiclink::DisplayMode;
+using MusicLinkMemoryReport = musiclink::MemoryReport;  // v1.8 MEMORY (heap numbers for the phone)
 
 // v1.2 installs from the phone (PROTOCOL.md §10): Ready, NoUpdater, UpdaterTooOld, BadSecret.
 using MusicLinkUpdateStatus = musiclink::UpdateStatus;
@@ -264,6 +265,9 @@ class MusicLink {
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and
   // whenever this is called with a change (the device is the source of truth, §9.2).
   void reportDisplay(const MusicLinkDisplaySettings& inEffect);
+  // v1.8: the device's memory, sent as MEMORY (§16) after the phone's HELLO and on every call
+  // with a change (loop() sends it). Phones that don't know the frame ignore it.
+  void reportMemory(const MusicLinkMemoryReport& m);
   MusicLinkLyricsInfo lyricsInfo() const;
   // Line to highlight at a (live) position: last line with startMs <= positionMs, -1 before
   // the first line or for unsynced lyrics. Safe across seeks.

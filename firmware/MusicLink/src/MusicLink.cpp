@@ -268,6 +268,8 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   DisplaySettings rxDisplay;    // last SET_DISPLAY
   uint32_t rxDisplayVersion = 0;
   DisplaySettings reported;     // what reportDisplay() said is in effect
+  MemoryReport memReport;       // v1.8: what reportMemory() said last
+  bool memDirty = false, haveMem = false;
   bool haveReported = false;
   bool helloSeen = false;       // DISPLAY_STATE goes out after HELLO (§9.2)
   bool displayDirty = false;    // DISPLAY_STATE still to send
@@ -480,6 +482,12 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
         const size_t n = encodeDisplayState(f, sizeof f, reported);
         if (trySend(f, n, connGen.load()) == SendResult::Sent) displayDirty = false;
       }
+      // v1.8 MEMORY: same rules (after HELLO, kept while the stack is busy)
+      if (memDirty && helloSeen && haveMem) {
+        uint8_t f[kMemoryFrameSize];
+        const size_t n = encodeMemory(f, sizeof f, memReport);
+        if (trySend(f, n, connGen.load()) == SendResult::Sent) memDirty = false;
+      }
     }
     // v1.3: a SHOW_STATUS the BLE task could not send, then SHOWS (always after the status)
     if (shows != nullptr) {
@@ -658,6 +666,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     helloSeen = true;
     displayDirty = true;  // loop() sends DISPLAY_STATE (if the sketch reported settings)
     showsDirty = shows != nullptr;  // and SHOWS (§11.1)
+    memDirty = haveMem;             // and MEMORY (§16)
   }
 
   void onTrack(const TrackInfo& t) override {
@@ -1287,6 +1296,15 @@ void MusicLink::reportDisplay(const MusicLinkDisplaySettings& inEffect) {
   impl_->reported = inEffect;
   impl_->haveReported = true;
   impl_->displayDirty = true;  // loop() sends it (once the phone said HELLO)
+}
+
+void MusicLink::reportMemory(const MusicLinkMemoryReport& m) {
+  if (impl_ == nullptr) return;
+  Lock l(impl_->stateMutex);
+  if (impl_->haveMem && impl_->memReport == m) return;
+  impl_->memReport = m;
+  impl_->haveMem = true;
+  impl_->memDirty = true;
 }
 
 MusicLinkLyricsInfo MusicLink::lyricsInfo() const {

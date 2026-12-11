@@ -223,6 +223,15 @@ and best version") for lyric feelings + romanization.
   per song. The user's key is on OpenRouter's free plan (~50 requests a day). openrouter.ai is
   allowed in the user's Default cloud environment. NVIDIA's own API path is untested.
 
+**Headphone stutter (Dec 11, app only):** `core/link/BulkPacing.kt` + `MusicWatch`. While music plays
+through Bluetooth (`core/media/AudioRoute`: A2DP / LE Audio / hearing aid output, plus
+`AudioManager.isMusicActive`), PLAYING *or BUFFERING*, and for 8 s after it stops: nothing bulky for
+2.5 s after a song change, bulky frames (cover, lyrics, drawn lines) in packets of at most 244 B
+(one LE data packet) with a pause after each (10 KB/s), and never CONNECTION_PRIORITY_HIGH. The
+1.2.102 version paced only PLAYING, so a song change that passed through BUFFERING went out at full
+speed on the fastest connection setting. GattClient asks for BALANCED once the link is set up.
+No Bluetooth audio output: full speed.
+
 **Display Mode widget (Dec 10, app only):** 2x1 home-screen widget with Lyrics, Eyes, Album
 (Album = now playing, mode 0), from the approved render `mode-widget/design-render.html` in the
 project files. `ui/widget/ModeWidget{Math,Renderer,Controller}.kt`, `res/layout/widget_mode.xml`.
@@ -272,8 +281,30 @@ last word), half a beat per syllable at the Deezer tempo (300 ms unknown), the s
 the line's slot, 1.3 x the estimate), so a line before a break no longer spreads over the break.
 LinkEngine re-times each line after the painter. Display program 1.6.2 (NowPlayingUI) adds the
 karaoke sweep: the sung word fills from its `at` to the next word's (KDraw `lit`, `kSweepEnd`), on
-both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. Plan and next step (LRCLIB
+both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. 1.6.4 makes it smooth: no bounce, 14 px soft edge in 1/16 px steps, 16 ms frames while it moves. Plan and next step (LRCLIB
 word tags, after the mood thread): docs/WORD-TIMING.md. Not tried on the board yet.
+
+**C3 memory (Dec 11, display 1.6.3):** "Not enough memory for lyrics" after a few songs came from the
+heap getting chopped up, not from lyrics piling up: LovyanGFX `loadFont()` mallocs ~5 glyph tables per
+call and the karaoke code switches fonts many times a frame, and every Album/Lyrics switch (the app now
+does it per song) deleted and re-created the 15 KB lyrics strip, with no retry when that failed. Now
+`ui/LgfxFonts.h` loads each VLW font once before BLE starts and switches with `setFont` (`FontOps<G>`
+hook in `ui/FontOps.h`; TFT_eSPI keeps loadFont), and the text sprites and lyrics strip are carved from
+one block (`arena_`, LGFX `setBuffer`, sized for the biggest layout, never freed). Anything else: strip
+32→16→8 rows, retried each second (`lyricsStarved()`); if that fails the app drops the cover copy and
+drawn lines. Device reports free/largest/lowest heap every 5 s (frame 0x87 MEMORY, PROTOCOL §16) shown
+in Display ▸ Display Memory. Serial `mem` prints arena and font bytes. New code must use
+`useFont()`/`lyLoadFontPtr()`, never `loadFont` on the LGFX objects, and allocate sprites only in
+`applySprites()`. Cost: ~13 KB of fonts + the arena stay held, so lyrics mode has a few KB less free than
+1.6.2 at best, but it no longer shrinks song by song. Not tried on the board yet.
+
+**View changes (Dec 11, display 1.6.5):** Album/Lyrics/Eyes and rotation changes no longer show the
+strip-by-strip redraw: `NowPlayingApp` dips the backlight to dark (120 ms, ease-in), draws the new view
+while dark, then brings it up (240 ms, ease-out), shaped by perceived lightness with gamma 2.2 to PWM
+(`Dip`, `startDip`/`tickDip`). A new cover in Album mode for the current song does the same
+(`coverDipWanted`, 100 ms out, blocking). Brightness changes from the phone glide via `updateBacklight`.
+Not while Eyes run, a show plays, idle or test pattern; no backlight pin = old behaviour. +1.3 KB flash,
+16 B RAM on the C3. Not tried on the board yet.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

@@ -79,6 +79,7 @@ enum class FrameType : uint8_t {
   UpdateStatus = 0x84,  // v1.2 §10
   ShowStatus = 0x85,    // v1.3 §11
   Shows = 0x86,
+  Memory = 0x87,        // v1.8 §16
 };
 
 enum class PlayState : uint8_t { Stopped = 0, Playing = 1, Paused = 2, Buffering = 3 };
@@ -239,6 +240,26 @@ struct DisplaySettings {
 bool parseSetDisplay(const uint8_t* frame, size_t len, DisplaySettings& out);
 constexpr size_t kDisplayStateFrameSize = 1 + kDisplaySettingsSize;
 size_t encodeDisplayState(uint8_t* out, size_t cap, const DisplaySettings& s);
+
+// ---------------------------------------------------------------------------
+// v1.8 §16 memory report (device -> phone)
+// ---------------------------------------------------------------------------
+enum MemoryFlagBits : uint8_t {
+  kMemLyricsStrip = 1u << 0,  // the full-screen lyrics have the memory they need to draw
+  kMemCoverCopy = 1u << 1,    // the paused-cover copy is kept (holds the phone's drawn lyrics)
+  kMemRecovered = 1u << 2,    // the device ran low and gave the cover copy up to keep lyrics going
+};
+struct MemoryReport {
+  uint32_t freeHeap = 0;      // bytes free now
+  uint32_t largestBlock = 0;  // biggest single block that can be allocated
+  uint32_t lowestFree = 0;    // fewest bytes ever free since it started
+  uint8_t flags = 0;          // MemoryFlagBits
+  bool operator==(const MemoryReport& o) const {
+    return freeHeap == o.freeHeap && largestBlock == o.largestBlock && lowestFree == o.lowestFree && flags == o.flags;
+  }
+};
+constexpr size_t kMemoryFrameSize = 1 + 4 + 4 + 4 + 1;
+size_t encodeMemory(uint8_t* out, size_t cap, const MemoryReport& m);
 
 // ---------------------------------------------------------------------------
 // v1.1 §9.3 lyrics

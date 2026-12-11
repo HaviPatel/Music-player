@@ -19,6 +19,7 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_system.h>  // esp_reset_reason (low-battery guard)
+#include <math.h>
 #include <string.h>
 
 #include <functional>
@@ -354,6 +355,7 @@ class NowPlayingApp {
     link_.onTrackChanged([this](const MusicLinkTrack& t) {
       ui_.setTrack(t);
       wake();  // (after setTrack: ending a show redraws with the new track)
+      nptui::printMemory("track");  // (should stay level song after song)
     });
     link_.onPlaybackChanged([this](const MusicLinkPlayback& p) {
       activity();
@@ -362,7 +364,14 @@ class NowPlayingApp {
     });
     link_.onArtwork([this](const MusicLinkArtwork& a) {
       activity();
+      // a new cover repaints the whole screen (its colour is the background): drawn in the dark
+      const bool dip = coverDipWanted(a);
+      if (dip) fadeOutNow(kCoverOutMs);
       ui_.setArtwork(a);
+      if (dip) {
+        dip_ = Dip::Hold;  // tickDip brings the light back up
+        dipAt_ = millis();
+      }
       Serial.printf("[art] %u bytes %ux%u, drawn in %lu ms\n", static_cast<unsigned>(a.length), a.width, a.height,
                     static_cast<unsigned long>(ui_.lastJpegMs()));
       nptui::printMemory("art");
@@ -443,6 +452,8 @@ class NowPlayingApp {
     activity();
     syncEyes(false);
     Serial.printf("cover %ux%u, advertising as \"%s\"\n", artSize, artSize, link_.deviceName());
+    Serial.printf("[mem] screen strips %lu bytes (one block), fonts %lu bytes\n",
+                  static_cast<unsigned long>(ui_.arenaBytes()), static_cast<unsigned long>(ui_.fontBytes()));
     nptui::printMemory("ready");
     Serial.println("type \"help\" for live colour / brightness tuning");
     return ok;
@@ -479,12 +490,14 @@ class NowPlayingApp {
     }
 
     updateScreensaver();
+    tickDip();
     updateBacklight();
     if (saveDue_ && millis() - changedAt_ >= kSaveDelayMs) {  // debounced: slider drags write once
       saveDue_ = false;
       saveSettings(false);
     }
     syncCoverColors();
+    memoryTick();
     if (eyes_.running()) {
       eyesFrame();
       return;
@@ -495,6 +508,37 @@ class NowPlayingApp {
 
  private:
   static const uint32_t kOptimisticTimeoutMs = 1500;
+  static const uint32_t kMemReportMs = 5000;
+
+  // v1.8 memory. If the full-screen lyrics found no memory for their strip (only possible when
+  // the sprites have no shared block, and the heap is in pieces), try again; if that fails, give
+  // up the paused-cover copy (and the phone's drawn lyrics, which live in it) and try once more,
+  // instead of leaving "Not enough memory for lyrics" on screen. And every 5 s while connected:
+  // the heap numbers to the phone (MEMORY, the app's Display tab).
+  void memoryTick() {
+    const uint32_t now = millis();
+    if (ui_.lyricsStarved() && now - memRetryAt_ >= 1000) {
+      memRetryAt_ = now;
+      if (!ui_.retryLyricsStrip() && ui_.coverCopyOk()) {
+        ui_.releaseCoverCopy();
+        link_.dropLineArt();
+        memRecovered_ = true;
+        Serial.println("[mem] low: gave up the cover copy so the lyrics can draw");
+        ui_.retryLyricsStrip();
+      }
+      nptui::printMemory("lyrics strip");
+    }
+    if (!link_.isConnected() || now - memReportAt_ < kMemReportMs) return;
+    memReportAt_ = now;
+    MusicLinkMemoryReport m;
+    m.freeHeap = ESP.getFreeHeap();
+    m.largestBlock = ESP.getMaxAllocHeap();
+    m.lowestFree = ESP.getMinFreeHeap();
+    m.flags = static_cast<uint8_t>((ui_.lyricsStripOk() ? musiclink::kMemLyricsStrip : 0) |
+                                   (ui_.coverCopyOk() ? musiclink::kMemCoverCopy : 0) |
+                                   (memRecovered_ ? musiclink::kMemRecovered : 0));
+    link_.reportMemory(m);
+  }
   static const uint8_t kLedcChannel = 1;  // core 2.x only (C3 has channels 0-5)
   static const uint32_t kSavedMagic = 0x4E505433;  // "NPT3" (v1.1 layout)
   static const uint32_t kSaveDelayMs = 2000;
@@ -796,21 +840,125 @@ class NowPlayingApp {
 #endif
   }
 
-  void updateBacklight() {
-    if (cfg_.backlightPin < 0) return;
+  // The level the backlight heads for now: the setting, or dimmed after a quiet while.
+  int backlightTarget() {
     const bool quiet = ui_.idle() || ui_.paused();
     // a screensaver still to come (or playing) keeps the backlight up; it dims after it
     const bool screensaverDue = ssId_[0] != '\0' && !ssDone_;
     bool dim = cfg_.dimAfterS > 0 && quiet && !ui_.testPattern() && !screensaverDue &&
                millis() - lastActivity_ >= cfg_.dimAfterS * 1000u;
     if (eyes_.running()) dim = cfg_.dimAfterS > 0 && eyes_.face().mood() == eyes::Mood::Sleepy;  // asleep: dim
-    const int target = dim ? cfg_.backlightDim : settings_.backlight;
+    return dim ? cfg_.backlightDim : settings_.backlight;
+  }
+
+  void updateBacklight() {
+    if (cfg_.backlightPin < 0 || dip_ != Dip::None) return;  // (a view change runs its own fade)
+    const int target = backlightTarget();
     if (target == backlightNow_ || millis() - lastFadeStep_ < 10) return;
     lastFadeStep_ = millis();
     const int diff = target - backlightNow_;
     int step = diff / 6;
     if (step == 0) step = diff > 0 ? 1 : -1;
     writeBacklight(backlightNow_ + step);
+  }
+
+  // ---- v1.6.5 view changes: Album / Lyrics / Eyes (and turning the screen) dip the backlight
+  // to dark, draw the new view while it's dark, and bring the light back up. The strip-by-strip
+  // redraw and the eyes' first frames are never seen, so a change reads as one soft cut instead
+  // of a wipe. The fade is shaped for the eye (perceived lightness, then gamma 2.2 to PWM):
+  // out eases in (gentle start, quick finish), in eases out (quick start, soft landing).
+  // Without a backlight pin the new view is drawn at once, as before.
+  enum class Dip : uint8_t { None, Out, Hold, In };
+  static constexpr uint32_t kDipOutMs = 120;  // to dark
+  static constexpr uint32_t kDipHoldMs = 20;  // dark, after the new view is drawn (an eyes frame lands)
+  static constexpr uint32_t kDipInMs = 240;   // back up
+
+  static int dipLevel(int peak, float lightness) {
+    if (lightness <= 0.0f || peak <= 0) return 0;
+    if (lightness >= 1.0f) return peak;
+    const int v = static_cast<int>(peak * powf(lightness, 2.2f) + 0.5f);
+    return v < 0 ? 0 : (v > peak ? peak : v);
+  }
+
+  // Does this change show? (Album <-> Eyes on a display without the eyes, say, doesn't.)
+  bool viewShows(const Settings& a, const Settings& b) const {
+    const bool eyesA = eyesWanted_ && a.mode == 2, eyesB = eyesWanted_ && b.mode == 2;
+    return a.rotation != b.rotation || a.flags != b.flags || uiMode(a.mode) != uiMode(b.mode) || eyesA != eyesB;
+  }
+
+  // Starts (or keeps running) a dip for a view change; false = draw it now instead.
+  bool startDip(bool turned) {
+    if (cfg_.backlightPin < 0 || ui_.testPattern()) return false;
+    dipTurned_ = dipTurned_ || turned;
+    if (dip_ == Dip::Out) return true;  // already going dark: the newest view is drawn then
+    if (dip_ == Dip::Hold || backlightNow_ <= 0) {  // dark now (or just switched on): draw, then come up
+      applyDipView();
+      return true;
+    }
+    dip_ = Dip::Out;  // (also from half way up: it turns round from where it is)
+    dipFrom_ = backlightNow_;
+    dipAt_ = millis();
+    return true;
+  }
+
+  // A new cover on the now playing screen (not under the lyrics or the eyes, which don't redraw
+  // for it): the same dip, so the repaint isn't seen as a wipe.
+  static constexpr uint32_t kCoverOutMs = 100;
+  bool coverDipWanted(const MusicLinkArtwork& a) {
+    return cfg_.backlightPin >= 0 && dip_ == Dip::None && backlightNow_ > 0 && !eyes_.running() &&
+           ui_.mode() == 0 && !ui_.showing() && !ui_.testPattern() && !ui_.idle() && a.valid() &&
+           link_.hasTrack() && a.trackId == link_.track().id;
+  }
+
+  // Fades to dark now (blocking for ms; Bluetooth runs in its own task meanwhile).
+  void fadeOutNow(uint32_t ms) {
+    const int from = backlightNow_;
+    const uint32_t start = millis();
+    for (uint32_t t = 0; t < ms; t = millis() - start) {
+      const float u = static_cast<float>(t) / ms;
+      writeBacklight(dipLevel(from, 1.0f - u * u));
+      delay(4);
+    }
+    writeBacklight(0);
+  }
+
+  void applyDipView() {
+    writeBacklight(0);
+    ui_.setView(settings_.rotation, uiMode(settings_.mode), settings_.flags);
+    syncEyes(dipTurned_);
+    dipTurned_ = false;
+    dip_ = Dip::Hold;
+    dipAt_ = millis();
+  }
+
+  void tickDip() {
+    if (dip_ == Dip::None) return;
+    const uint32_t t = millis() - dipAt_;
+    switch (dip_) {
+      case Dip::Out: {
+        const float u = t >= kDipOutMs ? 1.0f : static_cast<float>(t) / kDipOutMs;
+        if (u < 1.0f) {
+          writeBacklight(dipLevel(dipFrom_, 1.0f - u * u));
+          return;
+        }
+        applyDipView();
+        return;
+      }
+      case Dip::Hold:
+        if (t >= kDipHoldMs) {
+          dip_ = Dip::In;
+          dipAt_ = millis();
+        }
+        return;
+      case Dip::In: {
+        const float u = t >= kDipInMs ? 1.0f : static_cast<float>(t) / kDipInMs;
+        const float v = 1.0f - u;
+        writeBacklight(dipLevel(backlightTarget(), 1.0f - v * v * v));
+        if (u >= 1.0f) dip_ = Dip::None;
+        return;
+      }
+      default: return;
+    }
   }
 
   // ---- Serial tuning ----
@@ -892,19 +1040,24 @@ class NowPlayingApp {
   void applySettings(const Settings& next) {
     const Settings prev = settings_;
     settings_ = next;
-    if (next.backlight != prev.backlight) writeBacklight(next.backlight);
+    // A new brightness glides there (updateBacklight, ~150 ms) so the phone's slider steps don't
+    // show; a dip comes up to it by itself. Only a dark or unset backlight jumps straight to it.
+    if (next.backlight != prev.backlight && dip_ == Dip::None && backlightNow_ <= 0) writeBacklight(next.backlight);
     const bool toneChanged = next.tone.contrast != prev.tone.contrast || next.tone.black != prev.tone.black ||
                              next.tone.gamma != prev.tone.gamma || next.tone.saturation != prev.tone.saturation;
     const bool viewChanged = next.rotation != prev.rotation || next.mode != prev.mode || next.flags != prev.flags;
     const bool test = ui_.testPattern();
+    // a change that shows dips to dark and is drawn there (tickDip); otherwise it's drawn now
+    const bool goingDark = dip_ == Dip::Out || dip_ == Dip::Hold;  // (then the newest view is the one drawn)
+    const bool dipping = viewChanged && (viewShows(prev, next) || goingDark) && startDip(next.rotation != prev.rotation);
     if (toneChanged) ui_.setTone(next.tone, !viewChanged && !test);
-    if (viewChanged) ui_.setView(next.rotation, uiMode(next.mode), next.flags);  // redraws (unless the eyes are up)
+    if (viewChanged && !dipping) ui_.setView(next.rotation, uiMode(next.mode), next.flags);  // redraws (unless the eyes are up)
     if (test && (toneChanged || next.backlight != prev.backlight)) {
       char buf[64];
       caption(buf, sizeof buf);
       ui_.showTestPattern(true, buf);
     }
-    if (viewChanged) syncEyes(next.rotation != prev.rotation);  // into / out of the eyes, or turned
+    if (viewChanged && !dipping) syncEyes(next.rotation != prev.rotation);  // into / out of the eyes, or turned
     settingsChanged();
   }
 
@@ -985,6 +1138,10 @@ class NowPlayingApp {
       Serial.println("back to config.h (saved values cleared)");
     } else if (strcmp(line, "mem") == 0) {
       nptui::printMemory("now");
+      Serial.printf("[mem] screen strips %lu bytes (one block), fonts %lu bytes, lyrics store %lu bytes%s\n",
+                    static_cast<unsigned long>(ui_.arenaBytes()), static_cast<unsigned long>(ui_.fontBytes()),
+                    static_cast<unsigned long>(link_.lyricsMemoryBytes()),
+                    memRecovered_ ? ", cover copy given up for the lyrics" : "");
       return;
     } else if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
       printHelp();
@@ -1021,6 +1178,8 @@ class NowPlayingApp {
   const char* buildId_ = nullptr;
   uint32_t powerOffMs_ = 0;  // enablePowerOff(): BOOT hold time, 0 = off
   bool bleStarted_ = false;
+  uint32_t memRetryAt_ = 0, memReportAt_ = 0;
+  bool memRecovered_ = false;  // the cover copy was given up for the lyrics strip
   bool saveDue_ = false;
   uint32_t changedAt_ = 0;
   nptui::GestureButton boot_;
@@ -1030,6 +1189,10 @@ class NowPlayingApp {
   uint32_t lastActivity_ = 0;
   int backlightNow_ = -1;
   uint32_t lastFadeStep_ = 0;
+  Dip dip_ = Dip::None;
+  uint32_t dipAt_ = 0;
+  int dipFrom_ = 0;
+  bool dipTurned_ = false;  // the pending view also turned the screen (the eyes restart at the new size)
   char lineBuf_[48] = {};
   size_t lineLen_ = 0;
   // v1.3 screensaver
