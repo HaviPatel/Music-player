@@ -82,6 +82,42 @@ class LyricsAiTest {
     }
 
     @Test
+    fun readsTheEnergyDigit() {
+        val plan = LyricsAi.plan(song.lines)
+        val chunk = LyricsAi.chunks(plan)[0]
+        val answer = LyricsAi.Answer(plan.size)
+        // the new four fields, a name for the digit, and an old three-field answer
+        LyricsAi.parse("1|sad|1|teri yaadon mein khoya hoon\n2|party| peak |\n3|none|main ghar se nikla", plan, chunk, answer)
+        assertEquals(listOf(SongEnergy.STEADY, SongEnergy.PEAK, -1), answer.energies.toList())
+        assertEquals(listOf("teri yaadon mein khoya hoon", null, "main ghar se nikla"), answer.romans.toList())
+        // the romanization left out entirely: the lone field is the digit
+        val b = LyricsAi.Answer(plan.size)
+        LyricsAi.parse("1|love|2\n2|happy|x|", plan, chunk, b)
+        assertEquals(SongEnergy.BUILDING, b.energies[0])
+        assertNull(b.romans[0])
+        assertEquals(-1, b.energies[1]) // not a level
+        assertEquals(LyricMoods.HAPPY, b.moods[1])
+    }
+
+    @Test
+    fun mergeKeepsTheEnergyForEveryCopyOfALine() {
+        val prepared = Romanizer.prepare(song) { _, _ -> null }
+        val plan = LyricsAi.plan(song.lines)
+        val answer = LyricsAi.Answer(plan.size)
+        LyricsAi.parse("1|sad|3|teri yaadon mein khoya hoon\n2|party|0|\n3|none|1|main ghar se nikla", plan, LyricsAi.chunks(plan)[0], answer)
+        val merged = LyricsAi.merge(song, prepared, plan, answer)
+        assertEquals(listOf(3, 0, -1, 3, 1), merged.lines.map { it.energy })
+    }
+
+    @Test
+    fun energyNames() {
+        assertEquals(SongEnergy.PEAK, LyricsAi.energyOf("Chorus"))
+        assertEquals(SongEnergy.CALM, LyricsAi.energyOf(" 0 "))
+        assertNull(LyricsAi.energyOf("4"))
+        assertNull(LyricsAi.energyOf(""))
+    }
+
+    @Test
     fun unknownFeelingsAndBadRomanizationsAreSkipped() {
         val plan = LyricsAi.plan(song.lines)
         val chunk = LyricsAi.chunks(plan)[0]

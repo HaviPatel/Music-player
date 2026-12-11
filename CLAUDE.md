@@ -269,6 +269,22 @@ karaoke sweep: the sung word fills from its `at` to the next word's (KDraw `lit`
 both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. Plan and next step (LRCLIB
 word tags, after the mood thread): docs/WORD-TIMING.md. Not tried on the board yet.
 
+**Song energy (Dec 11, v1.7, NowPlayingC3 1.7.0):** the Eyes mode and the lyric transitions follow
+how calm or intense each part of the song is. Plan and numbers: docs/SONG-ENERGY.md.
+- App: the AI lyrics answer is now `n|feeling|energy|romanized` (energy 0 calm, 1 steady, 2 building,
+  3 peak; `PROMPT_VERSION` 2, no extra request), kept in `LyricLine.energy` and the lyrics cache
+  ("mood,energy"). `core/lyrics/SongEnergy.kt` makes the map: AI scores if 60%+ of sung lines have
+  them, else a guess (repeats = chorus, lines before it building, first lines calm), else a default
+  from length and tempo. LinkEngine sends SONG_ENERGY 0x14 (§15) once ~3 s into a song (waits up to
+  8 s for lyrics), again only if it changes (max 3 per song) and after a full sync.
+- Display: `SongEnergy::levelAt` (ramps interpolated), `MusicLink::energyAt(pos)`; Eyes.h
+  `Face::setEnergy` scales the groove (half-time bob when calm, a swell on each beat at a peak,
+  notes and glances follow), MusicDirector gives a happy hop on a jump into a peak (every 20 s at
+  most); NowPlayingUI `setEnergy` scales the lyric pop/stagger/fade (1.5x calm, 0.75x peak), taken
+  at each line change. No map = exactly the old behaviour (eyes render identical).
+- Tests: firmware host `v17_song_energy`, app SongEnergyTest / ProtocolV17Test / LinkEngineV17Test,
+  eyes preview `render_eyes ... mood`. Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

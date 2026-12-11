@@ -4,6 +4,7 @@
 #   eyes-tour.gif   the same at 50 fps, 1x
 #   eyes-music.mp4  the display's Eyes mode with music (MusicDirector, a simulated phone), 60 fps
 #   eyes-music.gif  the same at 50 fps, 1x
+#   eyes-mood.mp4   one song following its energy map (v1.7 §15), 60 fps; eyes-mood.gif at 50 fps
 #   eyes-moods.png  one still per mood
 #
 #   firmware/tools/eyes-preview/render.sh [outdir] [W H]     (default 240 x 320, the pocket display)
@@ -27,7 +28,7 @@ captions() {  # which fontsize ypad
   echo "$filters"
 }
 
-for which in tour music; do
+for which in tour music mood; do
   echo "== $which: mp4 (60 fps)"
   "$OUT/render_eyes" "$W" "$H" 60 "$which" 2>"$OUT/stats-$which.txt" |
     ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgb24 -s "${W}x${H}" -r 60 -i - \

@@ -23,8 +23,8 @@ Where the levels come from, best first:
    `PROMPT_VERSION` goes to 2, so saved answers are asked again once.
 2. **A guess from the lyrics** when there is no AI answer (no key, refused, offline): lines sung
    2 or more times are the chorus (peak), the 1–2 lines before a chorus start are building, other
-   lines are steady, the first verse is calm; party and angry lines go one step up, sleepy and sad
-   one step down (outside the chorus).
+   lines are steady, the first four sung lines are calm; party and angry lines are at least steady,
+   sleepy and sad ones calm (outside the chorus and the build).
 3. **No lyrics at all**: a soft default from the tempo: calm for the first 10 seconds, then steady
    (slow songs) or a little above steady (above 118 BPM), calm again for the last 10 seconds when
    the length is known. No fake chorus.

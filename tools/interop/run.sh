@@ -124,6 +124,7 @@ KT_SOURCES=(
   "$APP/CoreLog.kt"
   "$APP/link/LinkEngine.kt"
   "$APP/lyrics/LineArtLayout.kt" "$APP/lyrics/WordTiming.kt"
+  "$APP/lyrics/SongEnergy.kt" "$APP/lyrics/LyricMoods.kt" "$APP/lyrics/UrduRoman.kt"
   "$GEN/LinkTransport.kt" "$GEN/ArtworkEncoder.kt"
   "$HERE"/kotlin/src/*.kt
 )

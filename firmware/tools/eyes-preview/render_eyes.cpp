@@ -69,6 +69,33 @@ static const MusicEvent kMusic[] = {
 };
 static const float kMusicEnd = 46.0f;
 
+// The mood scenario (v1.7 §15): one 110 BPM song whose energy map the phone sent, shortened.
+struct MoodEvent {
+  float at;
+  int energy;  // at `at`; ramps climb to the next event's level
+  bool ramp;
+  const char* label;
+};
+static const MoodEvent kMood[] = {
+    {0.0f, 15, false, "Quiet intro - slow, half-time bob"},
+    {7.0f, 45, false, "Verse - steady groove"},
+    {14.0f, 45, true, "Building up - livelier"},
+    {19.0f, 100, false, "Chorus peak - big swell on every beat"},
+    {28.0f, 45, false, "Back to the verse"},
+    {34.0f, 15, false, "Outro - calm again"},
+    {40.0f, 15, false, ""},
+};
+static const float kMoodEnd = 40.0f;
+
+static int moodAt(float t) {
+  const int n = sizeof kMood / sizeof kMood[0];
+  int i = 0;
+  while (i + 1 < n && t >= kMood[i + 1].at) ++i;
+  if (!kMood[i].ramp || i + 1 >= n) return kMood[i].energy;
+  const float k = (t - kMood[i].at) / (kMood[i + 1].at - kMood[i].at);
+  return kMood[i].energy + static_cast<int>((kMood[i + 1].energy - kMood[i].energy) * k);
+}
+
 static eyes::Canvas g_canvas;
 
 struct Sender {  // what the display would send: this frame's boxes joined with the last frame's
@@ -148,7 +175,7 @@ static void writeFrame(const std::vector<unsigned char>& rgb) { fwrite(rgb.data(
 
 int main(int argc, char** argv) {
   if (argc < 5) {
-    fprintf(stderr, "usage: %s W H FPS tour|music|sheet OUTDIR|labels tour|music\n", argv[0]);
+    fprintf(stderr, "usage: %s W H FPS tour|music|mood|sheet OUTDIR|labels tour|music|mood\n", argv[0]);
     return 2;
   }
   const int w = atoi(argv[1]), h = atoi(argv[2]);
@@ -158,7 +185,11 @@ int main(int argc, char** argv) {
 
   if (mode == "labels") {
     const std::string which = argc > 5 ? argv[5] : "tour";
-    if (which == "music") {
+    if (which == "mood") {
+      const int n = sizeof kMood / sizeof kMood[0];
+      for (int i = 0; i + 1 < n; ++i)
+        if (kMood[i].label[0]) printf("%.2f %.2f %s\n", kMood[i].at, kMood[i + 1].at, kMood[i].label);
+    } else if (which == "music") {
       const int n = sizeof kMusic / sizeof kMusic[0];
       for (int i = 0; i + 1 < n; ++i)
         if (kMusic[i].label[0]) printf("%.2f %.2f %s\n", kMusic[i].at, kMusic[i + 1].at, kMusic[i].label);
@@ -304,6 +335,27 @@ int main(int argc, char** argv) {
       m.playing = e.playing;
       m.bpmX100 = static_cast<uint16_t>(e.bpm * 100);
       m.positionMs = e.positionMs + (e.playing ? static_cast<uint32_t>((t - evAt) * 1000) : 0);
+      director.update(face, m, t);
+      face.update(dt);
+      face.draw(g_canvas);
+      sender.frame(w, h, frame);
+      writeFrame(frame);
+    }
+    sender.report(fps, w, h);
+    return 0;
+  }
+
+  if (mode == "mood") {
+    eyes::MusicDirector director;
+    director.reset(0);
+    for (float t = 0; t < kMoodEnd; t += dt) {
+      eyes::MusicState m;
+      m.hasTrack = true;
+      m.trackId = 0x4444;
+      m.playing = true;
+      m.bpmX100 = 11000;
+      m.positionMs = static_cast<uint32_t>(t * 1000);
+      m.energy = static_cast<int8_t>(moodAt(t));
       director.update(face, m, t);
       face.update(dt);
       face.draw(g_canvas);

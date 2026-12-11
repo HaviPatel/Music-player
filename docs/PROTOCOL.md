@@ -556,7 +556,7 @@ New trailing fields after `buildId` (a device that sends them always sends `maxL
 
 | Field | Type | Notes |
 |---|---|---|
-| `features2` | u8 | bit0 **POWER_OFF** (§14.2), bit1 **DRAWN_LYRICS** (§14.3) |
+| `features2` | u8 | bit0 **POWER_OFF** (§14.2), bit1 **DRAWN_LYRICS** (§14.3), bit2 **SONG_ENERGY** (§15, v1.7) |
 | `lineArtBytes` | u16 | the size of each of the device's three line slots (§14.3); 0 = no drawn lyrics |
 | `screenWidth` | u16 | the panel in rotation 0 (portrait), pixels |
 | `screenHeight` | u16 | |
@@ -606,3 +606,38 @@ In rotations 1 and 3 (§9.2) the screen is `screenHeight` wide and `screenWidth`
   either it is not sent.
 
 Golden vectors: `power_off`, `line_art_begin`, `line_art_data`, `info_example_v16`.
+
+## 15. Song energy (v1.7, backward compatible)
+
+`protocolVersion` stays **1**. The phone tells the device how intense each part of the song is
+(quiet intro, verse, build-up, chorus), once per song, so its Eyes mode and lyric transitions can
+follow the song: slower and softer when it is calm, livelier at a peak. Plan: `SONG-ENERGY.md`.
+
+### 15.1 INFO
+`features2` (§14.1) bit2 **SONG_ENERGY**: the device uses `SONG_ENERGY`. The phone sends it to no
+other device.
+
+### 15.2 The frame
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x14` | phone → ESP32 | **SONG_ENERGY** | `trackId u32`, `flags u8`, `count u8`, then `count` × (`startDs u16`, `level u8`) |
+
+* `flags`: bit0 the map comes from the song's lyrics, bit1 the phone's AI scored them. Neither: a
+  plain map from the song's length and tempo.
+* Each **part** starts at `startDs` (tenths of a second from the song's start; parts in order, the
+  first usually at 0) and lasts until the next part starts; the last part lasts to the end.
+  `level` bits 0–6: the intensity, 0 (quiet) to 100 (the loudest part); bit7 **ramp**: the level
+  climbs (or falls) evenly from this part's level to the next part's over the part.
+  Before the first part, the first part's level holds.
+* At most 48 parts (`count` ≤ 48; a device keeps the first 48 of a longer list). `count` 0 means
+  "no map": the device behaves as before.
+* The map belongs to `trackId`; the device ignores it while another track plays, and forgets it
+  when a new map arrives.
+* The phone sends the map a few seconds into a song (not with the burst of frames a song change
+  brings), at most three times per song: once, and again only if better lyrics or the AI's scores
+  arrive and change it. It sends it again on a full sync (§6) after a reconnect.
+* Levels the phone uses: 15 calm, 45 steady, 45 with ramp for a build-up, 100 peak. A song with no
+  lyrics gets a plain map: a calm start ramping into 45 (58 above 118 BPM), easing down at the end.
+
+Golden vectors: `song_energy`, `song_energy_empty`, `info_example_v17`.

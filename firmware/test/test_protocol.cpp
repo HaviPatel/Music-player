@@ -357,6 +357,11 @@ struct Recorder : ReceiverListener {
     lineArtBytes += d.length;
     events.push_back("line_art_data");
   }
+  SongEnergy energy;
+  void onSongEnergy(const SongEnergy& e) override {
+    energy = e;
+    events.push_back("song_energy");
+  }
 };
 
 static void feedFrames(Receiver& rx, const std::vector<Bytes>& frames) {
@@ -2301,6 +2306,75 @@ TEST(v16_line_art_store) {
   st.setMemory(nullptr, 0);
   CHECK(!st.hasMemory());
   CHECK(st.find(b.trackId, 2, b.textCrc, 240, 320, &px) == nullptr);
+}
+
+TEST(v17_song_energy) {
+  const uint32_t tid = VU32("track_id.id");
+  const Bytes f = frameVec("song_energy");
+  SongEnergy e;
+  CHECK(parseSongEnergy(f.data(), f.size(), e));
+  CHECK_EQ(e.trackId, tid);
+  CHECK_EQ(e.flags, kEnergyFromLyrics | kEnergyFromAi);
+  CHECK_EQ(e.count, 5u);
+  CHECK_EQ(e.startDs[1], 123u);
+  CHECK_EQ(e.level[0], 15u | kEnergyRamp);
+  CHECK_EQ(e.level[3], 100u);
+  CHECK(!parseSongEnergy(f.data(), f.size() - 1, e));  // a section cut short
+
+  // levels over time: ramps climb to the next part, plain parts hold
+  CHECK(parseSongEnergy(f.data(), f.size(), e));
+  CHECK_EQ(e.levelAt(0), 15);
+  CHECK_EQ(e.levelAt(6150), 30);  // half way up the intro ramp
+  CHECK_EQ(e.levelAt(12300), 45);
+  CHECK_EQ(e.levelAt(40000), 45);
+  CHECK_EQ(e.levelAt(45600), 45);
+  CHECK_EQ(e.levelAt(48850), 72);  // the build half way to the peak
+  CHECK_EQ(e.levelAt(52100), 100);
+  CHECK_EQ(e.levelAt(79999), 100);
+  CHECK_EQ(e.levelAt(500000), 45);  // the last part holds to the end
+
+  const Bytes z = frameVec("song_energy_empty");
+  SongEnergy none;
+  CHECK(parseSongEnergy(z.data(), z.size(), none));
+  CHECK_EQ(none.count, 0u);
+  CHECK_EQ(none.levelAt(1000), -1);
+
+  // more sections than the device keeps: the first 48 are used
+  Bytes big = {static_cast<uint8_t>(FrameType::SongEnergy), 1, 0, 0, 0, 0, 60};
+  for (int i = 0; i < 60; ++i) {
+    big.push_back(static_cast<uint8_t>(i));  // part i starts at i tenths of a second
+    big.push_back(0);
+    big.push_back(static_cast<uint8_t>(i));
+  }
+  CHECK(parseSongEnergy(big.data(), big.size(), e));
+  CHECK_EQ(e.count, static_cast<uint8_t>(kMaxEnergySections));
+  CHECK_EQ(e.levelAt(4700), 47);
+  CHECK_EQ(e.levelAt(9000), 47);  // parts past 48 are dropped
+
+  Recorder rec;
+  Receiver rx(rec);
+  feedFrames(rx, {f, z});
+  CHECK(rec.events == std::vector<std::string>({"song_energy", "song_energy"}));
+  CHECK_EQ(rec.energy.count, 0u);
+  CHECK_EQ(rx.stats().malformedFrames, 0u);
+
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = kFeatureDisplay | kFeatureControls | kFeatureDisplaySettings | kFeatureLyrics | kFeatureUpdateMode |
+                  kFeatureShows | kFeatureEyes | kFeatureColors;
+  info.firmwareName = "MusicLink C3 1.7";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.7.0+3f2a1b0";
+  info.features2 = kFeature2PowerOff | kFeature2DrawnLyrics | kFeature2Energy;
+  info.lineArtBytes = 16384;
+  info.screenWidth = 240;
+  info.screenHeight = 320;
+  uint8_t ib[kMaxInfoSize];
+  const size_t in = encodeInfo(ib, sizeof ib, info);
+  CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v17"));
 }
 
 int main() {
