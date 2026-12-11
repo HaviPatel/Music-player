@@ -133,10 +133,12 @@ if core_installed; then
 else
   log "updating board indexes"
   cli core update-index || echo "(some indexes could not be updated)"
-  if [[ -f "$DATA_DIR/package_index.json" ]]; then
-    log "installing esp32:esp32@$ESP32_CORE_VERSION"
-    cli core install "esp32:esp32@$ESP32_CORE_VERSION"
+  # Chosen by whether the install works, not by whether an index file exists: an old index
+  # left in DATA_DIR while downloads.arduino.cc is unreachable must not block the fallback.
+  if [[ -f "$DATA_DIR/package_index.json" ]] && { log "installing esp32:esp32@$ESP32_CORE_VERSION"; cli core install "esp32:esp32@$ESP32_CORE_VERSION"; }; then
+    :
   else
+    log "the main index didn't work: installing the core without it"
     install_core_offline
   fi
 fi
@@ -208,7 +210,10 @@ for fqbn in $FQBNS; do
   for ex in "$LIB_DIR"/examples/*/; do
     [[ "$(basename "$ex")" == "NowPlayingTFT" ]] && continue  # classic-ESP32 pins, built below
     # ESP32-C3 SuperMini pins: only in the C3 build
-    [[ "$(basename "$ex")" =~ ^(NowPlayingC3|C3Updater)$ && "$fqbn" != "esp32:esp32:esp32c3" ]] && continue
+    # (compares the board part, so "esp32:esp32:esp32c3:CDCOnBoot=cdc" still counts)
+    board="${fqbn#*:*:}"
+    board="${board%%:*}"
+    [[ "$(basename "$ex")" =~ ^(NowPlayingC3|C3Updater)$ && "$board" != "esp32c3" ]] && continue
     compile "$(basename "$ex")" "$ex" "$fqbn"
   done
 done
@@ -227,8 +232,11 @@ if [[ "$CHECK_PRESETS" == "1" ]]; then
     compile "NowPlayingDisplay-preset$p" "$NP" esp32:esp32:esp32c3 \
       --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=$p"
   done
-  compile "NowPlayingDisplay-preset5" "$NP" esp32:esp32:esp32s3 \
-    --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
+  # Preset 5 (T-Display-S3) only when the S3 is being built (it's left out of CI for now).
+  if [[ " $FQBNS " == *" esp32:esp32:esp32s3 "* ]]; then
+    compile "NowPlayingDisplay-preset5" "$NP" esp32:esp32:esp32s3 \
+      --build-property "compiler.cpp.extra_flags=-DDISPLAY_PRESET=5"
+  fi
   # NowPlayingTFT's other code paths (the default build covers the backlight on GPIO 33):
   # no backlight pin, landscape, progress hairline, "deep blacks" panel preset.
   # NowPlayingC3's other code paths: 7-pin module (no CS, SPI mode 3), no backlight pin,

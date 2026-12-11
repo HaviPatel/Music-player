@@ -16,3 +16,7 @@ firmware/test/bin/
 # OS / editors
 .DS_Store
 *.swp
+
+# Python bytecode caches
+__pycache__/
+*.pyc

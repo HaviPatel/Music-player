@@ -6,7 +6,11 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 
 ## Layout
 - `android/` — the app. Can't be built in the cloud sandbox (Google Maven is blocked); GitHub
-  Actions builds it and publishes the `MusicLink-apk` artifact.
+  Actions builds it (`MusicLink-apk` artifact) and, on default-branch pushes, publishes the rolling
+  release `app` (MusicLink.apk + app.json; `tools/publish_release.sh`, shared with `library`).
+  In-app updates (`core/update/`, Settings ▸ App Update): app.json → download → SHA-256 →
+  PackageInstaller session. versionCode = GITHUB_RUN_NUMBER, versionName = `musiclink.versionBase`
+  (gradle.properties) + "." + run; every build uses the committed keystore, so no uninstalls.
 - `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples; `src/ui/` = the shared
   now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.
@@ -48,8 +52,14 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - `bash firmware/scripts/ci-build.sh` — compile all firmware examples (needs arduino-cli)
 - `bash tools/interop/run.sh --fetch` — cross-language interop
 - `cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease` — app (CI)
+- **Standing rule from Havi (Dec 11 2026): build only for the ESP32-C3 and the NodeMCU-32S.**
+  His words: "from now stop pushing to S3 only c3 and 32s". No ESP32-S3 or ESP32-C6 jobs in
+  `build.yml` and no T-Display-S3 preset build; don't add them back unless he asks. The C3 job
+  also runs the preset and variant builds. `ci-build.sh` run locally still builds every board.
 
 ## The user's hardware
+- **In use now (Dec 2026):** the ESP32-C3 display (NowPlayingC3, the Library's `pocket-c3`
+  program). Target the C3 first (about 320 KB RAM, no PSRAM), then the NodeMCU-32S.
 - **Board:** NodeMCU-32S (ESP32-D0WD-V3, rev 3.1, 30-pin, no PSRAM) on an S/V/G expansion
   shield. Default board for all projects. Arduino board: "NodeMCU-32S" (`esp32:esp32:nodemcu-32s`).
 - **Display:** red 2.8" ILI9341 TFT, 240×320 (needs inversion, so probably a normally-black IPS panel). Works with **TFT_eSPI +
@@ -125,12 +135,147 @@ as the release `library` with a list file (the repo is public, so the app needs 
 - Safety net (`MusicLinkUpdater.h`): `trialBegin()` / `trialLoop()` / `trialConfirm()`, 3
   unconfirmed starts → updater, a 30 s loop-task watchdog during the trial; switching off or update
   mode confirms.
-- The user's one-time setup is pending: USB C3Updater 2.0, then NowPlayingC3 1.2 over the IDE
-  network port.
+- The user's setup is done (Dec 7): C3Updater 2.1 on the board, and a phone install of NowPlayingC3
+  1.2.1 from the Library works end to end. Open question for the user: a BOOT press to approve a new
+  phone's first install (UPDATE_MODE is unauthenticated over BLE).
 
-Next: shows, over BLE into the default scheme's spare ~1.4 MB storage partition, played by
-NowPlayingC3; the first is the XM5 animation. Canvas mode (live BLE streaming) comes later. An AI
-bot inside the app was parked in favour of this.
+**Shows: built** (PROTOCOL.md §11, v1.3): screensaver animations.
+- `.show` = 32-byte header + frame table + baseline JPEGs (`tools/showfile.py`). Library items of
+  kind `show` (`firmware/library/shows/<id>/render.py`, `frameMs`); build_library.py renders, packs,
+  makes an animated WebP preview; CI installs numpy + Pillow in a venv for it.
+- Device: `MusicLinkShows.{h,cpp}` (portable ShowStore: raw "spiffs" partition, A/B directory,
+  pinning, read-back verify), MusicLink `cfg.shows`, NowPlayingApp `enableShows()`: after the delay
+  (60 s) without music, full screen for up to 10 min, then the usual dimming. NowPlayingC3 1.3.0.
+- App: `core/protocol/Shows.kt` (frames, ShowTransfer with the 4 KB window), LinkEngine
+  `installShow()` / `deleteShow()` / `setScreensaver()` / `shows`, LibraryManager installs shows over
+  BLE, Library page "Screensavers" section (animated preview, Use as Screensaver, Remove, delay).
+- XM5 (user's choices): matte black, no logo, own SDF model (`shows/xm5/render.py`). The user linked
+  a Sketchfab WH-1000XM5 model (sketchfab.com/3d-models/…5d0f643f7c7749fe808fc56d376b17aa) but
+  declined giving a Sketchfab token; a personal "Music Link" cloud environment allowing
+  api.sketchfab.com and sketchfab-prod-media.s3.amazonaws.com exists for a later session.
+
+**Eyes: built (PROTOCOL.md §12, v1.4, Dec 8)** — the user found the XM5 show choppy (stored JPEG
+frames, ~11 fps) and asked for robot eyes in the style of the little desk robots' rounded glowing
+eyes, with moods and emoji; then "the music reactions, super smooth and highly accurate".
+- `firmware/MusicLink/src/ui/Eyes.h` (portable, header-only): Face (15 moods incl. Groove and
+  Bored, springs, blinks, glances, squash-and-pop shape changes, particles) + an integer Canvas
+  (Q4 points, Q12 scan, 4 sub-rows, nonzero winding, lids/smile clips, glow outlines, FNV
+  signature) + MusicDirector (playing → Groove on the beat; new track → Surprised 0.75 s then
+  Happy; paused → Neutral, Bored after 60 s, Sleepy after 180 s). The fixed shapes + sine table
+  are constexpr data in flash (`EyesShapes.h`, generated by `tools/eyes-preview/gen_shapes.sh` from
+  the builder in Eyes.h under EYES_SHAPE_BUILDER; run_tests.sh fails if it's stale). Canvas limits
+  24 items / 28 contours / 10 active edges (measured peaks 16 / 18 / 6) → Canvas 16.3 KB.
+- Beat lock: beats = positionMs × bpm / 60000 from song position 0 (assumes beat 0 at the start,
+  so some songs sit off-beat); squash on landing; every other beat above 135 BPM; unknown tempo →
+  a sway, never a fake beat.
+- `src/ui/EyesScreen.h`: skips unchanged frames, sends only this + last frame's merged boxes in
+  bands (blocking pushImage). Memory (20.7 KB) goes into lent blocks (`start(Block[], n)`, best
+  fit, heap only for what doesn't fit): NowPlayingUI `lendMemory()` / `returnMemory()` hands over
+  the JPEGDEC object's memory (17.9 KB, placement new), the decode band (11.2 KB on 240×320) and
+  the cover copy if any; so the eyes need 0 new heap. **1.4.0 bug (user, Dec 8):** picking Eyes
+  showed Now Playing — the eyes wanted ~32 KB new heap (+23 KB transient for the shapes), the C3
+  didn't have it, syncEyes fell back to mode 0. Fixed in NowPlayingC3 1.4.1. Host round trip test:
+  `render_c3 240 320 out art eyes-c3` (+ `eyes-c3-ref`, last frames must be identical). Host
+  estimate ~35% of the screen per frame ≈ 16 ms at 27 MHz (40 MHz would help); not yet measured on
+  the board — Serial `[eyes]` stats every 10 s, and `[eyes] on: … N of them new` at the start.
+- NowPlayingApp `enableEyes()`, display mode 2 (Serial `m 2`, app Display tab ▸ Eyes, shown only
+  when INFO bit 6 is set); the screensaver doesn't run while the eyes are up; backlight dims only
+  when Sleepy. NowPlayingC3 1.5.0 (flash 93%).
+- Protocol: INFO bit 6 = eyes, SET_DISPLAY mode 2, TEMPO 0x12 (trackId u32 + bpm×100 u16, 0 =
+  unknown), sent once per track right after PLAYBACK and again on a full sync.
+- App: `core/tempo/` (Deezer.kt pure + TempoService: only while an eyes display is connected,
+  1.2 s debounce, memory + disk cache, unknown re-asked after 7 days, Deezer error answers not
+  cached), LinkEngine `tempo` flow, ScreenMockup eyes face.
+- Preview: `firmware/tools/eyes-preview/render.sh` (tour, music with a simulated phone, mood sheet).
+  Mood triggers and the phone-gyro idea are in docs/IDEAS.md §3.
+- **v1.5 (PROTOCOL.md §13, NowPlayingC3 1.5.0, the user's choices Dec 8):** INFO bit7;
+  COVER_COLORS 0x13 (trackId, flags bit0 has colours, main RGB, second RGB) picked on the phone
+  (`core/art/CoverColors.kt` Palette-like median cut + `coverColorsOf(Bitmap)`), once per track with
+  artwork, after TEMPO; LYRICS_MOODS 0x53 (trackId, first, count, moods) after LYRICS_LINES, from
+  `core/lyrics/LyricMoods.kt` (word lists, run in `Romanizer.prepare` on the original lines, cached
+  in `lyrics3`). Device: MusicLink `cfg.colors`, `coverColors()`, `lyricMood(i)`; NowPlayingApp
+  sets `Face::setTint(..., CalmOnly)` (feelings keep their colours) and `MusicDirector::cue` when a
+  line with a feeling starts (eyes mode, playing); NowPlayingUI `setLyricColors` draws the poster
+  lyrics on a dithered gradient of the cover colour with tinted words (off: pixel-identical to
+  before). Romanization: `Romanizer.hinglish` (aa/oo, ch/chh, schwa syncope, common words) and
+  `UrduRoman` (common song words + a rough guess; میں = main at line start, mein elsewhere).
+- Lyrics v2's other effects (beat glow/bounce, filling gap dots, feeling particles,
+  next-line preview) wait for later (docs/IDEAS.md §4; prototype `firmware/tools/lyrics-preview`).
+  Script previews need Pillow with raqm and the Noto Devanagari / Nastaliq fonts (npm @fontsource
+  packages, woff2 → ttf with fontTools).
+
+**AI lyrics: built (Dec 8, app only, no protocol change).** The user asked for Nemotron ("the top
+and best version") for lyric feelings + romanization.
+- `core/lyrics/LyricsAi.kt` (pure: plan = distinct lines, one request per song up to 90 lines,
+  prompt `PROMPT_VERSION`, answers `n|feeling|romanized`, forgiving parser, plausibility checks,
+  `merge` over the word-list version, ≥ 80% answered), `LyricsAiClient.kt` (java.net, one retry,
+  429/401/402 handling), `LyricsAiService.kt` (one at a time, pauses after refusals, cache
+  `lyrics-ai`), `LyricsCacheFile.kt` (shared cache format). LyricsService publishes the word-list
+  version first, asks after 2.5 s on the song, then publishes the AI version (the device gets the
+  lyrics again); a saved answer goes out straight away.
+- Key: OpenRouter `sk-or-` or NVIDIA `nvapi-`, by prefix (`LyricsAi.providerFor`); model
+  `nvidia/nemotron-3-ultra-550b-a55b` (`:free` on OpenRouter by default; thinking off: on is slower
+  and worse). Stored by `core/settings/AiKeyStore` in shared_prefs/ai_lyrics.xml, excluded from
+  backups (res/xml/backup_rules.xml, data_extraction_rules.xml); pasted from the clipboard in
+  Settings ▸ AI Lyrics (no text field in the UI kit). Never commit or log a key.
+- `tools/lyrics-ai/run.sh` (cases.txt, original lines only) runs the real code against the model:
+  free 94% / paid 97% of feelings right vs word lists 52%, romanization 95% vs 66%, 2.8 s / 0.7 s
+  per song. The user's key is on OpenRouter's free plan (~50 requests a day). openrouter.ai is
+  allowed in the user's Default cloud environment. NVIDIA's own API path is untested.
+
+**Display Mode widget (Dec 10, app only):** 2x1 home-screen widget with Lyrics, Eyes, Album
+(Album = now playing, mode 0), from the approved render `mode-widget/design-render.html` in the
+project files. `ui/widget/ModeWidget{Math,Renderer,Controller}.kt`, `res/layout/widget_mode.xml`.
+Two bitmaps (panel + content with the lens; the lens bends the red icons under its rim like the
+render's displacement filter, but can't see the wallpaper) and three invisible thirds for taps.
+Follows `MusicLinkFacade.display`; any mode change slides the lens with the render's spring sent
+as ~30 fps partial updates at 0.75 scale, then one full update. Taps go through
+WidgetActionReceiver → `updateDisplay`; while disconnected the buttons open the app.
+
+**Lyrics ahead, drawn lyrics, switch off (Dec 10, v1.6, NowPlayingC3 1.6.0):** the user picked
+ideas 1 and 4 and asked for an app "turn off" (only off: waking stays on BOOT).
+- Lyrics ahead (app only): `core/media/UpNext.kt` reads the player's queue; LyricsService looks up
+  and AI-improves the next song while the current one plays (cache only, nothing sent early).
+- Drawn lyrics (PROTOCOL.md §14.3): full 240x320 RGB565 frames (150 KB) don't fit BLE or the C3's
+  RAM, so the phone draws each word of the current and next line as a 4-bit (else 2-bit) alpha
+  picture (`core/art/LyricLinePainter.kt`, layout `core/lyrics/LineArtLayout.kt` = firmware
+  kLayout), LINE_ART_BEGIN 0x54 + LINE_ART_DATA 0x55, only in LYRICS mode and 600 ms after a
+  mode/lyrics/rotation change. Device: `LineArtStore` (3 slots, line i in slot i%3) in the UI's
+  paused-cover copy, lent while full-screen lyrics show (`lyArtLend/lyArtReclaim`); NowPlayingUI
+  only moves, fades and tints the pictures, and falls back to its own fonts when one is missing.
+- Switch off (§14.2): POWER_OFF 0x41 → `NowPlayingApp::powerOff()` (same path as holding BOOT);
+  app Display tab ▸ Turn Off Display (with a confirm), shown when INFO features2 bit0 is set.
+- INFO v1.6: features2, lineArtBytes, screenWidth/Height after buildId (sent when any is set).
+- Tests: firmware host `v16_*`, interop `run.sh v16`, app ProtocolV16Test / LineArtLayoutTest.
+  Not tried on the board yet.
+- **1.6.0 bug (user, Dec 11): "Didn't start" after installing.** In full-screen lyrics the cover
+  copy sits in `copyArt_`, and `coverCopyOk()` only looked at `copy_`, so both low-RAM checks in
+  NowPlayingApp::begin (before BLE, and < 40 KB after) kept the ~58 KB copy: on the board BLE then
+  ran out of memory and every start failed the trial (§10.4). Also the first lend happened before
+  `link_.begin()` (impl_ null), so the store never got memory. Fixed in 1.6.1: coverCopyOk counts
+  the lent copy, `relendLineArt()` after begin, `MusicLink::dropLineArt()` re-sends INFO without
+  drawn lyrics when the copy is freed. Host check: `render_c3 240 320 x - copycheck`.
+- Rescue: the updater's "Didn't start" screen is Wi-Fi only (no BLE), so a forgotten display can't
+  be found. App Library ▸ "Display Says Didn't Start?" (`LibraryManager.rescueDevice()`: the last
+  display with a saved hotspot name + secret) installs over its Wi-Fi without Bluetooth, then
+  reconnects (and saves the display again).
+- **Roll Back (docs/LIBRARY-ROLLBACK.md, Dec 11):** the release keeps up to 3 earlier versions per
+  program (build_library.py `--previous` carries them forward; library.json `broken` drops a version,
+  `keep` rebuilds a pinned version from its commit). Published `older` list; app card "Roll Back"
+  (`Rollback.target`: the newest earlier version the display ran, from `LibraryManager.seen`), over
+  Wi-Fi via the rescue display when stuck. Library ▸ "Display Program" shows the live build or the
+  last seen one / "1.6.0 didn't start". The phone keeps its last 3 program downloads.
+
+**Word timing (Dec 11, app only, no protocol change):** drawn lines' `at` (when each word is sung)
+comes from `core/lyrics/WordTiming.kt` instead of byte length: syllables per word (+1 for the held
+last word), half a beat per syllable at the Deezer tempo (300 ms unknown), the sung part = min(90% of
+the line's slot, 1.3 x the estimate), so a line before a break no longer spreads over the break.
+LinkEngine re-times each line after the painter. Display program 1.6.2 (NowPlayingUI) adds the
+karaoke sweep: the sung word fills from its `at` to the next word's (KDraw `lit`, `kSweepEnd`), on
+both phone-drawn and font words; preview check `render_tft.cpp art-sweep`. Plan and next step (LRCLIB
+word tags, after the mood thread): docs/WORD-TIMING.md. Not tried on the board yet.
+
+Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
 - Plain, casual, jargon-free explanations with concrete analogies; no safety lectures.

@@ -80,7 +80,7 @@
 #error "C3Updater needs the BOOT button (BOOT_BUTTON_PIN): it is how update mode starts and ends."
 #endif
 
-#define C3UPDATER_VERSION "2.0"
+#define C3UPDATER_VERSION "2.1"
 
 static const uint32_t kIdleMs = 5UL * 60UL * 1000UL;  // no upload for this long: back to the music
 
@@ -156,6 +156,7 @@ static void showReady() {
 // (not uploaded yet, or a failed upload broke it).
 static void backToMusic() {
   if (!mlupdater::bootInto(mlupdater::otherProgram())) return;
+  mlupdater::endPhoneSession();
   Serial.println("updater: back to the music");
   screen("Back to music");
   waitBootReleased();
@@ -248,7 +249,14 @@ static void startOta() {
   });
   // Done: the new NowPlayingC3 is set to start (on trial) and ArduinoOTA restarts into it.
   ArduinoOTA.onEnd([]() {
-    mlupdater::startTrial();
+    if (!mlupdater::startTrial()) {
+      // without the safety net written down, don't start it: stay in update mode after the restart
+      mlupdater::bootInto(esp_ota_get_running_partition());
+      Serial.println("updater: couldn't note down the trial, not starting the new program");
+      screen("Update failed", "storage error", "upload again");
+      return;
+    }
+    mlupdater::endPhoneSession();
     screen("Done", "starting the music");
   });
   ArduinoOTA.onError([](ota_error_t err) {  // stays in update mode: just upload again
@@ -366,8 +374,20 @@ static void handleUploadPart() {
       uploadOk = true;
       break;
     case UPLOAD_FILE_ABORTED:
+      // The phone went away mid-upload. The web server drops the request, so handleUploadDone()
+      // won't run: tidy up here, or "busy" would block BOOT and the idle timeout until a restart.
       if (Update.isRunning()) Update.abort();
-      uploadError = "upload interrupted";
+      Serial.println("updater: install from the phone interrupted");
+      uploadStarted = false;
+      uploadOk = false;
+      uploadError = "";
+      if (busy) {
+        screen("Update failed", "connection lost", "try again");
+        delay(1500);
+        busy = false;
+        showReady();
+      }
+      idleSince = millis();
       break;
     default:
       break;
@@ -382,8 +402,19 @@ static void handleUploadDone() {
   uploadStarted = false;
   uploadOk = false;
   uploadError = "";
+  if (ok && !mlupdater::startTrial()) {  // the new program has to prove itself (MusicLinkUpdater.h)
+    // Without the trial written down it would start with no way back: keep the updater instead.
+    mlupdater::bootInto(esp_ota_get_running_partition());
+    replyJson(500, "{\"ok\":false,\"error\":\"couldn't note down the trial (storage)\"}");
+    screen("Update failed", "storage error", "try again");
+    delay(1500);
+    busy = false;
+    idleSince = millis();
+    showReady();
+    return;
+  }
   if (ok) {
-    mlupdater::startTrial();  // the new program has to prove itself (MusicLinkUpdater.h)
+    mlupdater::endPhoneSession();
     replyJson(200, "{\"ok\":true}");
     Serial.println("updater: installed from the phone, starting it");
     screen("Done", "starting it");

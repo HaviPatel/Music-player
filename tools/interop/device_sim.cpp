@@ -276,6 +276,89 @@ class Device final : public ReceiverListener {
     if (lyrics_.ready()) lyrics_.setNone(trackId);
   }
   const LyricsStore& lyrics() const { return lyrics_; }
+  // v1.4 §12, as MusicLink::Impl does it (with cfg.eyes): the last TEMPO is kept as it came.
+  void onTempo(uint32_t trackId, uint16_t bpmX100) override {
+    log(Json("tempo").u32hex("trackId", trackId).num("bpmX100", bpmX100));
+    tempoTrack_ = trackId;
+    tempoBpm_ = bpmX100;
+    ++tempoCount_;
+  }
+  // v1.5 §13, as MusicLink::Impl keeps them (with cfg.colors).
+  void onCoverColors(const CoverColorsFrame& c) override {
+    log(Json("cover_colors").u32hex("trackId", c.trackId).num("flags", c.flags));
+    colors_ = c;
+    ++colorsCount_;
+  }
+  void onLyricsMoods(const LyricsMoodsFrame& m) override {
+    log(Json("lyrics_moods").u32hex("trackId", m.trackId).num("first", m.first).num("count", m.count));
+    moodsTrack_ = m.trackId;
+    for (uint16_t i = 0; i < m.count; ++i)
+      if (m.first + i < kMaxLyricsLines) moods_[m.first + i] = m.moods[i];
+    ++moodsCount_;
+  }
+  std::string colorsLine() const {
+    char h[96];
+    snprintf(h, sizeof h, "K %08x %u %02x%02x%02x %02x%02x%02x %u", colors_.trackId, static_cast<unsigned>(colors_.flags),
+             colors_.main[0], colors_.main[1], colors_.main[2], colors_.second[0], colors_.second[1], colors_.second[2],
+             colorsCount_);
+    return h;
+  }
+  std::string moodsLine(unsigned n) const {
+    std::string s = "Q ";
+    char h[16];
+    snprintf(h, sizeof h, "%08x %u", moodsTrack_, moodsCount_);
+    s += h;
+    for (unsigned i = 0; i < n && i < kMaxLyricsLines; ++i) s += " " + std::to_string(moods_[i]);
+    return s;
+  }
+  std::string tempoLine() const {
+    char h[48];
+    snprintf(h, sizeof h, "M %08x %u %u", tempoTrack_, static_cast<unsigned>(tempoBpm_), tempoCount_);
+    return h;
+  }
+  // v1.6 §14, as MusicLink::Impl does it (with cfg.powerOff / cfg.lineArtBytes): POWER_OFF is a flag
+  // the sketch picks up; drawn lines go into the store in the memory the UI lends.
+  void onPowerOff() override {
+    log(Json("power_off"));
+    ++powerOffs_;
+  }
+  void onLineArtBegin(const LineArtBeginFrame& b) override {
+    const bool ok = lineArt_.begin(b);
+    log(Json("line_art_begin").u32hex("trackId", b.trackId).num("index", b.index).num("bpp", b.bpp).num("size", b.size)
+            .num("words", b.wordCount).num("ok", ok ? 1 : 0));
+    if (!ok) ++lineArtRefused_;
+  }
+  void onLineArtData(const LineArtDataFrame& d) override {
+    if (!lineArt_.add(d)) {
+      log(Json("line_art_data_refused").u32hex("trackId", d.trackId).num("index", d.index).num("offset", d.offset));
+      ++lineArtRefused_;
+    }
+  }
+  // The UI lends 3 x slotBytes while full-screen lyrics show (0: takes it back).
+  void lendLineArt(uint16_t slotBytes) {
+    lineArt_.setMemory(nullptr, 0);
+    lineArt_.configure(slotBytes);
+    lineArtMem_.assign(static_cast<size_t>(slotBytes) * kLineArtSlots, 0);
+    lineArt_.setMemory(slotBytes ? lineArtMem_.data() : nullptr, lineArtMem_.size());
+  }
+  std::string powerOffLine() const { return "O " + std::to_string(powerOffs_); }
+  // "A found bpp words size crc32(pixels) x,y,w,h,at;..." for line `index` of `trackId`.
+  std::string lineArtLine(uint32_t trackId, uint16_t index, uint32_t crc, uint16_t w, uint16_t h) const {
+    const uint8_t* px = nullptr;
+    const LineArtStore::Slot* sl = lineArt_.find(trackId, index, crc, w, h, &px);
+    if (sl == nullptr) return "A 0 " + std::to_string(lineArtRefused_);
+    char head[96];
+    snprintf(head, sizeof head, "A 1 %u %u %u %08x ", static_cast<unsigned>(sl->head.bpp), static_cast<unsigned>(sl->head.wordCount),
+             static_cast<unsigned>(sl->head.size), crc32(px, sl->head.size));
+    std::string out = head;
+    for (unsigned k = 0; k < sl->head.wordCount; ++k) {
+      const LineArtWord& wd = sl->head.words[k];
+      char wb[64];
+      snprintf(wb, sizeof wb, "%d,%d,%u,%u,%u;", wd.x, wd.y, wd.w, wd.h, wd.at);
+      out += wb;
+    }
+    return out;
+  }
   // v1.2 §10, as MusicLink::Impl + NowPlayingC3 do it: a bad secret is answered at once by the
   // glue (BAD_SECRET); a good one reaches the sketch, which (with an updater) answers READY.
   void onUpdateMode(const UpdateModeFrame& u) override {
@@ -307,7 +390,10 @@ class Device final : public ReceiverListener {
             .num("at", now_));
   }
   void onArtCleared(uint32_t trackId) override { log(Json("art_cleared").u32hex("trackId", trackId)); }
-  void onSessionCleared() override { log(Json("session_cleared")); }
+  void onSessionCleared() override {
+    lyrics_.clear();  // like the firmware (resetRxModelLocked): no player, no lyrics
+    log(Json("session_cleared"));
+  }
   // MusicLink::Impl::onSequenceGap (spec §6): at most one SYNC_REQUEST per burst of gaps.
   // Gaps within kSyncQuietMs (1000 ms) of the previous SYNC_REQUEST are ignored, not deferred.
   // (The firmware's "stack busy -> retry from loop()" path never triggers here: the sink never
@@ -409,6 +495,17 @@ class Device final : public ReceiverListener {
   bool haveReported_ = false;
   DisplaySettings reported_;  // the settings "in effect" (defaults until a SET_DISPLAY)
   LyricsStore lyrics_;
+  LineArtStore lineArt_;
+  std::vector<uint8_t> lineArtMem_;
+  unsigned powerOffs_ = 0, lineArtRefused_ = 0;
+  CoverColorsFrame colors_;
+  unsigned colorsCount_ = 0;
+  uint8_t moods_[kMaxLyricsLines] = {};
+  uint32_t moodsTrack_ = 0;
+  unsigned moodsCount_ = 0;
+  uint32_t tempoTrack_ = 0;
+  uint16_t tempoBpm_ = 0;
+  unsigned tempoCount_ = 0;
 };
 
 [[noreturn]] void usage() {
@@ -582,6 +679,42 @@ int main(int argc, char** argv) {
         const size_t n = encodeInfo(f, sizeof f, info);
         out.push_back("I " + toHex(f, n));
       }
+    } else if (t[0] == "INFO16" && t.size() == 14 && fromHex(t[7], bytes)) {
+      // INFO12's fields, then features2 lineArtBytes screenWidth screenHeight (v1.6 §14.1)
+      const std::string name(bytes.begin(), bytes.end());
+      Bytes buildBytes;
+      if (!fromHex(t[9], buildBytes)) {
+        out.push_back("E bad build id hex");
+      } else {
+        const std::string build(buildBytes.begin(), buildBytes.end());
+        DeviceInfo info;
+        info.artFormat = static_cast<ArtFormat>(strtoul(t[1].c_str(), nullptr, 10));
+        info.artWidth = static_cast<uint16_t>(strtoul(t[2].c_str(), nullptr, 10));
+        info.artHeight = static_cast<uint16_t>(strtoul(t[3].c_str(), nullptr, 10));
+        info.maxArtBytes = static_cast<uint32_t>(strtoul(t[4].c_str(), nullptr, 10));
+        info.features = static_cast<uint8_t>(strtoul(t[5].c_str(), nullptr, 10));
+        info.jpegQuality = static_cast<uint8_t>(strtoul(t[6].c_str(), nullptr, 10));
+        info.firmwareName = name.c_str();
+        info.maxLyricsBytes = static_cast<uint16_t>(strtoul(t[8].c_str(), nullptr, 10));
+        info.buildId = build.c_str();
+        info.features2 = static_cast<uint8_t>(strtoul(t[10].c_str(), nullptr, 10));
+        info.lineArtBytes = static_cast<uint16_t>(strtoul(t[11].c_str(), nullptr, 10));
+        info.screenWidth = static_cast<uint16_t>(strtoul(t[12].c_str(), nullptr, 10));
+        info.screenHeight = static_cast<uint16_t>(strtoul(t[13].c_str(), nullptr, 10));
+        uint8_t f[kMaxInfoSize];
+        const size_t n = encodeInfo(f, sizeof f, info);
+        out.push_back("I " + toHex(f, n));
+      }
+    } else if (t[0] == "LEND" && t.size() == 2) {
+      device.lendLineArt(static_cast<uint16_t>(strtoul(t[1].c_str(), nullptr, 10)));
+    } else if (t[0] == "POWEROFFS") {
+      out.push_back(device.powerOffLine());
+    } else if (t[0] == "LINEART" && t.size() == 6) {
+      out.push_back(device.lineArtLine(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 16)),
+                                       static_cast<uint16_t>(strtoul(t[2].c_str(), nullptr, 10)),
+                                       static_cast<uint32_t>(strtoul(t[3].c_str(), nullptr, 16)),
+                                       static_cast<uint16_t>(strtoul(t[4].c_str(), nullptr, 10)),
+                                       static_cast<uint16_t>(strtoul(t[5].c_str(), nullptr, 10))));
     } else if (t[0] == "REPORT") {
       device.report();
     } else if (t[0] == "LYRICS") {
@@ -595,6 +728,12 @@ int main(int argc, char** argv) {
         const std::string th = toHex(reinterpret_cast<const uint8_t*>(txt), strlen(txt));
         out.push_back("Y " + std::to_string(l.startMs(i)) + " " + (th.empty() ? "-" : th));
       }
+    } else if (t[0] == "TEMPO") {
+      out.push_back(device.tempoLine());
+    } else if (t[0] == "COLORS") {
+      out.push_back(device.colorsLine());
+    } else if (t[0] == "MOODS" && t.size() == 2) {
+      out.push_back(device.moodsLine(static_cast<unsigned>(strtoul(t[1].c_str(), nullptr, 10))));
     } else if (t[0] == "LYRICSAT" && t.size() == 2) {
       out.push_back("A " + std::to_string(device.lyrics().lineAt(static_cast<uint32_t>(strtoul(t[1].c_str(), nullptr, 10)))));
     } else if (t[0] == "QUIT") {

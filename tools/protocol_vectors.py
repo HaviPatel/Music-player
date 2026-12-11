@@ -72,10 +72,41 @@ def lyrics_lines(tid, first, lines):
     return out
 
 def lyrics_none(tid): return u8(0x52) + u32(tid)
+def tempo(tid, bpm_x100): return u8(0x12) + u32(tid) + u16(bpm_x100)
+
+# v1.5 (§13): cover colours, lyric feelings
+def cover_colors(tid, flags, main, second):
+    return u8(0x13) + u32(tid) + u8(flags) + bytes(main) + bytes(second)
+
+# v1.6 (§14): switching off, drawn lyrics
+def power_off(): return u8(0x41)
+
+def line_art_begin(tid, index, text_crc, w, h, bpp, size, words):
+    out = u8(0x54) + u32(tid) + u16(index) + u32(text_crc) + u16(w) + u16(h) + u8(bpp) + u32(size) + u8(len(words))
+    for x, y, ww, hh, at in words:
+        out += struct.pack("<hhHHH", x, y, ww, hh, at)
+    return out
+
+def line_art_data(tid, index, offset, data): return u8(0x55) + u32(tid) + u16(index) + u32(offset) + data
+
+def lyrics_moods(tid, first, moods): return u8(0x53) + u32(tid) + u16(first) + u8(len(moods)) + bytes(moods)
 
 # v1.2 (§10): installs from the phone
 def update_mode(secret): return u8(0x60) + string(secret)
 def update_status(status, ssid): return u8(0x84) + u8(status) + string(ssid)
+
+# v1.3 shows (PROTOCOL.md §11)
+def show_begin(show_id, build, size, crc): return u8(0x70) + string(show_id) + string(build) + u32(size) + u32(crc)
+def show_chunk(offset, data): return u8(0x71) + u32(offset) + data
+def show_end(): return u8(0x72)
+def show_delete(show_id): return u8(0x73) + string(show_id)
+def set_screensaver(show_id, delay_s): return u8(0x74) + string(show_id) + u16(delay_s)
+def show_status(status, received, show_id): return u8(0x85) + u8(status) + u32(received) + string(show_id)
+def shows(free, total, screensaver, delay_s, items):
+    out = u8(0x86) + u32(free) + u32(total) + string(screensaver) + u16(delay_s) + u8(len(items))
+    for show_id, build, size in items:
+        out += string(show_id) + string(build) + u32(size)
+    return out
 
 def info(version, fmt, w, h, max_bytes, features, jpeg_q, name):
     return (u8(version) + u8(fmt) + u16(w) + u16(h) + u32(max_bytes) + u8(features)
@@ -106,10 +137,14 @@ def packetize(frame: bytes, mtu: int, seq: int):
 def hx(b: bytes) -> str: return b.hex()
 
 def main():
+    from showfile import pack as pack_show  # (same folder)
     title, artist, album = "Blinding Lights", "The Weeknd", "After Hours"
     tid = track_id(title, artist, album)
     jpeg_like = bytes(range(0, 40))  # stand-in payload for chunking tests
     art_crc = crc32(jpeg_like)
+    # a tiny .show: 2 frames of 8x8, 100 ms each (the "JPEGs" are stand-ins starting with FF D8)
+    show_file = pack_show(8, 8, 100, [b"\xff\xd8" + bytes(range(1, 11)) + b"\xff\xd9",
+                                     b"\xff\xd8" + bytes(range(20, 26)) + b"\xff\xd9"])
 
     frames = {
         "hello": hello(),
@@ -139,10 +174,36 @@ def main():
                                               (17250, "Café ☕ 日本")]),
         "lyrics_lines_unsynced": lyrics_lines(tid, 0, [(0xFFFFFFFF, "Plain line")]),
         "lyrics_none": lyrics_none(tid),
+        "tempo": tempo(tid, 11800),
+        "tempo_unknown": tempo(tid, 0),
+        "set_display_eyes": display(170, 1100, 30, 1050, 1100, 0, 2, 0b10, 0x40),
+        # v1.5 additions (PROTOCOL.md §13): golden-hour orange + deep red; then a black-and-white cover
+        "cover_colors": cover_colors(tid, 1, (0xFD, 0x80, 0x3B), (0xAE, 0x29, 0x36)),
+        "cover_colors_none": cover_colors(tid, 0, (0, 0, 0), (0, 0, 0)),
+        "lyrics_moods": lyrics_moods(tid, 1, [0, 2, 1, 5]),
+        # v1.6 additions (PROTOCOL.md §14): line 2 ("Café ☕ 日本") as two 4-bit words on a 240x320 screen
+        "power_off": power_off(),
+        "line_art_begin": line_art_begin(tid, 2, crc32("Café ☕ 日本".encode("utf-8")), 240, 320, 4, 6,
+                                         [(14, 120, 3, 2, 0), (-2, 160, 2, 2, 450)]),
+        "line_art_data": line_art_data(tid, 2, 0, bytes([0x0F, 0x80, 0xFF, 0xF0, 0x7F, 0xF7])),
         # v1.2 additions (PROTOCOL.md §10)
         "update_mode": update_mode("Zt8sQ2mN4vXc7LpA"),
         "update_status_ready": update_status(0, "MusicLink-1A2B"),
         "update_status_no_updater": update_status(1, ""),
+        # v1.3 additions (PROTOCOL.md §11)
+        "show_begin": show_begin("xm5", "xm5@1.0.0+3f2a1b0", len(show_file), crc32(show_file)),
+        "show_chunk_0": show_chunk(0, show_file[:40]),
+        "show_chunk_1": show_chunk(40, show_file[40:]),
+        "show_end": show_end(),
+        "show_delete": show_delete("xm5"),
+        "set_screensaver": set_screensaver("xm5", 60),
+        "set_screensaver_off": set_screensaver("", 60),
+        "show_status_ready": show_status(0, 0, "xm5"),
+        "show_status_progress": show_status(1, 4096, "xm5"),
+        "show_status_done": show_status(2, len(show_file), "xm5"),
+        "show_status_no_space": show_status(3, 0, "xm5"),
+        "shows": shows(1302528, 1433600, "xm5", 60, [("xm5", "xm5@1.0.0+3f2a1b0", 153600)]),
+        "shows_empty": shows(1433600, 1433600, "", 60, []),
     }
 
     # A full phone->device session at the minimum MTU (23): every frame in
@@ -170,6 +231,16 @@ def main():
                                + string("nowplaying-c3@1.2.0+3f2a1b0")),
         "info_example_v12_no_lyrics": hx(info(1, 1, 220, 220, 24576, 0b10011, 0, "MusicLink C3 1.2") + u16(0)
                                          + string("nowplaying-c3@1.2.0+3f2a1b0")),
+        "info_example_v13": hx(info(1, 1, 220, 220, 24576, 0b111111, 0, "MusicLink C3 1.3") + u16(8192)
+                               + string("nowplaying-c3@1.3.0+3f2a1b0")),
+        "info_example_v14": hx(info(1, 1, 220, 220, 24576, 0b1111111, 0, "MusicLink C3 1.4") + u16(8192)
+                               + string("nowplaying-c3@1.4.0+3f2a1b0")),
+        "info_example_v15": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.5") + u16(8192)
+                               + string("nowplaying-c3@1.5.0+3f2a1b0")),
+        "info_example_v16": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.6") + u16(8192)
+                               + string("nowplaying-c3@1.6.0+3f2a1b0") + u8(0b11) + u16(16384) + u16(240) + u16(320)),
+        "show_file_hex": hx(show_file),
+        "show_file_crc32": f"{crc32(show_file):08x}",
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],
         "packetize_mtu517_track": [hx(p) for p in packetize(frames["track"], 517, 5)[0]],
         "session_mtu23": {"frames": session_order, "packets": [hx(p) for p in session_packets]},

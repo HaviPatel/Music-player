@@ -66,8 +66,14 @@ inline void fromPhone(LGFX& d, MusicLink& link, const char* secret) {
     link.replyUpdate(MusicLinkUpdateStatus::NoUpdater);
     return;
   }
+  if (!link.replyUpdate(MusicLinkUpdateStatus::Ready, ssid)) {
+    // The phone wouldn't learn the hotspot's name: undo the handover and stay (it can ask again).
+    Serial.println("update: couldn't answer the phone, staying");
+    mlupdater::endPhoneSession();
+    mlupdater::bootInto(esp_ota_get_running_partition());
+    return;
+  }
   mlupdater::trialConfirm();  // handing over on purpose: this program works
-  link.replyUpdate(MusicLinkUpdateStatus::Ready, ssid);
   Serial.printf("update: installing from the phone, starting the updater (hotspot %s)\n", ssid);
   screen(d, "Update mode", "from your phone");
   delay(500);  // let UPDATE_STATUS reach the phone

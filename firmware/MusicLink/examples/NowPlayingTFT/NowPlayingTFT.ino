@@ -122,6 +122,7 @@ void setup() {
     for (;;) delay(1000);
   }
 
+  app.enableEyes();  // the "Eyes" display mode (PROTOCOL.md §12)
   app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d\n", (int)tft.width(), (int)tft.height(), app.settings().rotation);
 }

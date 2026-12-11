@@ -38,6 +38,18 @@ pause, next, previous and seek.
   joins its own hotspot and sends the program over Wi-Fi. A new program that doesn't start properly
   three times sends the display back to the updater, so nothing needs a USB cable
   ([`docs/PROTOCOL.md`](docs/PROTOCOL.md) §10, [`firmware/README.md`](firmware/README.md)).
+* The Library also has **screensavers** (shows): animations the display keeps in its spare flash
+  and plays by itself once the music has stopped for a minute. They go over Bluetooth while the
+  music keeps playing (§11). The first one is **XM5**: black over-ear headphones turning on black.
+* **Eyes** (Display tab ▸ Eyes, NowPlayingC3 1.4): two glowing eyes that bob on the song's beat
+  (the app looks the tempo up on Deezer), look surprised at a new song and fall asleep when the
+  music stays paused (§12). Since 1.5 they take the cover's colour and react to feelings in the
+  lyrics (heart eyes for "pyaar", tears for "aansu"), and the lyrics screen uses the cover's colours
+  (§13). Hindi and Urdu lyrics are romanized the way people type them (Hinglish / Roman Urdu).
+* **AI lyrics** (Settings ▸ AI Lyrics, optional): with your own free OpenRouter or NVIDIA key,
+  NVIDIA's Nemotron 3 Ultra reads each new song once, finds every line's feeling by its meaning and
+  romanizes Hindi, Urdu, Punjabi and other scripts the way fans type them; answers are saved per
+  song. `tools/lyrics-ai` measures it (97% of feelings right vs 52% for the word lists).
 
 ---
 
@@ -61,14 +73,21 @@ Supported chips: ESP32, ESP32-S3, ESP32-C3 and ESP32-C6. The ESP32-S2 has no Blu
 
 ## 2. Install the Android app
 
-**Download the APK:** open the repository's **Actions** tab, choose the latest green **Build** run
-on this branch, and download the **MusicLink-apk** artifact. It's a zip containing:
+**Download the APK** on the phone:
+<https://github.com/havipatel/music-player/releases/download/app/MusicLink.apk> (the release
+**app**, rebuilt on every push to the default branch; no login). Open it and allow your browser or
+Files app to install it. Requires Android 8.0 or newer.
 
-* `MusicLink.apk`: the optimized release build. Install this one.
-* `MusicLink-debug.apk`: the same app, unoptimized, for debugging.
+**Updates install from inside the app:** it checks GitHub when you open it (at most every 6 hours),
+or tap *Settings → Check for Updates*. A newer build shows up at the top of Settings: tap
+**Install**, then **Update** in Android's question. The first time, Android asks you to allow
+installs from Music Link (*Allow Installs* takes you there). Your settings and devices stay; no
+uninstalling.
 
-Both are signed with the same key (`android/app/musiclink.keystore`), so later builds install over
-earlier ones. Requires Android 8.0 or newer.
+Every build is signed with the same key (`android/app/musiclink.keystore`), so each one installs over
+the last; its version is `1.2.<build number>` (`musiclink.versionBase` in `android/gradle.properties`
+plus the GitHub Actions run number). The Actions tab also has every build as the **MusicLink-apk**
+artifact, with `MusicLink-debug.apk` (unoptimized, for debugging) next to `MusicLink.apk`.
 
 **First launch** walks you through the permissions:
 

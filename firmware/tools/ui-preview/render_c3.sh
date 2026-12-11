@@ -19,7 +19,8 @@ OUT="${1:-$FW/build/ui-preview-c3}"
 mkdir -p "$OUT/art" "$OUT/frames" "$OUT/obj"
 
 # LovyanGFX: its portable sources once (slow), cached in $OUT/obj.
-LGFX_SRC=("$LGFX/lgfx/v1/lgfx_v1.cpp" $(find "$LGFX/lgfx/utility" "$LGFX/lgfx/Fonts" -name '*.c' | sort))
+mapfile -t LGFX_C < <(find "$LGFX/lgfx/utility" "$LGFX/lgfx/Fonts" -name '*.c' | sort)
+LGFX_SRC=("$LGFX/lgfx/v1/lgfx_v1.cpp" "${LGFX_C[@]}")
 OBJS=()
 for src in "${LGFX_SRC[@]}"; do
   o="$OUT/obj/$(basename "$src").o"
@@ -32,8 +33,9 @@ done
 rm -f "$OUT/render_c3" "$OUT/render_tft"
 g++ -std=c++17 -O1 -Wall -Wextra -D__LINUX__ -DNO_SIMD -DRENDER_LGFX -DLGFX_LINUX_FB -I"$HERE" -I"$LGFX" -I"$JPEGDEC" \
   -I"$FW/MusicLink/src" -I"$FW/MusicLink/examples/NowPlayingC3" "$HERE/render_tft.cpp" "$JPEGDEC/JPEGDEC.cpp" \
-  "$FW/MusicLink/src/MusicLinkProtocol.cpp" "${OBJS[@]}" -o "$OUT/render_c3" 2>&1 | grep -v -e "$JPEGDEC" -e "$LGFX" || true
+  "$FW/MusicLink/src/MusicLinkProtocol.cpp" "${OBJS[@]}" -o "$OUT/render_c3" 2>&1 | { grep -v -e "$JPEGDEC" -e "$LGFX" || true; }
 
+"$OUT/render_c3" 240 320 x - copycheck  # the cover copy still counts while lent (1.6.0 bug)
 S="$("$OUT/render_c3" 240 320 x - | sed 's/.*art=//')"
 C=$((S / 2))
 convert -size ${S}x${S} radial-gradient:'#ff5a4e'-'#3b0306' -fill '#120002' \
@@ -48,12 +50,18 @@ for v in portrait landscape lyrics anim-lyrics anim-landscape; do
   "$OUT/render_c3" 240 320 "$OUT/frames/$v" "$OUT/art" "$v"
 done
 for v in portrait landscape lyrics; do
-  montage $(ls -v "$OUT/frames/$v"_*.ppm) -tile x2 -geometry +8+8 -background '#9a9a9a' "$OUT/c3-$v.png"
+  mapfile -t frames < <(ls -v "$OUT/frames/$v"_*.ppm)
+  montage "${frames[@]}" -tile x2 -geometry +8+8 -background '#9a9a9a' "$OUT/c3-$v.png"
 done
 for v in anim-lyrics anim-landscape; do  # frames are 1/30 s apart
-  convert -delay 3.33 -loop 0 $(ls -v "$OUT/frames/$v"_*.ppm) -layers Optimize "$OUT/c3-$v.gif"
+  mapfile -t frames < <(ls -v "$OUT/frames/$v"_*.ppm)
+  convert -delay 3.33 -loop 0 "${frames[@]}" -layers Optimize "$OUT/c3-$v.gif"
 done
-echo "wrote $OUT/c3-{portrait,landscape,lyrics}.png and $OUT/c3-anim-{lyrics,landscape}.gif"
+# 1.6.2 karaoke sweep across the phone's word pictures (checks itself: fails if the sweep is off)
+"$OUT/render_c3" 240 320 "$OUT/frames/art-sweep" "$OUT/art" art-sweep
+mapfile -t frames < <(ls -v "$OUT/frames/art-sweep"_*.ppm)
+montage "${frames[@]}" -tile x1 -geometry +8+8 -background '#9a9a9a' "$OUT/c3-art-sweep.png"
+echo "wrote $OUT/c3-{portrait,landscape,lyrics,art-sweep}.png and $OUT/c3-anim-{lyrics,landscape}.gif"
 if [[ "${UPDATE_README_IMAGE:-0}" == "1" ]]; then
   P="$FW/MusicLink/extras/preview"
   montage "$OUT/frames/portrait"_2playing.ppm "$OUT/frames/portrait"_4paused.ppm "$OUT/frames/portrait"_1waiting.ppm \

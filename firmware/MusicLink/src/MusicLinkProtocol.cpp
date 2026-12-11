@@ -270,7 +270,7 @@ void DisplaySettings::clamp() {
   gamma = clampTo<uint16_t>(gamma, 500, 2000);
   saturation = clampTo<uint16_t>(saturation, 0, 2000);
   rotation = clampTo<uint8_t>(rotation, 0, 3);
-  mode = clampTo<uint8_t>(mode, 0, 1);
+  mode = clampTo<uint8_t>(mode, 0, 2);  // (2 = eyes: devices without INFO bit6 use 0..1)
   flags &= static_cast<uint8_t>(kDisplayLandscapeLyrics | kDisplayShowProgress);
 }
 
@@ -338,6 +338,144 @@ bool parseLyricsNone(const uint8_t* f, size_t len, uint32_t& trackId) {
   if (!isType(f, len, FrameType::LyricsNone) || len < 5) return false;
   trackId = rd32(f + 1);
   return true;
+}
+
+bool parseTempo(const uint8_t* f, size_t len, uint32_t& trackId, uint16_t& bpmX100) {
+  if (!isType(f, len, FrameType::Tempo) || len < 7) return false;
+  trackId = rd32(f + 1);
+  bpmX100 = rd16(f + 5);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// v1.5 §13 cover colours, lyric feelings
+// ---------------------------------------------------------------------------
+bool parseCoverColors(const uint8_t* f, size_t len, CoverColorsFrame& out) {
+  if (!isType(f, len, FrameType::CoverColors) || len < 12) return false;
+  out.trackId = rd32(f + 1);
+  out.flags = f[5];
+  for (int i = 0; i < 3; ++i) {
+    out.main[i] = f[6 + i];
+    out.second[i] = f[9 + i];
+  }
+  return true;
+}
+
+bool parseLyricsMoods(const uint8_t* f, size_t len, LyricsMoodsFrame& out) {
+  if (!isType(f, len, FrameType::LyricsMoods) || len < 8) return false;
+  out.trackId = rd32(f + 1);
+  out.first = rd16(f + 5);
+  out.count = f[7];
+  if (len < 8u + out.count) return false;
+  out.moods = f + 8;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// v1.6 §14 switching off, drawn lyrics
+// ---------------------------------------------------------------------------
+bool parsePowerOff(const uint8_t* f, size_t len) { return isType(f, len, FrameType::PowerOff); }
+
+uint32_t lineArtWordBytes(uint16_t w, uint16_t h, uint8_t bpp) {
+  return (static_cast<uint32_t>(w) * bpp + 7u) / 8u * h;
+}
+
+bool parseLineArtBegin(const uint8_t* f, size_t len, LineArtBeginFrame& out) {
+  if (!isType(f, len, FrameType::LineArtBegin) || len < 21) return false;
+  const uint8_t n = f[20];
+  if (n == 0 || n > kLineArtMaxWords || len < 21u + 10u * n) return false;
+  LineArtBeginFrame b;
+  b.trackId = rd32(f + 1);
+  b.index = rd16(f + 5);
+  b.textCrc = rd32(f + 7);
+  b.width = rd16(f + 11);
+  b.height = rd16(f + 13);
+  b.bpp = f[15];
+  b.size = rd32(f + 16);
+  b.wordCount = n;
+  for (uint8_t i = 0; i < n; ++i) {
+    const uint8_t* w = f + 21 + 10 * i;
+    b.words[i].x = static_cast<int16_t>(rd16(w));
+    b.words[i].y = static_cast<int16_t>(rd16(w + 2));
+    b.words[i].w = rd16(w + 4);
+    b.words[i].h = rd16(w + 6);
+    b.words[i].at = rd16(w + 8);
+  }
+  out = b;
+  return true;
+}
+
+bool parseLineArtData(const uint8_t* f, size_t len, LineArtDataFrame& out) {
+  if (!isType(f, len, FrameType::LineArtData) || len < 11) return false;
+  out.trackId = rd32(f + 1);
+  out.index = rd16(f + 5);
+  out.offset = rd32(f + 7);
+  out.data = f + 11;
+  out.length = len - 11;
+  return true;
+}
+
+void LineArtStore::setMemory(uint8_t* p, size_t n) {
+  mem_ = p != nullptr && slotBytes_ > 0 && n >= kLineArtSlots * static_cast<size_t>(slotBytes_) ? p : nullptr;
+  clear();
+}
+
+void LineArtStore::clear() {
+  for (Slot& s : slots_) {
+    s.used = false;
+    s.received = 0;
+  }
+  ++version_;
+}
+
+bool LineArtStore::begin(const LineArtBeginFrame& b) {
+  Slot& s = slots_[b.index % kLineArtSlots];
+  const bool had = s.used;
+  s.used = false;
+  s.received = 0;
+  if (had) ++version_;
+  if (mem_ == nullptr || (b.bpp != 2 && b.bpp != 4) || b.size == 0 || b.size > slotBytes_ || b.wordCount == 0 ||
+      b.wordCount > kLineArtMaxWords || b.width == 0 || b.height == 0)
+    return false;
+  uint32_t total = 0;
+  for (uint8_t i = 0; i < b.wordCount; ++i) {
+    const LineArtWord& w = b.words[i];
+    if (w.w == 0 || w.h == 0 || w.w > b.width || w.h > kLineArtMaxWordH || w.h > b.height) return false;
+    total += lineArtWordBytes(w.w, w.h, b.bpp);
+  }
+  if (total != b.size) return false;
+  s.head = b;
+  s.used = true;
+  return true;
+}
+
+bool LineArtStore::add(const LineArtDataFrame& d) {
+  if (mem_ == nullptr) return false;
+  const size_t i = d.index % kLineArtSlots;
+  Slot& s = slots_[i];
+  if (!s.used || s.head.trackId != d.trackId || s.head.index != d.index || s.complete()) return false;
+  if (d.offset != s.received || d.length > s.head.size - s.received) {
+    s.used = false;  // out of order or too much: this line won't be whole
+    s.received = 0;
+    ++version_;
+    return false;
+  }
+  memcpy(slotData(i) + s.received, d.data, d.length);
+  s.received += static_cast<uint32_t>(d.length);
+  if (s.complete()) ++version_;
+  return true;
+}
+
+const LineArtStore::Slot* LineArtStore::find(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width,
+                                             uint16_t height, const uint8_t** data) const {
+  if (mem_ == nullptr) return nullptr;
+  const size_t i = index % kLineArtSlots;
+  const Slot& s = slots_[i];
+  if (!s.complete() || s.head.trackId != trackId || s.head.index != index || s.head.textCrc != textCrc ||
+      s.head.width != width || s.head.height != height)
+    return nullptr;
+  if (data != nullptr) *data = slotData(i);
+  return &s;
 }
 
 // ---------------------------------------------------------------------------
@@ -546,8 +684,11 @@ size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   const char* build = info.buildId != nullptr ? info.buildId : "";
   const size_t b = utf8TruncatedLength(build, kMaxBuildIdBytes);
   // §10.1: a buildId needs maxLyricsBytes in front of it, so it is then always sent
-  const bool lyricsField = info.maxLyricsBytes > 0 || b > 0;
-  const size_t total = 12 + 1 + n + (lyricsField ? 2 : 0) + (b > 0 ? 1 + b : 0);
+  const bool v16 = info.features2 != 0 || info.lineArtBytes != 0 || info.screenWidth != 0 ||
+                   info.screenHeight != 0;  // §14.1: after buildId (then always sent, maybe "")
+  const bool buildField = b > 0 || v16;
+  const bool lyricsField = info.maxLyricsBytes > 0 || buildField;
+  const size_t total = 12 + 1 + n + (lyricsField ? 2 : 0) + (buildField ? 1 + b : 0) + (v16 ? 7 : 0);
   if (out == nullptr || cap < total) return 0;
   out[0] = info.protocolVersion;
   out[1] = static_cast<uint8_t>(info.artFormat);
@@ -559,9 +700,16 @@ size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info) {
   out[12] = static_cast<uint8_t>(n);
   memcpy(out + 13, name, n);
   if (lyricsField) wr16(out + 13 + n, info.maxLyricsBytes);
-  if (b > 0) {
+  if (buildField) {
     out[15 + n] = static_cast<uint8_t>(b);
     memcpy(out + 16 + n, build, b);
+  }
+  if (v16) {
+    uint8_t* p = out + 16 + n + b;
+    p[0] = info.features2;
+    wr16(p + 1, info.lineArtBytes);
+    wr16(p + 3, info.screenWidth);
+    wr16(p + 5, info.screenHeight);
   }
   return total;
 }
@@ -640,6 +788,173 @@ Reassembler::Result Reassembler::push(const uint8_t* packet, size_t len) {
   return Result::FrameReady;
 }
 
+
+// ---------------------------------------------------------------------------
+// v1.3 §11 shows
+// ---------------------------------------------------------------------------
+const char* toString(ShowStatus s) {
+  switch (s) {
+    case ShowStatus::Ready: return "READY";
+    case ShowStatus::Progress: return "PROGRESS";
+    case ShowStatus::Done: return "DONE";
+    case ShowStatus::NoSpace: return "NO_SPACE";
+    case ShowStatus::BadData: return "BAD_DATA";
+    case ShowStatus::Aborted: return "ABORTED";
+    case ShowStatus::FlashError: return "FLASH_ERROR";
+    case ShowStatus::BadRequest: return "BAD_REQUEST";
+  }
+  return "?";
+}
+
+bool isValidShowId(const char* id) {
+  if (id == nullptr || id[0] == '\0') return false;
+  size_t n = 0;
+  for (; id[n] != '\0'; ++n) {
+    const char c = id[n];
+    if (n >= kMaxShowIdBytes) return false;
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+  }
+  return true;
+}
+
+namespace {
+// A `str` at pos into dst (capacity cap + 1), cut to `cap` bytes; advances pos. Caller checked it.
+void copyStrCut(const uint8_t* f, size_t& pos, char* dst, size_t cap) {
+  const size_t n = f[pos];
+  const size_t keep = n <= cap ? n : 0;  // too long: "" (an id must not be silently changed)
+  memcpy(dst, f + pos + 1, keep);
+  dst[keep] = '\0';
+  pos += 1 + n;
+}
+size_t putStr(uint8_t* out, const char* s, size_t limit) {
+  const char* v = s != nullptr ? s : "";
+  const size_t n = utf8TruncatedLength(v, limit);
+  out[0] = static_cast<uint8_t>(n);
+  memcpy(out + 1, v, n);
+  return 1 + n;
+}
+}  // namespace
+
+bool parseShowBegin(const uint8_t* f, size_t len, ShowBeginFrame& out) {
+  if (!isType(f, len, FrameType::ShowBegin)) return false;
+  size_t pos = 1;
+  const size_t idPos = pos;
+  if (!skipStr(f, len, pos)) return false;
+  const size_t buildPos = pos;
+  if (!skipStr(f, len, pos)) return false;
+  if (len - pos < 8) return false;
+  size_t p = idPos;
+  copyStrCut(f, p, out.id, kMaxShowIdBytes);
+  p = buildPos;
+  const size_t bn = f[p];
+  const size_t keep = utf8TruncatedLength(reinterpret_cast<const char*>(f + p + 1), bn < kMaxShowBuildBytes ? bn : kMaxShowBuildBytes);
+  memcpy(out.build, f + p + 1, keep);
+  out.build[keep] = '\0';
+  out.size = rd32(f + pos);
+  out.crc32 = rd32(f + pos + 4);
+  return true;
+}
+
+bool parseShowChunk(const uint8_t* f, size_t len, uint32_t& offset, const uint8_t*& data, size_t& dataLen) {
+  if (!isType(f, len, FrameType::ShowChunk) || len < 5) return false;
+  offset = rd32(f + 1);
+  data = f + 5;
+  dataLen = len - 5;
+  return true;
+}
+
+bool parseShowDelete(const uint8_t* f, size_t len, char* id) {
+  if (!isType(f, len, FrameType::ShowDelete)) return false;
+  size_t pos = 1;
+  if (!skipStr(f, len, pos)) return false;
+  pos = 1;
+  copyStrCut(f, pos, id, kMaxShowIdBytes);
+  return true;
+}
+
+bool parseSetScreensaver(const uint8_t* f, size_t len, char* id, uint16_t& delaySec) {
+  if (!isType(f, len, FrameType::SetScreensaver)) return false;
+  size_t pos = 1;
+  if (!skipStr(f, len, pos) || len - pos < 2) return false;
+  delaySec = rd16(f + pos);
+  pos = 1;
+  copyStrCut(f, pos, id, kMaxShowIdBytes);
+  return true;
+}
+
+size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t received, const char* id) {
+  if (out == nullptr || cap < kMaxShowStatusFrameSize) return 0;
+  out[0] = static_cast<uint8_t>(FrameType::ShowStatus);
+  out[1] = static_cast<uint8_t>(status);
+  wr32(out + 2, received);
+  return 6 + putStr(out + 6, id, kMaxShowIdBytes);
+}
+
+size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalBytes, const char* screensaver,
+                   uint16_t delaySec, const ShowListEntry* items, size_t count) {
+  if (out == nullptr || cap < kMaxShowsFrameSize || count > kMaxShows || (count > 0 && items == nullptr)) return 0;
+  size_t n = 0;
+  out[n++] = static_cast<uint8_t>(FrameType::Shows);
+  wr32(out + n, freeBytes);
+  wr32(out + n + 4, totalBytes);
+  n += 8;
+  n += putStr(out + n, screensaver, kMaxShowIdBytes);
+  wr16(out + n, delaySec);
+  n += 2;
+  out[n++] = static_cast<uint8_t>(count);
+  for (size_t i = 0; i < count; ++i) {
+    n += putStr(out + n, items[i].id, kMaxShowIdBytes);
+    n += putStr(out + n, items[i].build, kMaxShowBuildBytes);
+    wr32(out + n, items[i].size);
+    n += 4;
+  }
+  return n;
+}
+
+bool parseShowHeader(const uint8_t* d, size_t len, ShowHeader& out) {
+  if (d == nullptr || len < kShowHeaderBytes || rd32(d) != kShowFileMagic) return false;
+  if (d[4] != 1 || d[5] != 1) return false;  // version 1, JPEG frames
+  ShowHeader h;
+  h.width = rd16(d + 6);
+  h.height = rd16(d + 8);
+  h.frameCount = rd16(d + 10);
+  h.frameMs = rd16(d + 12);
+  h.flags = rd16(d + 14);
+  if (h.width < 1 || h.width > kMaxShowSide || h.height < 1 || h.height > kMaxShowSide) return false;
+  if (h.frameCount < 1 || h.frameCount > kMaxShowFrames || h.frameMs < 20 || h.frameMs > 10000) return false;
+  out = h;
+  return true;
+}
+
+bool showFrameEntryValid(uint32_t off, uint32_t size, size_t fileLen, uint16_t frameCount) {
+  return off >= showTableEnd(frameCount) && size >= 4 && off <= fileLen && size <= fileLen - off;
+}
+
+bool parseShowFile(const uint8_t* d, size_t len, ShowHeader& out) {
+  ShowHeader h;
+  if (!parseShowHeader(d, len, h) || showTableEnd(h.frameCount) > len) return false;
+  for (uint16_t i = 0; i < h.frameCount; ++i) {
+    const uint32_t off = rd32(d + kShowHeaderBytes + 8u * i);
+    const uint32_t size = rd32(d + kShowHeaderBytes + 8u * i + 4);
+    if (!showFrameEntryValid(off, size, len, h.frameCount)) return false;
+    if (d[off] != 0xFF || d[off + 1] != 0xD8) return false;
+  }
+  out = h;
+  return true;
+}
+
+bool showFrame(const uint8_t* d, size_t len, uint16_t i, const uint8_t*& jpeg, uint32_t& jpegLen) {
+  if (d == nullptr || len < kShowHeaderBytes) return false;
+  const uint16_t count = rd16(d + 10);
+  if (i >= count || kShowHeaderBytes + 8u * (i + 1u) > len) return false;
+  const uint32_t off = rd32(d + kShowHeaderBytes + 8u * i);
+  const uint32_t size = rd32(d + kShowHeaderBytes + 8u * i + 4);
+  if (off > len || size > len - off) return false;
+  jpeg = d + off;
+  jpegLen = size;
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Receiver
 // ---------------------------------------------------------------------------
@@ -653,6 +968,7 @@ void Receiver::reset() {
   art_.active = false;
   art_.buf = nullptr;
   ignoreCount_ = 0;
+  abortShow(ShowStatus::Aborted, false);  // a disconnect: drop it (no one to tell)
 }
 
 void Receiver::ignore(uint32_t artId) {
@@ -751,9 +1067,64 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
       if ((ok = parseLyricsNone(f, len, tid))) listener_.onLyricsNone(tid);
       break;
     }
+    case FrameType::Tempo: {
+      uint32_t tid = 0;
+      uint16_t bpm = 0;
+      if ((ok = parseTempo(f, len, tid, bpm))) listener_.onTempo(tid, bpm);
+      break;
+    }
+    case FrameType::CoverColors: {
+      CoverColorsFrame c;
+      if ((ok = parseCoverColors(f, len, c))) listener_.onCoverColors(c);
+      break;
+    }
+    case FrameType::LyricsMoods: {
+      LyricsMoodsFrame m;
+      if ((ok = parseLyricsMoods(f, len, m))) listener_.onLyricsMoods(m);
+      break;
+    }
+    case FrameType::PowerOff:
+      if ((ok = parsePowerOff(f, len))) listener_.onPowerOff();
+      break;
+    case FrameType::LineArtBegin: {
+      LineArtBeginFrame b;
+      if ((ok = parseLineArtBegin(f, len, b))) listener_.onLineArtBegin(b);
+      break;
+    }
+    case FrameType::LineArtData: {
+      LineArtDataFrame d;
+      if ((ok = parseLineArtData(f, len, d))) listener_.onLineArtData(d);
+      break;
+    }
     case FrameType::UpdateMode: {
       UpdateModeFrame u;
       if ((ok = parseUpdateMode(f, len, u))) listener_.onUpdateMode(u);
+      break;
+    }
+    case FrameType::ShowBegin: {
+      ShowBeginFrame b;
+      if ((ok = parseShowBegin(f, len, b))) handleShowBegin(b);
+      break;
+    }
+    case FrameType::ShowChunk: {
+      uint32_t offset = 0;
+      const uint8_t* data = nullptr;
+      size_t n = 0;
+      if ((ok = parseShowChunk(f, len, offset, data, n))) handleShowChunk(offset, data, n);
+      break;
+    }
+    case FrameType::ShowEnd:
+      handleShowEnd();
+      break;
+    case FrameType::ShowDelete: {
+      char id[kMaxShowIdBytes + 1];
+      if ((ok = parseShowDelete(f, len, id))) listener_.onShowDelete(id);
+      break;
+    }
+    case FrameType::SetScreensaver: {
+      char id[kMaxShowIdBytes + 1];
+      uint16_t delay = 0;
+      if ((ok = parseSetScreensaver(f, len, id, delay))) listener_.onSetScreensaver(id, delay);
       break;
     }
     default:
@@ -761,6 +1132,59 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
       break;
   }
   if (!ok) ++stats_.malformedFrames;
+}
+
+// §11.2: one show transfer at a time; bytes go straight to the listener (flash), the window
+// keeps what is in flight small.
+void Receiver::handleShowBegin(const ShowBeginFrame& b) {
+  abortShow(ShowStatus::Aborted, true);  // a new SHOW_BEGIN ends an unfinished one
+  ShowStatus st = ShowStatus::BadRequest;
+  if (isValidShowId(b.id) && b.size > 0) st = listener_.onShowBegin(b);
+  listener_.onShowStatus(st, 0, b.id);
+  if (st != ShowStatus::Ready) return;
+  show_.active = true;
+  show_.meta = b;
+  show_.received = 0;
+  show_.acked = 0;
+  show_.crc.reset();
+}
+
+void Receiver::handleShowChunk(uint32_t offset, const uint8_t* data, size_t len) {
+  if (!show_.active) return;  // after an abort the rest of its chunks are ignored
+  if (offset != show_.received || len > show_.meta.size - show_.received ||
+      offset + len > show_.acked + kShowWindow) {  // (a phone ignoring the window: refuse, safely)
+    abortShow(ShowStatus::Aborted, true);
+    return;
+  }
+  if (len == 0) return;
+  if (!listener_.onShowData(offset, data, len)) {
+    abortShow(ShowStatus::FlashError, true);
+    return;
+  }
+  show_.crc.update(data, len);
+  show_.received += static_cast<uint32_t>(len);
+  if (show_.received - show_.acked >= kShowAckEvery || show_.received == show_.meta.size) {
+    show_.acked = show_.received;
+    listener_.onShowStatus(ShowStatus::Progress, show_.received, show_.meta.id);
+  }
+}
+
+void Receiver::handleShowEnd() {
+  if (!show_.active) return;
+  show_.active = false;
+  ShowStatus st = ShowStatus::BadData;
+  if (show_.received == show_.meta.size && show_.crc.value() == show_.meta.crc32) {
+    st = listener_.onShowEnd(show_.meta);
+  }
+  if (st != ShowStatus::Done) listener_.onShowAbort();
+  listener_.onShowStatus(st, show_.received, show_.meta.id);
+}
+
+void Receiver::abortShow(ShowStatus why, bool notifyPeer) {
+  if (!show_.active) return;
+  show_.active = false;
+  listener_.onShowAbort();
+  if (notifyPeer) listener_.onShowStatus(why, show_.received, show_.meta.id);
 }
 
 void Receiver::abortArt(bool notifyPeer) {

@@ -51,21 +51,34 @@ enum class FrameType : uint8_t {
   Hello = 0x01,
   Track = 0x10,
   Playback = 0x11,
+  Tempo = 0x12,        // v1.4 §12
+  CoverColors = 0x13,  // v1.5 §13
   ArtBegin = 0x20,
   ArtChunk = 0x21,
   ArtEnd = 0x22,
   ArtClear = 0x23,
   SessionClear = 0x30,
   SetDisplay = 0x40,   // v1.1 §9.2
+  PowerOff = 0x41,     // v1.6 §14.2
   LyricsBegin = 0x50,  // v1.1 §9.3
   LyricsLines = 0x51,
   LyricsNone = 0x52,
+  LyricsMoods = 0x53,  // v1.5 §13
+  LineArtBegin = 0x54, // v1.6 §14.3
+  LineArtData = 0x55,
   UpdateMode = 0x60,   // v1.2 §10
+  ShowBegin = 0x70,    // v1.3 §11
+  ShowChunk = 0x71,
+  ShowEnd = 0x72,
+  ShowDelete = 0x73,
+  SetScreensaver = 0x74,
   Command = 0x80,
   ArtStatus = 0x81,
   SyncRequest = 0x82,
   DisplayState = 0x83,  // v1.1 §9.2
   UpdateStatus = 0x84,  // v1.2 §10
+  ShowStatus = 0x85,    // v1.3 §11
+  Shows = 0x86,
 };
 
 enum class PlayState : uint8_t { Stopped = 0, Playing = 1, Paused = 2, Buffering = 3 };
@@ -99,6 +112,15 @@ enum FeatureBits : uint8_t {
   kFeatureDisplaySettings = 1u << 2,  // v1.1: SET_DISPLAY / DISPLAY_STATE
   kFeatureLyrics = 1u << 3,           // v1.1: LYRICS_* (INFO carries maxLyricsBytes)
   kFeatureUpdateMode = 1u << 4,       // v1.2: UPDATE_MODE / UPDATE_STATUS (§10)
+  kFeatureShows = 1u << 5,            // v1.3: SHOW_* / SHOWS (§11)
+  kFeatureEyes = 1u << 6,             // v1.4: SET_DISPLAY mode 2 (eyes) and TEMPO (§12)
+  kFeatureColors = 1u << 7,           // v1.5: COVER_COLORS and LYRICS_MOODS (§13)
+};
+
+// v1.6 §14.1: INFO features2 bits (a trailing byte after buildId).
+enum Feature2Bits : uint8_t {
+  kFeature2PowerOff = 1u << 0,     // POWER_OFF (§14.2)
+  kFeature2DrawnLyrics = 1u << 1,  // LINE_ART_* (§14.3)
 };
 
 const char* toString(PlayState s);
@@ -190,7 +212,7 @@ bool parseSessionClear(const uint8_t* frame, size_t len);
 // ---------------------------------------------------------------------------
 // v1.1 §9.2 display settings
 // ---------------------------------------------------------------------------
-enum class DisplayMode : uint8_t { NowPlaying = 0, Lyrics = 1 };
+enum class DisplayMode : uint8_t { NowPlaying = 0, Lyrics = 1, Eyes = 2 };  // Eyes: v1.4 §12
 enum DisplayFlagBits : uint8_t {
   kDisplayLandscapeLyrics = 1u << 0,  // lyrics beside the cover in landscape now-playing
   kDisplayShowProgress = 1u << 1,
@@ -245,6 +267,97 @@ bool parseLyricsBegin(const uint8_t* frame, size_t len, LyricsBeginFrame& out);
 // Fails unless all `count` lines are present and well-formed.
 bool parseLyricsLines(const uint8_t* frame, size_t len, LyricsLinesFrame& out);
 bool parseLyricsNone(const uint8_t* frame, size_t len, uint32_t& trackId);
+// v1.4 §12: TEMPO (bpm x100, 0 = unknown).
+bool parseTempo(const uint8_t* frame, size_t len, uint32_t& trackId, uint16_t& bpmX100);
+
+// v1.5 §13: the cover's colours and the feelings in the lyrics.
+constexpr uint8_t kCoverHasColors = 0x01;  // COVER_COLORS flags bit0
+struct CoverColorsFrame {
+  uint32_t trackId = 0;
+  uint8_t flags = 0;
+  uint8_t main[3] = {0, 0, 0};    // R, G, B
+  uint8_t second[3] = {0, 0, 0};  // R, G, B
+  bool hasColors() const { return (flags & kCoverHasColors) != 0; }
+};
+enum class LyricMood : uint8_t { None = 0, Love, Sad, Happy, Party, Shine, Angry, Dizzy, Sleepy };
+constexpr uint8_t kMaxLyricMood = 8;  // (higher values read as None)
+struct LyricsMoodsFrame {
+  uint32_t trackId = 0;
+  uint16_t first = 0;
+  uint8_t count = 0;
+  const uint8_t* moods = nullptr;  // count bytes, inside the frame
+};
+bool parseCoverColors(const uint8_t* frame, size_t len, CoverColorsFrame& out);
+// Fails unless all `count` moods are present.
+bool parseLyricsMoods(const uint8_t* frame, size_t len, LyricsMoodsFrame& out);
+// ---------------------------------------------------------------------------
+// v1.6 §14.3 drawn lyrics: the phone draws each lyric line's words as small pictures
+// ---------------------------------------------------------------------------
+constexpr size_t kLineArtMaxWords = 24;
+constexpr size_t kLineArtSlots = 3;  // line i lives in slot i % 3
+constexpr uint16_t kLineArtMaxWordH = 160;
+struct LineArtWord {
+  int16_t x = 0, y = 0;  // top-left on the screen the line was laid out for
+  uint16_t w = 0, h = 0;
+  uint16_t at = 0;  // sung at this 1/1000 of the line
+};
+struct LineArtBeginFrame {
+  uint32_t trackId = 0;
+  uint16_t index = 0;
+  uint32_t textCrc = 0;  // CRC-32 of the line's text as sent in LYRICS_LINES
+  uint16_t width = 0, height = 0;  // the screen it was laid out for
+  uint8_t bpp = 0;  // 4 or 2
+  uint32_t size = 0;
+  uint8_t wordCount = 0;
+  LineArtWord words[kLineArtMaxWords];
+};
+struct LineArtDataFrame {
+  uint32_t trackId = 0;
+  uint16_t index = 0;
+  uint32_t offset = 0;
+  const uint8_t* data = nullptr;  // inside the frame
+  size_t length = 0;
+};
+// Fails for a wrong type, a short frame, 0 or more than 24 words, or words missing.
+bool parseLineArtBegin(const uint8_t* frame, size_t len, LineArtBeginFrame& out);
+bool parseLineArtData(const uint8_t* frame, size_t len, LineArtDataFrame& out);
+// Bytes of one word's picture (rows padded to a whole byte).
+uint32_t lineArtWordBytes(uint16_t w, uint16_t h, uint8_t bpp);
+bool parsePowerOff(const uint8_t* frame, size_t len);
+
+// The three slots of drawn lyric lines, in a buffer the owner lends (it can be taken back at any
+// time, e.g. when the screen needs it for something else). Not thread-safe: the owner locks.
+class LineArtStore {
+ public:
+  struct Slot {
+    LineArtBeginFrame head;
+    uint32_t received = 0;
+    bool used = false;  // a line was started here (and passed the checks)
+    bool complete() const { return used && received == head.size; }
+  };
+  // slotBytes: the data capacity of each slot (INFO lineArtBytes).
+  void configure(uint16_t slotBytes) { slotBytes_ = slotBytes; }
+  uint16_t slotBytes() const { return slotBytes_; }
+  // Lends `n` bytes (at least 3 x slotBytes for the store to work; less = nothing is kept).
+  // nullptr takes it back. Either way the slots are emptied.
+  void setMemory(uint8_t* p, size_t n);
+  bool hasMemory() const { return mem_ != nullptr; }
+  void clear();
+  bool begin(const LineArtBeginFrame& b);  // false: refused (the slot is emptied anyway)
+  bool add(const LineArtDataFrame& d);     // false: not this slot's line, or out of order (emptied)
+  // The complete line `index` if it matches; its words' pictures follow each other at *data.
+  const Slot* find(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width, uint16_t height,
+                   const uint8_t** data) const;
+  uint32_t version() const { return version_; }  // +1 whenever a line completes or slots empty
+
+ private:
+  uint8_t* slotData(size_t s) const { return mem_ + s * slotBytes_; }
+  uint8_t* mem_ = nullptr;
+  uint16_t slotBytes_ = 0;
+  Slot slots_[kLineArtSlots];
+  uint32_t version_ = 0;
+};
+
 // Iterates the lines of a parsed LYRICS_LINES frame: start with pos = 0. `text` is NOT
 // NUL-terminated (textLen bytes).
 bool nextLyricsLine(const LyricsLinesFrame& f, size_t& pos, uint32_t& startMs, const char*& text, uint8_t& textLen);
@@ -276,6 +389,75 @@ constexpr size_t kMaxUpdateStatusFrameSize = 2 + 1 + kMaxSsidBytes;
 // UPDATE_STATUS; `ssid` is cut to 32 bytes on a code point (nullptr = "").
 size_t encodeUpdateStatus(uint8_t* out, size_t cap, UpdateStatus status, const char* ssid);
 const char* toString(UpdateStatus s);
+
+// ---------------------------------------------------------------------------
+// v1.3 §11: shows (animations the device keeps and plays by itself)
+// ---------------------------------------------------------------------------
+constexpr size_t kMaxShowIdBytes = 31;
+constexpr size_t kMaxShowBuildBytes = 63;
+constexpr uint32_t kShowWindow = 4096;    // bytes the phone may send past the last ack
+constexpr uint32_t kShowAckEvery = 2048;  // PROGRESS at least this often
+constexpr size_t kMaxShows = 8;
+
+enum class ShowStatus : uint8_t {
+  Ready = 0,
+  Progress = 1,
+  Done = 2,
+  NoSpace = 3,
+  BadData = 4,
+  Aborted = 5,
+  FlashError = 6,
+  BadRequest = 7,
+};
+const char* toString(ShowStatus s);
+
+// 1-31 characters of a-z 0-9 '-'.
+bool isValidShowId(const char* id);
+
+struct ShowBeginFrame {
+  char id[kMaxShowIdBytes + 1] = {};       // NUL-terminated ("" if it was too long)
+  char build[kMaxShowBuildBytes + 1] = {};  // cut to 63 bytes
+  uint32_t size = 0;
+  uint32_t crc32 = 0;
+};
+bool parseShowBegin(const uint8_t* frame, size_t len, ShowBeginFrame& out);
+// SHOW_CHUNK: `data` points into `frame`.
+bool parseShowChunk(const uint8_t* frame, size_t len, uint32_t& offset, const uint8_t*& data, size_t& dataLen);
+// SHOW_DELETE: id cut to 31 bytes.
+bool parseShowDelete(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */);
+bool parseSetScreensaver(const uint8_t* frame, size_t len, char* id /* kMaxShowIdBytes + 1 */, uint16_t& delaySec);
+
+constexpr size_t kMaxShowStatusFrameSize = 1 + 1 + 4 + 1 + kMaxShowIdBytes;
+size_t encodeShowStatus(uint8_t* out, size_t cap, ShowStatus status, uint32_t received, const char* id);
+
+struct ShowListEntry {
+  const char* id;
+  const char* build;
+  uint32_t size;
+};
+constexpr size_t kMaxShowsFrameSize =
+    1 + 4 + 4 + 1 + kMaxShowIdBytes + 2 + 1 + kMaxShows * (1 + kMaxShowIdBytes + 1 + kMaxShowBuildBytes + 4);
+size_t encodeShows(uint8_t* out, size_t cap, uint32_t freeBytes, uint32_t totalBytes, const char* screensaver,
+                   uint16_t delaySec, const ShowListEntry* items, size_t count);
+
+// The .show file (§11.3).
+constexpr uint32_t kShowFileMagic = 0x48534C4Du;  // "MLSH" little-endian
+constexpr size_t kShowHeaderBytes = 32;
+constexpr uint16_t kMaxShowFrames = 1024;
+constexpr uint16_t kMaxShowSide = 320;
+struct ShowHeader {
+  uint16_t width = 0, height = 0, frameCount = 0, frameMs = 0, flags = 0;
+};
+// Checks the 32-byte header only (magic, version, format, ranges).
+bool parseShowHeader(const uint8_t* data, size_t len, ShowHeader& out);
+// Bytes of header + frame table for `frameCount` frames.
+constexpr size_t showTableEnd(uint16_t frameCount) { return kShowHeaderBytes + 8u * frameCount; }
+// One frame-table entry of a `fileLen`-byte file: inside the file, after the table, >= 4 bytes.
+bool showFrameEntryValid(uint32_t offset, uint32_t size, size_t fileLen, uint16_t frameCount);
+// Checks the whole file (header ranges, table, every frame inside the file and starting FF D8).
+bool parseShowFile(const uint8_t* data, size_t len, ShowHeader& out);
+// Frame `i` of a file parseShowFile() accepted.
+bool showFrame(const uint8_t* data, size_t len, uint16_t i, const uint8_t*& jpeg, uint32_t& jpegLen);
 
 // Fixed-size lyrics storage for one track (no allocation after init()). Text is kept
 // NUL-terminated in one pool; lines beyond the byte or line budget are dropped.
@@ -342,7 +524,7 @@ class LyricsStore {
 constexpr size_t kCommandFrameSize = 6;
 constexpr size_t kArtStatusFrameSize = 6;
 constexpr size_t kSyncRequestFrameSize = 1;
-constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2 + 1 + kMaxBuildIdBytes;
+constexpr size_t kMaxInfoSize = 12 + 1 + kMaxStringBytes + 2 + 1 + kMaxBuildIdBytes + 7;
 
 size_t encodeCommand(uint8_t* out, size_t cap, Command cmd, int32_t arg = 0);
 size_t encodeArtStatus(uint8_t* out, size_t cap, uint32_t artId, ArtStatus status);
@@ -361,6 +543,10 @@ struct DeviceInfo {
   // v1.2: appended after maxLyricsBytes (which is then always sent) when not empty (§10.1);
   // cut to 63 bytes on a code point.
   const char* buildId = nullptr;
+  // v1.6 §14.1: appended after buildId (then always sent, maybe "") when features2 != 0.
+  uint8_t features2 = 0;      // Feature2Bits
+  uint16_t lineArtBytes = 0;  // each line slot's size (drawn lyrics)
+  uint16_t screenWidth = 0, screenHeight = 0;  // the panel in rotation 0
 };
 size_t encodeInfo(uint8_t* out, size_t cap, const DeviceInfo& info);
 
@@ -474,8 +660,33 @@ class ReceiverListener {
   virtual void onLyricsBegin(const LyricsBeginFrame&) {}
   virtual void onLyricsLines(const LyricsLinesFrame&) {}
   virtual void onLyricsNone(uint32_t /*trackId*/) {}
+  // v1.4 §12: the tempo of track `trackId` (beats per minute x100, 0 = unknown).
+  virtual void onTempo(uint32_t /*trackId*/, uint16_t /*bpmX100*/) {}
+  // v1.5 §13: the cover's colours, and feelings for some lyric lines.
+  virtual void onCoverColors(const CoverColorsFrame&) {}
+  virtual void onLyricsMoods(const LyricsMoodsFrame&) {}
+  // v1.6 §14: switch off; one drawn lyric line starts / continues.
+  virtual void onPowerOff() {}
+  virtual void onLineArtBegin(const LineArtBeginFrame&) {}
+  virtual void onLineArtData(const LineArtDataFrame&) {}
   // v1.2 §10.
   virtual void onUpdateMode(const UpdateModeFrame&) {}
+
+  // v1.3 §11 shows. The receiver checks offsets, the window and the CRC-32 of what arrived;
+  // the listener stores the bytes.
+  // SHOW_BEGIN with a valid id and size: prepare storage. Ready, NoSpace, BadRequest, FlashError.
+  virtual ShowStatus onShowBegin(const ShowBeginFrame&) { return ShowStatus::BadRequest; }
+  // Store `len` bytes at `offset` (strictly sequential). false = flash error (aborts).
+  virtual bool onShowData(uint32_t /*offset*/, const uint8_t* /*data*/, size_t /*len*/) { return false; }
+  // All bytes arrived and their CRC-32 matches: check what's stored and keep it. Done, BadData,
+  // FlashError.
+  virtual ShowStatus onShowEnd(const ShowBeginFrame&) { return ShowStatus::FlashError; }
+  // Drop a transfer that won't finish (a new SHOW_BEGIN, a bad chunk, a disconnect).
+  virtual void onShowAbort() {}
+  // Send SHOW_STATUS(status, received, id) to the phone.
+  virtual void onShowStatus(ShowStatus, uint32_t /*received*/, const char* /*id*/) {}
+  virtual void onShowDelete(const char* /*id*/) {}
+  virtual void onSetScreensaver(const char* /*id*/, uint16_t /*delaySec*/) {}
 };
 
 class Receiver {
@@ -504,6 +715,7 @@ class Receiver {
   void abortArt(bool notifyPeer);
 
   bool artInProgress() const { return art_.active; }
+  bool showInProgress() const { return show_.active; }
   const Stats& stats() const { return stats_; }
   const Reassembler& reassembler() const { return reasm_; }
 
@@ -520,6 +732,19 @@ class Receiver {
   void handleArtBegin(const ArtBeginFrame& b);
   void handleArtChunk(const ArtChunkFrame& c);
   void handleArtEnd(uint32_t artId);
+  void handleShowBegin(const ShowBeginFrame& b);
+  void handleShowChunk(uint32_t offset, const uint8_t* data, size_t len);
+  void handleShowEnd();
+  void abortShow(ShowStatus why, bool notifyPeer);
+
+  struct ShowTransfer {
+    bool active = false;
+    ShowBeginFrame meta;
+    uint32_t received = 0;
+    uint32_t acked = 0;  // last `received` reported in PROGRESS
+    Crc32 crc;
+  };
+  ShowTransfer show_;
   void sendStatus(uint32_t artId, ArtStatus st);
   // Ids whose remaining frames must be ignored (aborted / rejected transfers). A small
   // ring: aborting the active id and answering an unknown id in the same step needs 2 slots.

@@ -26,9 +26,9 @@
 
 #include "MusicLinkProtocol.h"
 
-#define MUSICLINK_VERSION "1.2.0"
+#define MUSICLINK_VERSION "1.6.0"
 #define MUSICLINK_VERSION_MAJOR 1
-#define MUSICLINK_VERSION_MINOR 2
+#define MUSICLINK_VERSION_MINOR 6
 #define MUSICLINK_VERSION_PATCH 0
 
 enum class MusicLinkArtFormat : uint8_t {
@@ -112,6 +112,38 @@ struct MusicLinkConfig {
   // v1.2: the sketch takes UPDATE_MODE (onUpdateRequest) and answers with replyUpdate().
   // Sets INFO bit 4.
   bool updateMode = false;
+  // v1.3: keep shows (animations, §11) in the default partition scheme's "spiffs" partition,
+  // used as raw storage (so no SPIFFS/LittleFS in the same sketch). The phone installs them;
+  // the sketch plays them (screensaver(), showOpen()). Sets INFO bit 5 when the partition exists.
+  bool shows = false;
+  // v1.4: the sketch has an eyes screen (SET_DISPLAY mode 2) and wants each song's tempo (TEMPO,
+  // §12): sets INFO bit 6. Without it a mode 2 from the phone becomes 0.
+  bool eyes = false;
+  // v1.5: the sketch wants the cover's colours and the feelings in the lyrics (COVER_COLORS,
+  // LYRICS_MOODS, §13): sets INFO bit 7.
+  bool colors = false;
+  // v1.6: the phone may switch the device off (POWER_OFF, §14.2): takePowerOffRequest() tells
+  // the sketch, which switches off its own way. Sets INFO features2 bit 0.
+  bool powerOff = false;
+  // v1.6: drawn lyrics (LINE_ART_*, §14.3): the phone draws each lyric line's words as small
+  // pictures. lineArtBytes = each of the three line slots' size; the sketch lends the memory
+  // (setLineArtMemory) while it shows full-screen lyrics. 0 = off. screenWidth / screenHeight:
+  // the panel in rotation 0 (the phone lays the lines out for it). Sets INFO features2 bit 1.
+  uint16_t lineArtBytes = 0;
+  uint16_t screenWidth = 0;
+  uint16_t screenHeight = 0;
+};
+
+// v1.6 §14.3: one drawn lyric line (copied out of the store; its pictures stay where they are).
+using MusicLinkLineArt = musiclink::LineArtBeginFrame;
+
+// v1.5 §13: the colours the phone picked from the current cover.
+struct MusicLinkCoverColors {
+  uint32_t trackId = 0;
+  bool valid = false;               // false: none yet, or a cover without colour
+  uint8_t main[3] = {0, 0, 0};      // R, G, B: the most vibrant colour, bright enough to glow
+  uint8_t second[3] = {0, 0, 0};    // another hue from the cover (or the same, darker)
+  uint32_t version = 0;             // changes with every COVER_COLORS
 };
 
 struct MusicLinkStats {
@@ -141,6 +173,7 @@ class MusicLink {
   using LyricsCallback = std::function<void(const MusicLinkLyricsInfo& lyrics)>;
   using LyricsClearedCallback = std::function<void()>;
   using UpdateRequestCallback = std::function<void(const char* secret)>;
+  using ShowsChangedCallback = std::function<void()>;
 
   MusicLink();
   ~MusicLink();
@@ -185,6 +218,47 @@ class MusicLink {
   // v1.2: UPDATE_STATUS (ssid = the updater's hotspot on Ready, else ""). Waits up to ~15 ms
   // for BLE buffers; false if it could not be sent.
   bool replyUpdate(MusicLinkUpdateStatus status, const char* ssid = "");
+  // v1.3: a show was installed or deleted, or the screensaver setting changed.
+  void onShowsChanged(ShowsChangedCallback cb) { showsChangedCb_ = std::move(cb); }
+
+  // ---- v1.3 shows (config.shows) ----
+  bool showsReady() const;  // the store is up (config.shows and a "spiffs" partition)
+  // The screensaver show (id: musiclink::kMaxShowIdBytes + 1 bytes, "" = none) and how long the
+  // music must be stopped before it starts. False when there is none.
+  bool screensaver(char* id, uint16_t& delaySec) const;
+  // A stored show's whole .show file (§11.3), mapped from flash: valid until showClose() or the
+  // next showOpen(), and kept even if the phone deletes or replaces it meanwhile. nullptr if it
+  // is not stored. musiclink::parseShowHeader() / showFrame() read it.
+  const uint8_t* showOpen(const char* id, uint32_t& size);
+  void showClose();
+  bool showReceiving() const;  // a show is arriving from the phone right now
+
+  // ---- v1.4 tempo (config.eyes) ----
+  // The current track's tempo in beats per minute x100 (11800 = 118 BPM); 0 = not known (yet).
+  uint16_t tempoX100() const;
+
+  // ---- v1.5 colours and lyric feelings (config.colors) ----
+  // The current track's cover colours (valid only when they are this track's and it has some).
+  MusicLinkCoverColors coverColors() const;
+  // The feeling of line `index` of the current lyrics (musiclink::LyricMood: 0 none, 1 love, 2 sad,
+  // 3 happy, 4 party, 5 shine, 6 angry, 7 dizzy, 8 sleepy).
+  uint8_t lyricMood(int index) const;
+
+  // ---- v1.6 switching off and drawn lyrics ----
+  // True once after the phone sent POWER_OFF (config.powerOff): switch off now.
+  bool takePowerOffRequest();
+  // Lends memory for the three line slots (at least 3 x config.lineArtBytes; nullptr takes it
+  // back). Either way the stored lines are dropped.
+  void setLineArtMemory(uint8_t* p, size_t n);
+  // No drawn lyrics after all (the sketch needs the memory back for good): INFO stops offering
+  // them, so a phone that connects from now on sends the plain lines only.
+  void dropLineArt();
+  // The complete drawn line `index` if it is for this track, text (CRC-32 of the line as
+  // received) and screen size: copies its words into `out` and points `pixels` at their pictures
+  // (valid until setLineArtMemory() or a new line in the same slot, index % 3).
+  bool lineArt(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width, uint16_t height,
+               MusicLinkLineArt& out, const uint8_t*& pixels) const;
+  uint32_t lineArtVersion() const;  // changes when a line arrives or lines are dropped
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and
@@ -247,4 +321,5 @@ class MusicLink {
   LyricsCallback lyricsCb_;
   LyricsClearedCallback lyricsClearedCb_;
   UpdateRequestCallback updateCb_;
+  ShowsChangedCallback showsChangedCb_;
 };

@@ -1,0 +1,88 @@
+# Test songs for tools/lyrics-ai. All lines are written for this test (not real songs' lyrics).
+#
+#   ## Title | Artist          starts a song
+#   moods | line | romanized   one lyric line: the acceptable feelings (a/b = either), the line as a
+#                              lyrics site would have it, and for lines not in Latin letters the way
+#                              fans would type it (compared loosely: pyar = pyaar, mein = mein)
+#   =                          an empty line (instrumental gap)
+#
+# Feelings: none love sad happy party shine angry dizzy sleepy
+
+## Chandni Raat | Test Singer
+shine/love | चाँदनी रात में तेरा चेहरा चमके | chaandni raat mein tera chehra chamke
+love | मैं तो बस तुझको देखता रहूँ | main to bas tujhko dekhta rahoon
+love/none | दिल की बातें कहूँ कैसे | dil ki baatein kahoon kaise
+sad/love | रात भर नींद न आए तेरे बिना | raat bhar neend na aaye tere bina
+none | शहर की सड़कों पे चलते चलते | shehar ki sadkon pe chalte chalte
+love | तेरा नाम लिखा हर दीवार पे | tera naam likha har deewar pe
+shine/love | चाँदनी रात में तेरा चेहरा चमके | chaandni raat mein tera chehra chamke
+love | मैं तो बस तुझको देखता रहूँ | main to bas tujhko dekhta rahoon
+sad | अब ये दूरी सही न जाए | ab ye doori sahi na jaaye
+love | आजा मेरे पास, पिया | aaja mere paas, piya
+=
+none | दरवाज़ा खुला है, चाय ठंडी हो गई | darwaza khula hai, chai thandi ho gayi
+
+## Khamosh Shaam | Test Ghazal
+sad | یہ شام بھی تیری یاد میں ڈھل گئی | ye shaam bhi teri yaad mein dhal gayi
+sad | آنکھوں میں آنسو، ہونٹوں پہ ہنسی | aankhon mein aansu, honthon pe hansi
+love | میں نے تجھے ہر دعا میں مانگا | maine tujhe har dua mein maanga
+sad/love | محبت کا یہ کیسا امتحان ہے | mohabbat ka ye kaisa imtihaan hai
+sad/shine | چاند بھی آج اداس لگتا ہے | chaand bhi aaj udaas lagta hai
+none | چلو چائے پیتے ہیں | chalo chaaye peete hain
+sad/love | تو جو نہیں تو کچھ بھی نہیں | tu jo nahi to kuch bhi nahi
+sad/love | خدا کرے تو لوٹ آئے | khuda kare tu laut aaye
+sad | یہ شام بھی تیری یاد میں ڈھل گئی | ye shaam bhi teri yaad mein dhal gayi
+sad | دل کو سمجھاؤں کیسے | dil ko samjhaun kaise
+
+## Full On | Test Crew
+party/happy | Aaj ki raat hai full on tight
+party | DJ bajaa de gaana loud
+none/happy | Saare dost aa gaye ghar pe
+party | Nachle nachle saari raat
+dizzy/party | Thoda sa nasha, thodi si masti
+happy/none | Kal ki tension kal dekhenge
+party | Arre phone rakh aur haath utha
+party | Nachle nachle saari raat
+party | Sunrise tak chalega ye scene
+none | Mummy ka call aaya, bol de busy
+
+## Furniture | Test Band
+sad/love/none | I counted every car that passed your street
+none | The coffee's cold, the radio's on
+sad | You said forever like it meant a week
+sad | I don't cry, I just rearrange the furniture
+shine/none | Glitter on the floor from New Year's Eve
+sad/angry | I'm not angry, I'm just done
+none/love | Call me when the city sleeps
+love/shine | Every light in Brooklyn knows your name
+sad | You said forever like it meant a week
+party | Turn it up, let's dance it off
+
+## Naal Nachna | Test Jatt
+party | ਤੇਰੇ ਨਾਲ ਨੱਚਣਾ ਸਾਰੀ ਰਾਤ | tere naal nachna saari raat
+love | ਸੋਹਣਿਆ ਤੂੰ ਮੇਰਾ ਦਿਲ ਲੈ ਗਿਆ | sohneya tu mera dil lai gaya
+sad | ਪਿੰਡ ਦੀਆਂ ਗਲੀਆਂ ਯਾਦ ਆਉਂਦੀਆਂ | pind diyan galiyan yaad aundiyan
+party | ਢੋਲ ਵੱਜਦਾ ਤੇ ਭੰਗੜਾ ਪੈਂਦਾ | dhol vajda te bhangra painda
+none | ਗੱਡੀ ਵਿੱਚ ਬੈਠ ਕੇ ਚੱਲੀਏ | gaddi vich baith ke chaliye
+love | ਤੇਰੀ ਅੱਖ ਦਾ ਸੁਰਮਾ ਕਮਾਲ | teri akh da surma kamaal
+party | ਤੇਰੇ ਨਾਲ ਨੱਚਣਾ ਸਾਰੀ ਰਾਤ | tere naal nachna saari raat
+love/shine | ਚੰਨ ਵਰਗਾ ਮੁੱਖੜਾ ਤੇਰਾ | chann varga mukhda tera
+
+## Save Hai | Test Indie
+sad | Tera number ab bhi save hai
+sad | Woh bench ab khaali rehti hai
+sad/none | Main theek hoon, sab kehte hain
+sad/love | Teri hoodie abhi bhi almari mein
+sad | Bus stop pe roz ruk jaata hoon
+sad | Chai do cup banaata hoon aadat se
+sad/none | Phone uthaya, phir rakh diya
+sad | Tera number ab bhi save hai
+none/sad | Shayad kal sab badal jaaye
+
+## Gudiya Rani | Test Lori
+sleepy | सो जा मेरी गुड़िया रानी | so ja meri gudiya rani
+shine/none | चंदा मामा दूर के | chanda mama door ke
+sleepy/shine | पलकों पे सपने सजा ले | palkon pe sapne saja le
+sleepy | माँ की लोरी सुन ले | maa ki lori sun le
+none/happy | कल फिर खेलेंगे पार्क में | kal phir khelenge park mein
+sleepy | सो जा मेरी गुड़िया रानी | so ja meri gudiya rani

@@ -281,7 +281,7 @@ power-off. The app shows them and edits them.
 | `gamma` | u16 | × 1000, 500–2000 |
 | `saturation` | u16 | × 1000, 0–2000 |
 | `rotation` | u8 | 0 portrait, 1 landscape, 2 portrait flipped, 3 landscape flipped |
-| `mode` | u8 | 0 NOW_PLAYING (cover + title + artist), 1 LYRICS (full-screen lyrics only) |
+| `mode` | u8 | 0 NOW_PLAYING (cover + title + artist), 1 LYRICS (full-screen lyrics only), 2 EYES (v1.4 §12, only with INFO bit6; others clamp to 0..1) |
 | `flags` | u8 | bit0 LANDSCAPE_LYRICS (show lyrics beside the cover in landscape now-playing), bit1 SHOW_PROGRESS |
 
 * The device clamps out-of-range values and applies the settings immediately (layout change if
@@ -389,3 +389,220 @@ to the updater on its own, with the same hotspot and secret, and `/info` reports
 | `secret` | 8–63 characters, `A–Z a–z 0–9` |
 | `buildId` | ≤ 63 bytes |
 | `ssid` | ≤ 32 bytes |
+
+---
+
+## 11. Shows (v1.3, backward compatible)
+
+`protocolVersion` stays **1**. A **show** is an animation (or a still picture) the device keeps in
+its own storage and plays by itself, without the phone: today as a screensaver after the music has
+been paused (or nothing has played) for `delaySec`. The phone sends it over Bluetooth while the
+music keeps playing.
+
+```
+phone                                   ESP32
+  | SHOW_BEGIN(id, build, size, crc)  ──>
+  |  <────────────── SHOW_STATUS(READY, 0, id)       (or NO_SPACE / BAD_REQUEST)
+  | SHOW_CHUNK(0, …) SHOW_CHUNK(n, …) …              (at most WINDOW bytes past the last ack)
+  |  <────────────── SHOW_STATUS(PROGRESS, received, id)   (every 2048 bytes)
+  | SHOW_END  ───────────────────────>               verify size, CRC-32 and the file
+  |  <────────────── SHOW_STATUS(DONE, size, id)     (or BAD_DATA / FLASH_ERROR / ABORTED)
+  |  <────────────── SHOWS(…)                        the new list
+```
+
+### 11.1 INFO additions
+* `features` bit5 = **shows** supported. Such a device sends `SHOWS` once after every `HELLO`.
+
+### 11.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x70` | phone → ESP32 | **SHOW_BEGIN** | `showId str`, `build str`, `size u32`, `crc32 u32` |
+| `0x71` | phone → ESP32 | **SHOW_CHUNK** | `offset u32`, `data[…]` |
+| `0x72` | phone → ESP32 | **SHOW_END** | *(empty)* |
+| `0x73` | phone → ESP32 | **SHOW_DELETE** | `showId str` |
+| `0x74` | phone → ESP32 | **SET_SCREENSAVER** | `showId str` (empty = none), `delaySec u16` (0 = keep, else 5–3600) |
+| `0x85` | ESP32 → phone | **SHOW_STATUS** | `status u8`, `received u32`, `showId str` |
+| `0x86` | ESP32 → phone | **SHOWS** | `freeBytes u32`, `totalBytes u32`, `screensaver str`, `delaySec u16`, `count u8`, then `count` × (`showId str`, `build str`, `size u32`) |
+
+* `showId`: 1–31 characters `a–z 0–9 -`, the library item's id. `build`: ≤ 63 bytes, the library
+  build (`xm5@1.0.0+3f2a1b0`); the phone compares it with its list, as with `buildId` (§10.1).
+* `status`: `0` READY, `1` PROGRESS, `2` DONE, `3` NO_SPACE, `4` BAD_DATA (size, CRC-32 or the
+  file's contents are wrong), `5` ABORTED, `6` FLASH_ERROR, `7` BAD_REQUEST (bad id, size 0 or
+  larger than the store). `received` is the number of bytes stored so far.
+* `SHOWS.freeBytes` is the largest show that fits next to the stored ones (shows start on 4 KB
+  boundaries). Replacing a show can also use its old space. `delaySec` is the screensaver delay
+  (60 by default).
+* A `SHOW_DELETE` or `SET_SCREENSAVER` is answered with `SHOWS`. Deleting the screensaver's show
+  turns the screensaver off; the first show installed while none is set becomes the screensaver.
+
+**Phone rules**
+* One transfer at a time. Send chunks only after `READY`, with strictly sequential offsets, and
+  never more than **WINDOW = 4096** bytes past the last `received` the device reported.
+* Chunk data size = as much as fits in **one packet**: `min(ATT_MTU − 4, 511) − 5` bytes.
+* Control frames (`TRACK`, `PLAYBACK`, art …) may be sent between chunks and take priority.
+* No `PROGRESS` for 10 s, or any status other than `READY`/`PROGRESS`/`DONE`: stop that transfer.
+
+**ESP32 rules**
+* A new `SHOW_BEGIN`, a disconnect or a chunk with an unexpected offset aborts an unfinished
+  transfer (`ABORTED`); a show with that id stays as it was until a transfer replacing it is done.
+  Exception: when the new version only fits in the old one's place, the old one is deleted at
+  `SHOW_BEGIN`. The show on screen is never overwritten (that is `NO_SPACE`).
+* Stored bytes are written to flash as they arrive (the window bounds what is in flight).
+* On `SHOW_END`: `received == size`, the CRC-32 of the stored bytes and the file (§11.3) must
+  check out, else `BAD_DATA`. Only then does the new show (or the new version) replace the old one.
+
+### 11.3 The .show file
+
+```
+offset  size  field
+ 0      4     magic "MLSH"
+ 4      1     version = 1
+ 5      1     format = 1 (baseline JPEG frames)
+ 6      2     width        1..320 px
+ 8      2     height       1..320 px
+10      2     frameCount   1..1024
+12      2     frameMs      20..10000, how long each frame shows
+14      2     flags        bit0 loop
+16     16     reserved (0)
+32      8×n   frame table: frameCount × (offset u32, size u32), offsets from the file's start
+…             the frames: complete JPEGs (FF D8 … FF D9)
+```
+
+The device checks the header ranges, that the table and every frame lie inside the file, and that
+each frame starts with `FF D8`. It shows each frame centred on a black screen.
+`tools/showfile.py` packs and checks files. Golden vectors: `show_file_hex` (2 frames of 8×8) and
+the `show_*` / `shows*` frames, `info_example_v13`.
+
+### 11.4 Limits
+| Limit | Value |
+|---|---|
+| `showId` | 1–31 characters, `a–z 0–9 -` |
+| shows on a device | up to 8 (the store's size limits it first: 1.4 MB on the C3) |
+| WINDOW (unacknowledged bytes) | 4096 |
+
+## 12. Eyes and tempo (v1.4, backward compatible)
+
+`protocolVersion` stays **1**. The display can show a face instead of the cover: two eyes that
+react to the music (bobbing on the beat while it plays, surprised by a new song, bored and then
+sleepy when it stays paused). For the beat it needs each song's tempo, which the phone looks up.
+
+### 12.1 INFO additions
+* `features` bit6 = **eyes**: the device takes `mode` 2 (EYES) in `SET_DISPLAY` (§9.2) and the
+  `TEMPO` frame below.
+
+### 12.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x12` | phone → ESP32 | **TEMPO** | `trackId u32`, `bpm u16` (beats per minute × 100, 0 = unknown) |
+
+* The phone sends `TEMPO` once it knows the current track's tempo (after `TRACK`/`PLAYBACK`), and
+  again in every full sync. `bpm` 0 says it looked and found none.
+* The device keeps the tempo of the track it names. The beat is counted from the song's start:
+  `beats = positionMs × bpm / 6 000 000`, with the live position of §3.1, so it stays in time
+  through pauses and seeks.
+* Only sent to devices with INFO bit6.
+
+Golden vectors: `tempo`, `tempo_unknown`, `set_display_eyes`, `info_example_v14`.
+
+## 13. Cover colours and lyric feelings (v1.5, backward compatible)
+
+`protocolVersion` stays **1**. Two small additions for the eyes and the lyrics screen: the colours
+of the current cover (the eyes take them; the lyrics screen draws on them) and the feeling found in
+each lyric line (the eyes show it while the line is sung: heart eyes for "pyaar", tears for "aansu").
+
+### 13.1 INFO additions
+* `features` bit7 = **colours and lyric feelings**: the device takes `COVER_COLORS` and
+  `LYRICS_MOODS` below.
+
+### 13.2 Frames
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x13` | phone → ESP32 | **COVER_COLORS** | `trackId u32`, `flags u8` (bit0 = the cover has colours), `main` R G B (3 × u8), `second` R G B (3 × u8) |
+| `0x53` | phone → ESP32 | **LYRICS_MOODS** | `trackId u32`, `first u16`, `count u8`, `mood u8` × count |
+
+* `COVER_COLORS`: the cover's most vibrant colour, brightened to glow on black, and a second colour
+  of another hue (or the same one, darker). Picked on the phone from the artwork, once per track
+  when it has artwork, and again in every full sync. bit0 = 0: the cover has no real colour (black
+  and white); the device keeps its own colours. A `TRACK` for another track drops the colours until
+  new ones arrive.
+* `LYRICS_MOODS`: the feeling of lines `first` … `first + count − 1` of the current lyrics (§9.3):
+  0 none, 1 love, 2 sad, 3 happy, 4 party, 5 shine (stars, the moon, light), 6 angry, 7 dizzy (crazy,
+  tipsy), 8 sleepy; other values read as none. Found on the phone from the original words (any
+  script, before romanizing). Sent after `LYRICS_LINES`, only when some line has a feeling, at most
+  200 moods a frame. The device drops it unless `trackId` is its lyrics' track; `LYRICS_BEGIN` or a
+  `TRACK` for another track clears them.
+* Only sent to devices with INFO bit7.
+
+Golden vectors: `cover_colors`, `cover_colors_none`, `lyrics_moods`, `info_example_v15`.
+
+## 14. Switching off and drawn lyrics (v1.6, backward compatible)
+
+`protocolVersion` stays **1**. Two additions: the phone can switch the display off, and the phone can
+draw the full-screen lyrics itself (with its own fonts, any script) and send the words as small
+pictures that the device only moves, fades and colours.
+
+Why pictures of words and not whole frames: one 240×320 frame is 150 KB (RGB565), several times the
+free memory of an ESP32-C3, and Bluetooth carries a few of them per second at best. A line of words
+as 4-bit pictures is 3–12 KB and goes out once, a line ahead. The device keeps animating on its own
+clock (cascade in, light up as sung, fade out), so the lyrics stay in time with the music, and the
+font work (measuring and drawing glyphs, the slow part, worst on a line change) is gone.
+
+### 14.1 INFO additions
+New trailing fields after `buildId` (a device that sends them always sends `maxLyricsBytes` and
+`buildId` before them; `buildId` may be the empty string):
+
+| Field | Type | Notes |
+|---|---|---|
+| `features2` | u8 | bit0 **POWER_OFF** (§14.2), bit1 **DRAWN_LYRICS** (§14.3) |
+| `lineArtBytes` | u16 | the size of each of the device's three line slots (§14.3); 0 = no drawn lyrics |
+| `screenWidth` | u16 | the panel in rotation 0 (portrait), pixels |
+| `screenHeight` | u16 | |
+
+In rotations 1 and 3 (§9.2) the screen is `screenHeight` wide and `screenWidth` tall.
+
+### 14.2 Switching off
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x41` | phone → ESP32 | **POWER_OFF** | *(empty)* |
+
+* The device switches off as if its BOOT button were held: backlight off, panel asleep, Bluetooth
+  off. Only the device itself switches it on again (BOOT). The connection drops.
+* Only sent to devices with `features2` bit0, and only when the user asks.
+
+### 14.3 Drawn lyrics
+
+| Type | Dir | Name | Payload |
+|---|---|---|---|
+| `0x54` | phone → ESP32 | **LINE_ART_BEGIN** | `trackId u32`, `index u16`, `textCrc u32`, `width u16`, `height u16`, `bpp u8`, `size u32`, `wordCount u8`, then `wordCount` × (`x i16`, `y i16`, `w u16`, `h u16`, `at u16`) |
+| `0x55` | phone → ESP32 | **LINE_ART_DATA** | `trackId u32`, `index u16`, `offset u32`, `data[…]` |
+
+* One line of the current lyrics (§9.3) as it appears in full-screen lyrics mode (`mode` 1):
+  `index` is the line, `textCrc` the CRC-32 (§7) of its text exactly as sent in `LYRICS_LINES`,
+  `width` × `height` the screen it was laid out for (after rotation, §14.1).
+* Each word (1–24; a longer line joins its last words) is a picture `w` × `h` with its top-left
+  corner at (`x`, `y`) on that screen. `at` is when it is sung, in 1/1000 of the time from the line's
+  start to the next line's start. `bpp` 4 or 2: each pixel is how much ink covers it (0 none,
+  15 or 3 full); rows are row-major, each padded to a whole byte, the first pixel in the high bits.
+  The words' pictures follow each other in the data; `size` is their total in bytes.
+* The device keeps three **slots**; line `index` goes to slot `index % 3`, so the line on screen,
+  the one fading out and the next one never share a slot. `LINE_ART_BEGIN` empties its slot and
+  starts the line; it is ignored (the slot stays empty) when `size` exceeds `lineArtBytes`, a word
+  is empty or larger than the screen, or the sizes don't add up. `LINE_ART_DATA` must continue
+  exactly where the line's data stopped (`offset` = bytes received), else the slot is emptied. The
+  line is complete when `size` bytes have arrived.
+* The device draws a line from its slot only when it is complete and `trackId`, `index`,
+  `textCrc` and `width` × `height` all match the lyrics and screen it has now. Otherwise it draws
+  the line with its own fonts, as before. So a missing or stale picture never shows wrong words.
+* The phone sends drawn lyrics only to devices with `features2` bit1 and while the device is in
+  full-screen lyrics mode (it knows from `DISPLAY_STATE`): the line on screen and the next one, each
+  once. It keeps a copy of what each slot holds, sends a line again only when its slot holds
+  something else (after a seek, say), and starts afresh on a new connection, new lyrics, or a change
+  of mode or rotation. Drawn lyrics go after the lyrics text and before artwork chunks.
+* A line whose pictures don't fit `lineArtBytes` at 4 bits is sent at 2 bits; if that doesn't fit
+  either it is not sent.
+
+Golden vectors: `power_off`, `line_art_begin`, `line_art_data`, `info_example_v16`.

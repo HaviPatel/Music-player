@@ -4,6 +4,7 @@ import com.havi.musiclink.core.model.ArtFormat
 import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
+import com.havi.musiclink.core.protocol.CoverColors
 import com.havi.musiclink.core.protocol.DeviceInfoCodec
 import com.havi.musiclink.core.protocol.DeviceMessage
 import com.havi.musiclink.core.protocol.DisplayCodec
@@ -38,6 +39,8 @@ internal fun v11Scenarios(root: File, exe: String) {
             val link = V11Link(d, mtu)
             Report.group("v11/display mtu=$mtu (SET_DISPLAY -> DISPLAY_STATE round trip)") { display(link) }
             Report.group("v11/lyrics mtu=$mtu (LyricsFrames -> firmware LyricsStore)") { lyrics(link, d) }
+            Report.group("v14/tempo mtu=$mtu (PhoneFrames.tempo -> firmware parseTempo)") { tempo(link, d) }
+            Report.group("v15/colors+moods mtu=$mtu (PhoneFrames.coverColors, LyricsFrames moods -> firmware)") { colorsAndMoods(link, d) }
         }
     }
     DeviceSim(exe, File(dir, "info").apply { mkdirs() }, 23, 1, 32_768).use { d ->
@@ -98,7 +101,7 @@ private fun display(l: V11Link) {
     // Out-of-range bytes straight on the wire: the firmware clamps (§9.2), the phone sees the result.
     val raw = FrameBuilder(FrameType.SET_DISPLAY).u8(200).u16(100).u16(999).u16(5000).u16(3000).u8(7).u8(9).u8(0xFF).build()
     val clamped = DisplaySettings(brightness = 200, contrast = 0.5f, blackLevel = 0.3f, gamma = 2f, saturation = 2f,
-        rotation = 3, mode = DisplayMode.LYRICS, landscapeLyrics = true, showProgress = true)
+        rotation = 3, mode = DisplayMode.EYES, landscapeLyrics = true, showProgress = true)  // (v1.4: modes go up to 2)
     Report.eq("raw out-of-range SET_DISPLAY is clamped by the firmware", listOf(clamped), displayStates(l.send(raw)))
     // Trailing bytes are ignored, a short frame is dropped (no reply).
     Report.eq("SET_DISPLAY with trailing bytes", listOf(DisplayCodec.clamp(cases[1])),
@@ -220,4 +223,64 @@ private fun info(d: DeviceSim) {
             Report.eq("Kotlin INFO encoding == firmware ($features, $maxLyrics)", hex(bytes), hex(k))
         }
     }
+}
+
+/** §12: what the phone's TEMPO frame says is what the firmware reads; a frame cut short is dropped. */
+private fun tempo(l: V11Link, d: DeviceSim) {
+    l.reset()
+    l.send(PhoneFrames.hello())
+    fun device(): Triple<Long, Int, Int> = d.call("TEMPO").first { it.startsWith("M ") }.split(' ').let {
+        Triple(it[1].toLong(16), it[2].toInt(), it[3].toInt())
+    }
+    val before = device().third
+    val cases = listOf(
+        0x51319466L to 118.0, 0xFFFFFFFFL to 171.0, 1L to 0.0, 0x80000001L to 92.37, 42L to 655.35, 7L to 1_000.0,
+        9L to Double.NaN, 10L to -3.0, 11L to 39.999,
+    )
+    for ((i, c) in cases.withIndex()) {
+        val (trackId, bpm) = c
+        l.send(PhoneFrames.tempo(trackId, bpm))
+        val want = if (bpm.isNaN() || bpm <= 0) 0 else Math.round(bpm * 100).coerceAtMost(0xFFFF).toInt()
+        Report.eq("tempo $trackId @ $bpm BPM", Triple(trackId, want, before + i + 1), device())
+    }
+    // a TEMPO without its bpm (6 bytes) is ignored, the last good one stays
+    val last = device()
+    l.send(PhoneFrames.tempo(99, 120.0).copyOf(6))
+    Report.eq("short TEMPO dropped", last, device())
+}
+
+/** §13: the cover's colours and the lyric feelings as the phone builds them are what the firmware reads. */
+private fun colorsAndMoods(l: V11Link, d: DeviceSim) {
+    l.reset()
+    l.send(PhoneFrames.hello())
+    fun colors(): List<String> = d.call("COLORS").first { it.startsWith("K ") }.split(' ')
+    val before = colors()[5].toInt()
+    val cases = listOf(
+        CoverColors(0xFD803B, 0xAE2936, true), CoverColors(0x27D4E2, 0xB7209A, true), CoverColors.NONE,
+        CoverColors(0xFFFFFF, 0x000001, true),
+    )
+    for ((i, c) in cases.withIndex()) {
+        val tid = 0x51319466L + i
+        l.send(PhoneFrames.coverColors(tid, c))
+        val k = colors()
+        Report.eq("colours $i: track", "%08x".format(tid), k[1])
+        Report.eq("colours $i: flags", if (c.hasColors) "1" else "0", k[2])
+        Report.eq("colours $i: main", "%06x".format(c.main), k[3])
+        Report.eq("colours $i: second", "%06x".format(c.second), k[4])
+        Report.eq("colours $i: count", before + i + 1, k[5].toInt())
+    }
+    // a COVER_COLORS cut short is dropped
+    val last = colors()
+    l.send(PhoneFrames.coverColors(7, CoverColors(1, 2, true)).copyOf(11))
+    Report.eq("short COVER_COLORS dropped", last, colors())
+
+    // the feelings of 250 lines: two LYRICS_MOODS frames (200 + 50), after the lines
+    val moods = List(250) { (it * 7) % 9 }
+    val lyrics = TrackLyrics(0x51319466L, true, List(250) { LyricLine(it * 1000L, "line $it", moods[it]) })
+    val frames = LyricsFrames.build(lyrics, 8192, withMoods = true)
+    for (f in frames) l.send(f)
+    val q = d.call("MOODS 250").first { it.startsWith("Q ") }.split(' ')
+    Report.eq("moods: track", "51319466", q[1])
+    Report.eq("moods: frames", 2, q[2].toInt())
+    Report.eq("moods: values", moods, q.drop(3).map { it.toInt() })
 }

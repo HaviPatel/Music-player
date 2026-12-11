@@ -57,25 +57,34 @@ class TFT_eSPI {
     xgx += ((fgc & 0x07E0) - xgx) * alpha >> 8;
     return (rxb & 0xF81F) | (xgx & 0x07E0);
   }
-  void setViewport(int32_t x, int32_t y, int32_t w, int32_t h, bool = true) {
+  // vpDatum false: the viewport only clips, coordinates stay the screen's (as in TFT_eSPI)
+  void setViewport(int32_t x, int32_t y, int32_t w, int32_t h, bool vpDatum = true) {
     _vpX = x;
     _vpY = y;
     _vpW = w;
     _vpH = h;
+    _vpDatum = vpDatum;
   }
-  void resetViewport() { _vpX = _vpY = _vpW = _vpH = 0; }
+  void resetViewport() {
+    _vpX = _vpY = _vpW = _vpH = 0;
+    _vpDatum = true;
+  }
 
   // --- pixels (viewport-relative, clipped) ---
   void drawPixel(int32_t x, int32_t y, uint32_t c) {
-    x += _vpX;
-    y += _vpY;
+    if (_vpDatum) {
+      x += _vpX;
+      y += _vpY;
+    }
     if (_vpW && (x < _vpX || x >= _vpX + _vpW || y < _vpY || y >= _vpY + _vpH)) return;
     if (x < 0 || y < 0 || x >= _w || y >= _h) return;
     _fb[y * _w + x] = _storeSwapped ? swap16(static_cast<uint16_t>(c)) : static_cast<uint16_t>(c);
   }
   uint16_t readPixel(int32_t x, int32_t y) const {
-    x += _vpX;
-    y += _vpY;
+    if (_vpDatum) {
+      x += _vpX;
+      y += _vpY;
+    }
     if (x < 0 || y < 0 || x >= _w || y >= _h) return 0;
     return _storeSwapped ? swap16(_fb[y * _w + x]) : _fb[y * _w + x];
   }
@@ -326,6 +335,7 @@ class TFT_eSPI {
   std::vector<uint16_t> _fb;
   int16_t _w = 0, _h = 0;
   int32_t _vpX = 0, _vpY = 0, _vpW = 0, _vpH = 0;
+  bool _vpDatum = true;
   const uint8_t* _font = nullptr;
   std::vector<Glyph> _g;
   uint16_t _gCount = 0, _ascent = 0, _descent = 0, _maxAscent = 0, _maxDescent = 0, _yAdvance = 0, _spaceWidth = 0;

@@ -395,15 +395,63 @@ board goes back to the updater by itself, with the same hotspot. The screen says
 install again from the app (**Install Over Its Wi-Fi**). No USB cable needed. Switching off with
 BOOT, or going to update mode, counts as running properly.
 
-**One-time setup** (installs from the phone need C3Updater 2.0 and NowPlayingC3 1.2 on the board):
+**One-time setup** (installs from the phone need C3Updater 2.0 or newer and NowPlayingC3 1.2 or newer on the board):
 1. Put the new C3Updater on over USB exactly as the first time (copy your `config.h` in, upload,
    unplug). It's the only USB upload, and a short one.
 2. The screen says "Update mode": upload NowPlayingC3 from the IDE to the **MusicLink-XXXX**
    network port, as usual.
-3. Open the app's **Library** tab. It shows *Running: Music player 1.2.0 (from your computer)*.
+3. Open the app's **Library** tab. It shows *Running: Music player 1.2.1 (from your computer)*.
    From now on use **Install** / **Update** there.
 
 The BOOT way (hold BOOT while off, upload from the IDE) keeps working too.
+
+### Screensavers (shows, v1.3)
+
+NowPlayingC3 1.3 keeps **shows** from the Library (`app.enableShows()`, PROTOCOL.md §11): short
+animations stored in the default partition scheme's spare 1.4 MB **spiffs** partition (used as raw
+storage, so no SPIFFS/LittleFS in the same sketch; uploading a new program leaves them alone). Tap
+**Install** on a screensaver in the Library: it goes over Bluetooth in a few seconds, no Wi-Fi.
+The first one installed becomes the screensaver.
+
+It starts once the music has been paused (or nothing has played, or no phone is connected) for the
+delay picked in the Library (1 minute by default), full screen at normal brightness. Music, a button,
+a new song or the phone's display settings bring Now Playing back. After 10 minutes it stops and the
+screen dims as before. While a show is arriving the screensaver waits.
+
+A show is a `.show` file: a 32-byte header, a frame table and baseline JPEG frames
+(`tools/showfile.py` packs and checks them). `firmware/tools/ui-preview` renders one through the real
+drawing code: `render_c3 240 320 out/p some.show show`.
+
+### Eyes (v1.4)
+
+NowPlayingC3 1.4 (and NowPlayingTFT) can show **two glowing eyes** instead of Now Playing
+(`app.enableEyes()`, PROTOCOL.md §12). Pick **Eyes** in the app's Display tab (or Serial `m 2`).
+They live with the music:
+- **Playing:** they bob on the beat with a little squash as each beat lands, and music notes float
+  up. The app looks the song's tempo up (Deezer, by title and artist, like the lyrics) and sends it
+  as TEMPO; the beat is worked out from the song position, so a seek or a pause stays in step. Above
+  135 BPM they bob every other beat. Without a known tempo they sway gently instead of faking a beat.
+- **A new song:** surprised for a moment, then happy.
+- **Paused:** calm and looking around; bored after 1 minute; sleepy with Zzz (and the backlight
+  dimmed) after 3 minutes. Pressing play wakes them up happy.
+- **The cover's colour (1.5):** the phone picks the cover's most vibrant colour (and a second one
+  for the bottom of the eyes) and sends it as COVER_COLORS; feelings keep their own colours (love
+  pink, sad blue, angry red). A black-and-white cover leaves them cyan.
+- **Feelings in the lyrics (1.5):** the phone finds them in each line (English, Hinglish, Hindi and
+  Urdu words, any script) and sends them as LYRICS_MOODS; while a line with "pyaar" is sung the eyes
+  turn to hearts, "aansu" brings tears, "sitaare" stars, "nach" a happy squint.
+
+The full-screen lyrics (mode 1) are drawn on the cover's colours too (1.5): a dark gradient of it
+behind and the words tinted with it; without colours they stay grey on black as before.
+
+They're drawn fresh every frame by `src/ui/Eyes.h` (whole-number maths, no FPU needed) and
+`src/ui/EyesScreen.h`, which sends only the boxes around what moved (and skips frames where nothing
+did). They take no extra RAM: while they're up they live in the cover decoder's memory (about
+29 KB on the C3, unused then), and their shapes are constant data in flash (`src/ui/EyesShapes.h`,
+made by `firmware/tools/eyes-preview/gen_shapes.sh`). (1.4.0 asked for ~32 KB of new memory, which
+a C3 with Bluetooth running doesn't have, so it went straight back to Now Playing; fixed in 1.4.1.) Serial prints `[eyes]` numbers every 10 s:
+frames per second, how many were skipped and how long drawing and sending took. A sped-up preview
+of the same code: `firmware/tools/eyes-preview/render.sh` (the `music` part).
 
 If the Library says...
 - *"can't install from the phone yet"*: the board runs a NowPlayingC3 from before 1.2 (step 2).
@@ -544,6 +592,8 @@ void loop() {
 * **Artwork lifetime**: `art.data` stays valid until the next `onArtwork`,
   `onArtworkCleared`, `onSessionCleared` or disconnect callback, so you may keep drawing
   from it (also via `musicLink.artwork()`). The library already checked size and CRC-32.
+  **Exception:** if only one artwork buffer fitted in RAM (`artBufferCount() == 1`), `art.data`
+  is valid *during the callback only*: decode or copy it there.
   Compare `art.trackId` with `track().id`: art can arrive shortly after the track.
 * **RGB565** art is `width*height*2` bytes of little-endian RGB565 (e.g. 240×240 = 112.5 KB per
   buffer, two buffers): only sensible with PSRAM. `maxArtBytes` is raised automatically.
@@ -556,6 +606,11 @@ void loop() {
   `onLyricsCleared()` fire from `loop()`; read with `lyricsLineAt(positionMs)` (current line,
   binary search, seek-safe) and `lyricsLine(i, buf, cap)`. A `TRACK` for another track,
   `SESSION_CLEAR` and disconnects clear them.
+* **v1.3 shows** (§11): `cfg.shows = true` keeps shows in the `spiffs` partition (INFO bit 5;
+  the library answers the phone itself). `screensaver(id, delaySec)` says which one and when;
+  `showOpen(id, size)` maps the whole `.show` file (zero-copy, valid until `showClose()`), read it
+  with `musiclink::parseShowHeader()` / `showFrame()`; `onShowsChanged()` fires after an install,
+  a delete or a screensaver change. NowPlayingApp does all of this with `app.enableShows()`.
 * `src/MusicLinkProtocol.h` (namespace `musiclink`) is the portable protocol layer
   (CRC-32, packetizer/reassembler, frame codecs, artwork state machine) if you want to build
   something else on top of it.
@@ -572,7 +627,8 @@ therefore run on the Arduino loop task and may take as long as they need. Change
 (connection, session, art-clear, track, playback) suppress duplicate callbacks and let `loop()`
 replay missed transitions if the queue ever overflows. Artwork uses two buffers (PSRAM when
 present, else internal RAM): the BLE task always receives into the buffer the sketch does not
-currently own, and completed images are handed over by index, without copying.
+currently own, and completed images are handed over by index, without copying. (If the second
+buffer doesn't fit, it falls back to one, and the image is only valid inside `onArtwork`.)
 Transmissions are serialised by a second mutex that also owns the connection handle,
 subscription and a connection generation, so a frame meant for an old connection can never
 consume the next connection's SEQ 0. An `ART_STATUS` the stack has no buffer for is queued (in
@@ -607,7 +663,8 @@ two artwork buffers (2 × `maxArtBytes`, PSRAM if present) and the display examp
 sprites (one per text line + the clock: 20.5 KB at 240×240 and 240×320, 18.8 KB at 320×240,
 ~18 KB round, 24.5 KB on the T-Display-S3).
 The two fonts are ~380 KB of the display example's flash. ESP32-C6 binaries are larger, so
-leave some headroom there or switch to *Huge APP* when adding features.
+leave some headroom there or switch to *Huge APP* when adding features (not for the C3 with
+C3Updater: that needs the default scheme's two app slots).
 
 ---
 
@@ -675,7 +732,9 @@ firmware/scripts/ci-build.sh        # install toolchain + compile all examples f
 object `link`, which clashes with POSIX `link()`. Use another name, e.g. `musicLink`.
 
 **Sketch too big** → *Tools → Partition Scheme → Huge APP (3MB No OTA)* (the examples fit the
-default scheme, but your additions may not).
+default scheme, but your additions may not). **Not with C3Updater / installs from the phone**:
+Huge APP has no second app slot, so updates over Wi-Fi stop working. There, keep *Default* and
+make the sketch smaller instead.
 
 **Brownout / resets when the display turns on** → power the display from 3V3 with a decent
 USB supply; long thin wires on the backlight can drop the voltage.
