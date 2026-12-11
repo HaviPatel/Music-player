@@ -45,6 +45,21 @@ python3 firmware/scripts/build_library.py --out library-out
 | `file`, `size`, `md5`, `sha256` | the program image; the app checks the download, the device the MD5 |
 | `preview` | the picture's file name (a show's: its animated WebP) |
 | `width`, `height`, `frames`, `frameMs` | shows only: what the file holds (the app reads the file itself) |
+| `older` | programs only: earlier versions the app can roll back to, newest first (`version`, `build`, `file`, `size`, `md5`, `sha256`) |
+
+## Earlier versions (Roll Back)
+
+The release step removes every file the new build doesn't make, so the build carries earlier
+programs forward itself (`--previous URL`, the published library.json; CI passes it): the
+published build and its `older` list are downloaded again, checked and kept, up to 3 versions
+per program, newest version first. In the source `library.json` a program can also have:
+
+- `"broken": ["1.6.0"]`: versions never offered again (one that didn't start, say);
+- `"keep": [{"version": "1.5.0", "commit": "<sha>"}]`: a version rebuilt from that commit's own
+  tree when the published history doesn't have it (it seeded the history after the release had
+  already dropped 1.5.0).
+
+See docs/LIBRARY-ROLLBACK.md.
 
 ## Adding an item
 

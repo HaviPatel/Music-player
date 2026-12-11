@@ -25,8 +25,16 @@ data class LibraryItem(
     val sha256: String,
     /** File name of a picture of it on the screen, next to library.json; null if none. */
     val preview: String? = null,
+    /**
+     * Programs: earlier versions still published, newest first, to roll back to
+     * (docs/LIBRARY-ROLLBACK.md). Each is this item with another build; their own list is empty.
+     */
+    val older: List<LibraryItem> = emptyList(),
 ) {
     val isShow: Boolean get() = kind == KIND_SHOW
+
+    /** This build or one of [older] with [build]; null if neither. */
+    fun build(build: String): LibraryItem? = if (build == this.build) this else older.firstOrNull { it.build == build }
 
     companion object {
         const val KIND_PROGRAM = "program"

@@ -199,7 +199,8 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/library-venv"
           "$RUNNER_TEMP/library-venv/bin/pip" install --quiet numpy==2.4.6 pillow==13.0.0
-          "$RUNNER_TEMP/library-venv/bin/python" firmware/scripts/build_library.py --out library-out
+          "$RUNNER_TEMP/library-venv/bin/python" firmware/scripts/build_library.py --out library-out \
+            --previous "https://github.com/${{ github.repository }}/releases/download/library/library.json"
 
       - name: Upload the Library
         if: matrix.target == 'esp32c3'
