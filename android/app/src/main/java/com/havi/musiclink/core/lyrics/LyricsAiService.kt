@@ -53,7 +53,9 @@ internal class LyricsAiService(
     /**
      * The improved song (saved for next time), or null (paused, no longer wanted, or it failed:
      * [status] says why). Blocks for the request: call it on Dispatchers.IO. [stillWanted] is asked
-     * again once it's this song's turn.
+     * again once it's this song's turn, and so is [reuse]: an answer for the same song kept
+     * under another key (fetched ahead from the queue), which is saved under [key] instead of
+     * asking again.
      */
     fun improve(
         key: String,
@@ -63,10 +65,15 @@ internal class LyricsAiService(
         artist: String,
         apiKey: String,
         free: Boolean,
+        reuse: () -> LyricsBody? = { null },
         stillWanted: () -> Boolean,
     ): LyricsBody? = oneAtATime.withLock {
         if (!stillWanted()) return null
         cached(key)?.let { return it } // (answered while this one waited)
+        reuse()?.takeIf { it.found }?.let {
+            save(key, it)
+            return it
+        }
         if (System.currentTimeMillis() < pausedUntil) return null
         _status.value = AiLyricsStatus.Working(title)
         when (val outcome = client.improve(original, prepared, title, artist, apiKey, free)) {
@@ -86,6 +93,11 @@ internal class LyricsAiService(
                 null
             }
         }
+    }
+
+    /** Keeps [body] (an answer fetched ahead for this song) as the saved answer for [key]. */
+    fun adopt(key: String, body: LyricsBody) {
+        if (body.found) save(key, body)
     }
 
     /** A one-line request to check the key and the model (Settings ▸ Test). Blocking. */

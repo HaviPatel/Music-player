@@ -88,7 +88,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     private val media = MediaSessionMonitor(app, mainScope, log, settingsStore.settings, playerNotifications)
     private val aiKeys = AiKeyStore(app)
     private val lyricsAi = LyricsAiService(app, log)
-    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings, lyricsAi, aiKeys.key)
+    private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings, lyricsAi, aiKeys.key, upNext = media.upNext)
 
     /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
     private val eyesConnected = MutableStateFlow(false)

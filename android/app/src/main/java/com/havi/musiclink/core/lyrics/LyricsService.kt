@@ -2,6 +2,7 @@ package com.havi.musiclink.core.lyrics
 
 import android.content.Context
 import com.havi.musiclink.core.CoreLog
+import com.havi.musiclink.core.media.UpNextTrack
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.NowPlaying
@@ -35,6 +36,9 @@ import java.security.MessageDigest
  * With AI lyrics on and a key ([AppSettings.aiLyrics], [aiKey]) the word-list version goes out
  * first, then [ai] asks Nemotron about the song once, and the improved version replaces it (the
  * device gets the lyrics again); next time the saved answer goes out straight away.
+ *
+ * While a song plays, the next one in the player's queue ([upNext]) is looked up and improved
+ * ahead of time, so when it starts its finished lyrics go out once, from the first second.
  */
 internal class LyricsService(
     context: Context,
@@ -45,8 +49,17 @@ internal class LyricsService(
     private val ai: LyricsAiService? = null,
     private val aiKey: StateFlow<String> = MutableStateFlow(""),
     private val transliteration: Transliteration = IcuTransliteration(),
+    private val upNext: StateFlow<UpNextTrack?> = MutableStateFlow(null),
 ) {
     private data class Request(val trackId: Long, val query: LyricsQuery)
+
+    /** Lyrics of an upcoming song, found (and maybe improved) before it plays. */
+    private class Ahead(val recordSec: Double, val raw: LyricsBody, val prepared: LyricsBody) {
+        @Volatile
+        var improved: LyricsBody? = null
+    }
+
+    private data class AheadInput(val current: Request?, val next: LyricsQuery?, val on: Boolean, val withAi: Boolean)
 
     private val _current = MutableStateFlow<TrackLyrics?>(null)
 
@@ -69,6 +82,17 @@ internal class LyricsService(
     @Volatile
     private var currentRequest: Request? = null
     private var aiJob: Job? = null
+
+    /** Upcoming songs by [LyricsQuery.songKey] (a queue entry often has no length). */
+    private val ahead = object : LinkedHashMap<String, Ahead>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Ahead>?): Boolean = size > AHEAD_ENTRIES
+    }
+
+    /** The upcoming song being fetched ahead ([LyricsQuery.songKey]), and its job. */
+    @Volatile
+    private var aheadWanted: String? = null
+    private var aheadJob: Job? = null
+    private var aheadJobKey: String? = null
 
     init {
         scope.launch(Dispatchers.IO) { File(context.applicationContext.filesDir, "lyrics2").deleteRecursively() } // (the old cache)
@@ -95,6 +119,69 @@ internal class LyricsService(
                 }
             }
         }
+        val nextQueries = upNext.map { t ->
+            t?.let { LyricsQuery(it.title, it.artist, it.album, LrcLib.durationSec(it.durationMs)) }
+        }.distinctUntilChanged()
+        scope.launch {
+            combine(requests, nextQueries, enabled, aiReady, ::AheadInput).collect { planAhead(it) }
+        }
+    }
+
+    /**
+     * Starts fetching the next song's lyrics once the current one has stayed on for a while
+     * (skipping through songs costs nothing). A fetch already running for the song that just
+     * started is left to finish: its answer is still wanted.
+     */
+    private fun planAhead(input: AheadInput) {
+        val next = input.next?.takeIf {
+            input.on && input.current != null && it.title.isNotBlank() && it.songKey != input.current.query.songKey
+        }
+        aheadWanted = next?.songKey
+        val running = aheadJobKey
+        if (aheadJob?.isActive == true && running != null && (running == next?.songKey || running == input.current?.query?.songKey)) return
+        aheadJob?.cancel()
+        aheadJob = null
+        aheadJobKey = null
+        if (next == null) return
+        val key = next.songKey
+        aheadJobKey = key
+        aheadJob = scope.launch(Dispatchers.IO) {
+            delay(AHEAD_SETTLE_MS)
+            fetchAhead(next, input.withAi) { aheadWanted == key || currentRequest?.query?.songKey == key }
+        }
+    }
+
+    /** Looks [query] up and has the AI improve it (if on), keeping the result in [ahead]. Blocking. */
+    private fun fetchAhead(query: LyricsQuery, withAi: Boolean, wanted: () -> Boolean) {
+        val key = query.songKey
+        val existing = synchronized(ahead) { ahead[key] }
+        if (existing != null && (!withAi || existing.improved != null)) return
+        val entry = existing ?: run {
+            val found = fetchFound(query)?.takeIf { it.body.found } ?: return
+            if (!wanted()) return
+            Ahead(found.recordSec, found.body, Romanizer.prepare(found.body, transliteration)).also {
+                synchronized(ahead) { ahead[key] = it }
+                log.i(TAG, "Lyrics ready ahead for “${query.title}” (${found.body.lines.size} lines)")
+            }
+        }
+        val service = ai ?: return
+        if (!withAi) return
+        entry.improved = service.improve(
+            key = AHEAD_KEY_PREFIX + key,
+            original = entry.raw,
+            prepared = entry.prepared,
+            title = query.title,
+            artist = query.artist,
+            apiKey = aiKey.value,
+            free = settings.value.aiFree,
+            stillWanted = wanted,
+        )?.takeIf { it.found }
+    }
+
+    /** Lyrics fetched ahead for [request]'s song, if they belong to the same recording. */
+    private fun aheadFor(request: Request): Ahead? {
+        val entry = synchronized(ahead) { ahead[request.query.songKey] } ?: return null
+        return entry.takeIf { LrcLib.sameRecording(it.recordSec, request.query.durationSec) }
     }
 
     private suspend fun lookUp(request: Request, withAi: Boolean) {
@@ -104,6 +191,18 @@ internal class LyricsService(
                 publish(request, it)
                 return
             }
+        }
+        aheadFor(request)?.let { entry ->
+            val improved = entry.improved?.takeIf { withAi }
+            withContext(Dispatchers.IO) {
+                if (improved != null) ai?.adopt(key, improved)
+                if (entry.prepared.found) writeDisk(key, entry.prepared)
+            }
+            if (entry.prepared.found) synchronized(memory) { memory[key] = entry.prepared }
+            log.i(TAG, "Lyrics for “${request.query.title}”: fetched ahead${if (improved != null) ", AI improved" else ""}")
+            publish(request, improved ?: entry.prepared)
+            if (withAi && improved == null) startAi(request, entry.raw, entry.prepared)
+            return
         }
         synchronized(memory) { memory[key] }?.let {
             publish(request, it)
@@ -151,6 +250,8 @@ internal class LyricsService(
                 artist = request.query.artist,
                 apiKey = aiKey.value,
                 free = settings.value.aiFree,
+                // (fetched ahead and answered while this song waited: no second request)
+                reuse = { aheadFor(request)?.improved },
             ) { currentRequest == request } ?: return@launch
             if (currentRequest == request && improved.found) publish(request, improved)
         }
@@ -184,17 +285,20 @@ internal class LyricsService(
      * failed. An exact match in another script (Hindi/Urdu) is kept only if search has no
      * Latin-script version of the same recording.
      */
-    private fun fetch(query: LyricsQuery): LyricsBody? {
-        var exact: LyricsBody? = null
+    private fun fetch(query: LyricsQuery): LyricsBody? = fetchFound(query)?.body
+
+    /** [fetch] with the length of the LRCLIB recording the lyrics came from. */
+    private fun fetchFound(query: LyricsQuery): FoundLyrics? {
+        var exact: FoundLyrics? = null
         LrcLib.getUrl(query)?.let { url ->
             when (val response = get(url)) {
                 is Http.Ok -> {
                     val record = parseOrNull { LrcLib.parseRecord(response.body) }
-                    if (record != null && record.instrumental) return LyricsBody.NONE
+                    if (record != null && record.instrumental) return FoundLyrics(LyricsBody.NONE, record.duration)
                     val body = record?.body
-                    if (body != null && body.found) {
-                        if (body.isLatin) return body
-                        exact = body
+                    if (record != null && body != null && body.found) {
+                        if (body.isLatin) return FoundLyrics(body, record.duration)
+                        exact = FoundLyrics(body, record.duration)
                     }
                 }
                 Http.NotFound -> Unit
@@ -206,12 +310,12 @@ internal class LyricsService(
             is Http.Ok -> parseOrNull {
                 val results = LrcLib.parseSearch(response.body)
                 if (found != null) {
-                    LrcLib.pickLatin(results, query.durationSec, query.title) ?: found
+                    LrcLib.pickLatinFound(results, query.durationSec, query.title) ?: found
                 } else {
-                    LrcLib.pickBest(results, query.durationSec, query.title)
+                    LrcLib.pickBestFound(results, query.durationSec, query.title) ?: FoundLyrics(LyricsBody.NONE, 0.0)
                 }
             } ?: found
-            Http.NotFound -> found ?: LyricsBody.NONE
+            Http.NotFound -> found ?: FoundLyrics(LyricsBody.NONE, 0.0)
             Http.Failed -> found
         }
     }
@@ -297,6 +401,13 @@ internal class LyricsService(
 
         /** A song must stay on this long before the AI is asked (free plans count requests). */
         const val AI_SETTLE_MS = 2_500L
+
+        /** The current song must stay on this long before the next one is fetched ahead. */
+        const val AHEAD_SETTLE_MS = 10_000L
+        const val AHEAD_ENTRIES = 4
+
+        /** AI answers fetched ahead are saved under the song without its length (a queue entry has none). */
+        const val AHEAD_KEY_PREFIX = "ahead\u0001"
         const val TIMEOUT_MS = 8_000
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
