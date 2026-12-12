@@ -33,14 +33,21 @@ Wire format: `PROTOCOL.md` §17 (v1.9).
 
 ## Song art
 
-1. **Plan** (`SongArt.plan`): the app's text AI (the same OpenRouter key and model as lyrics) gets the
-   song's sections and returns one line per section: `line|scene|sky|weather|mood`. It describes
-   themes only, never the words. With no key or no answer, `SongArt.fallback` picks scenes from the
-   lyric moods. Plans are cached per song.
-2. **Draw** (`SongArt.PIXELS`, using `PixelScenes`): 12 scenes (cage and bird, alone in a crowd, burning heart, cracked
-   mirror, moon field, rain window, night drive, sunrise hills, ocean waves, dance floor, starry
-   space, broken heart), each with sky, weather and mood colours. Half the screen size, 8 frames,
-   250 ms each, looping. 15 to 70 KB per scene.
+1. **Plan** (`SongArt.plan`, prompt version 2, Dec 12): the app's text AI (the same key and model
+   as lyrics) gets the song's lines and returns one line per section:
+   `line|sky|ground|weather|accent|mood|things`, where things are 1 to 4 picks from the sprite list
+   (`PixelThings.NAMES`: person, couple, guitar, street_lamp, boat, rose, city...), each optionally
+   placed (`@sky_left`, `@air`, `@center`...) and `+big`. It describes the song's story, never its
+   words. The reader is forgiving: markdown, numbered lists, unknown words (folded onto known ones
+   or left out) and the old `line|scene|sky|weather|mood` form all still read. With no key or no
+   answer, `SongArt.fallback` builds the pictures from what each part's lines mention (moon, road,
+   rain, dil, chand, safar... in English and romanized Hindi) plus the part's feeling, and never
+   repeats the same things back to back. Plans are cached per song.
+2. **Draw** (`SongArt.PIXELS`): composed looks (`Scene.COMPOSED`) put the picked sprites
+   (`PixelThings`, 55 hand-made pixel sprites with small loops: bob, sway, flap, flicker, twinkle,
+   blink) on a ground (grass, hills, sand, water, street, snow, floor, rooftop, none) under the sky,
+   in the part's accent colour. The 12 older ready-made scenes still draw for old answers. Half the
+   screen size, 8 frames, 250 ms each, looping. Up to about 76 KB per picture.
 3. **Send**: two slots, `pic-art-a` and `pic-art-b`. While one shows, the next scene goes into the
    other up to 25 s ahead; `SET_PICTURE` switches at the section start and the display fades. Sends
    wait 4 s after a song change and use the usual Bluetooth pacing.

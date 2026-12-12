@@ -5,6 +5,7 @@ import com.havi.musiclink.core.protocol.ShowFile
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -255,11 +256,97 @@ class PicturesTest {
     }
 
     @Test
-    fun fallbackUsesTheFeelings() {
-        val plan = SongArt.fallback(madeUp, linesPerPart = 2)
+    fun fallbackBuildsThePicturesFromTheSong() {
+        val plan = SongArt.fallback(madeUp, linesPerPart = 2, title = "Made Up Song")
         assertFalse(plan.fromAi)
         assertEquals(0L, plan.parts[0].startMs)
-        assertTrue(plan.parts.any { it.look.scene == PixelScenes.Scene.BURNING_HEART })
-        assertEquals(PixelScenes.Scene.DANCE_FLOOR, SongArt.fallback(emptyList(), bpm = 128f).parts.single().look.scene)
+        assertTrue(plan.parts.all { it.look.scene == PixelScenes.Scene.COMPOSED && it.look.things.isNotEmpty() })
+        // "street" puts the first part on a street; the love lines bring in the couple
+        assertEquals(PixelThings.Ground.STREET, plan.parts[0].look.ground)
+        assertTrue(plan.parts.any { p -> p.look.things.any { it.name == "couple" } })
+        // the parts never repeat the same things back to back
+        for (i in 1 until plan.parts.size) assertTrue(plan.parts[i].look.things.toSet() != plan.parts[i - 1].look.things.toSet())
+        val fast = SongArt.fallback(emptyList(), bpm = 128f, title = "Made Up")
+        assertEquals(2, fast.parts.size)
+        assertNotEquals(fast.parts[0].look, fast.parts[1].look)
+    }
+
+    @Test
+    fun fallbackNeverFallsBackToSpace() {
+        val dreamy = listOf(
+            LyricLine(1_000, "Stars in my dreams, the moon is shining bright"),
+            LyricLine(5_000, "Sapne mein taare, chand ki roshni"),
+            LyricLine(9_000, "Shining like the stars tonight"),
+            LyricLine(13_000, "Dreams that sparkle in the light"),
+        )
+        val plan = SongArt.fallback(dreamy, linesPerPart = 2)
+        assertTrue(plan.parts.none { it.look.scene == PixelScenes.Scene.STARRY_SPACE })
+        assertTrue(plan.parts[0].look.things.any { it.name == "moon" || it.name == "star" })
+    }
+
+    @Test
+    fun composedAnswerBecomesPictures() {
+        val answer = """
+            Here are the parts:
+            **1 | dusk | rooftop | none | gold | longing | person@center, birds@sky_left, cloud@sky_right**
+            - 3|night|street|light rain|blue|lonely|street lamp (left), a person, umbrella@right
+            5. 5|dark|floor|shooting stars|crimson|devoted|couple@center, heart@air+big, big candle on the left
+            7|day|grass|none|green|hopeful|spaceship, unicorn
+        """.trimIndent()
+        val plan = SongArt.parse(answer, madeUp, 200_000)!!
+        assertEquals(listOf(0L, 30_000L, 60_000L), plan.parts.map { it.startMs })
+        val first = plan.parts[0].look
+        assertEquals(PixelScenes.Scene.COMPOSED, first.scene)
+        assertEquals(PixelScenes.Sky.DUSK, first.sky)
+        assertEquals(PixelThings.Ground.ROOFTOP, first.ground)
+        assertEquals(PixelThings.Accent.GOLD, first.accent)
+        assertEquals(listOf("person", "birds", "cloud"), first.things.map { it.name })
+        assertEquals(PixelThings.Slot.SKY_LEFT, first.things[1].slot)
+        val second = plan.parts[1].look
+        assertEquals(PixelScenes.Weather.RAIN, second.weather)
+        assertEquals(listOf("street_lamp", "person", "umbrella"), second.things.map { it.name })
+        assertEquals(PixelThings.Slot.LEFT, second.things[0].slot)
+        val third = plan.parts[2].look
+        assertEquals(PixelScenes.Weather.STARS, third.weather)
+        assertEquals(PixelThings.Thing("heart", PixelThings.Slot.AIR, big = true), third.things[1])
+        assertEquals(PixelThings.Thing("candle", PixelThings.Slot.LEFT, big = true), third.things[2])
+        assertEquals("devoted", plan.parts[2].mood)
+        // line 7 is past the lyrics we sent: left out (its things weren't on the list anyway)
+        assertEquals(3, plan.parts.size)
+    }
+
+    @Test
+    fun everyThingDrawsAndLoops() {
+        for ((i, sprite) in PixelThings.SPRITES.withIndex()) {
+            assertTrue("${sprite.name} rows", sprite.rows.all { row -> row.all { it == '.' || it == 'A' || it == 'a' || it.isLetter() } })
+            val ground = if (i % 2 == 0) PixelThings.Ground.WATER else PixelThings.Ground.ROOFTOP
+            val look = PixelScenes.Look.composed(PixelScenes.Sky.entries[i % 8], ground, listOf(PixelThings.Thing(sprite.name), PixelThings.Thing("moon")), seed = i)
+            val first = PixelScenes.draw(look, 120, 160, 0, 8)
+            assertArrayEquals("${sprite.name} loops", first, PixelScenes.draw(look, 120, 160, 8, 8))
+            assertTrue(first.all { it ushr 24 == 0xFF })
+        }
+        assertEquals(PixelThings.SPRITES.size, PixelThings.NAMES.toSet().size)
+        assertNotNull(PixelThings.sprite("Shooting star"))
+        assertNotNull(PixelThings.sprite("lovers"))
+    }
+
+    @Test
+    fun thingsGetTheirOwnSpots() {
+        val placed = PixelThings.place(listOf(PixelThings.Thing("moon"), PixelThings.Thing("couple"), PixelThings.Thing("tree", PixelThings.Slot.CENTER), PixelThings.Thing("heart")), seed = 2)
+        assertEquals(4, placed.map { it.slot }.toSet().size)
+        assertEquals(PixelThings.Slot.CENTER, placed.first { it.sprite.name == "tree" }.slot)
+        assertEquals(PixelThings.Kind.SKY, placed.first { it.sprite.name == "moon" }.slot.kind)
+        assertEquals(PixelThings.Kind.AIR, placed.first { it.sprite.name == "heart" }.slot.kind)
+    }
+
+    @Test
+    fun composedShowsAreSmall() {
+        var biggest = 0
+        for (ground in PixelThings.Ground.entries) {
+            val look = PixelScenes.Look.composed(PixelScenes.Sky.NIGHT, ground, listOf(PixelThings.Thing("city"), PixelThings.Thing("couple"), PixelThings.Thing("full_moon"), PixelThings.Thing("music_notes")), PixelScenes.Weather.SPARKLES)
+            biggest = maxOf(biggest, SongArt.PIXELS.render(look, 240, 320).size)
+        }
+        println("biggest composed song art: $biggest bytes")
+        assertTrue("a picture goes over Bluetooth in seconds: $biggest", biggest < 90_000)
     }
 }

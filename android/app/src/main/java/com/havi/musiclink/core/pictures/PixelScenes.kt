@@ -26,7 +26,10 @@ object PixelScenes {
         OCEAN_WAVES("ocean_waves"),
         DANCE_FLOOR("dance_floor"),
         STARRY_SPACE("starry_space"),
-        BROKEN_HEART("broken_heart");
+        BROKEN_HEART("broken_heart"),
+
+        /** Built from [Look.things] on a [Look.ground] (song art from PROMPT_VERSION 2). */
+        COMPOSED("composed");
 
         companion object {
             fun of(word: String): Scene? = entries.firstOrNull { it.wire == word.trim().lowercase().replace(' ', '_').replace('-', '_') }
@@ -62,8 +65,30 @@ object PixelScenes {
         }
     }
 
-    /** One part of a song as a picture. */
-    data class Look(val scene: Scene, val sky: Sky, val weather: Weather = Weather.NONE, val seed: Int = 1)
+    /**
+     * One part of a song as a picture: one of the ready-made [scene]s, or ([Scene.COMPOSED]) the
+     * [things] the AI picked for this part, standing on [ground], in the part's [accent] colour.
+     */
+    data class Look(
+        val scene: Scene,
+        val sky: Sky,
+        val weather: Weather = Weather.NONE,
+        val seed: Int = 1,
+        val ground: PixelThings.Ground = PixelThings.Ground.GRASS,
+        val things: List<PixelThings.Thing> = emptyList(),
+        val accent: PixelThings.Accent = PixelThings.Accent.RED,
+    ) {
+        companion object {
+            fun composed(
+                sky: Sky,
+                ground: PixelThings.Ground,
+                things: List<PixelThings.Thing>,
+                weather: Weather = Weather.NONE,
+                accent: PixelThings.Accent = PixelThings.Accent.RED,
+                seed: Int = 1,
+            ) = Look(Scene.COMPOSED, sky, weather, seed, ground, things, accent)
+        }
+    }
 
     /** The scene's natural sky, when the recipe gives none. */
     fun defaultSky(scene: Scene): Sky = when (scene) {
@@ -76,6 +101,7 @@ object PixelScenes {
         Scene.NIGHT_DRIVE, Scene.DANCE_FLOOR -> Sky.NIGHT
         Scene.SUNRISE_HILLS -> Sky.DAWN
         Scene.OCEAN_WAVES -> Sky.DAY
+        Scene.COMPOSED -> Sky.NIGHT
     }
 
     /** The pixel canvas for a screen: each canvas pixel is [scale] x [scale] screen pixels. */
@@ -173,6 +199,7 @@ object PixelScenes {
                 Scene.DANCE_FLOOR -> danceFloor()
                 Scene.STARRY_SPACE -> starrySpace()
                 Scene.BROKEN_HEART -> brokenHeart()
+                Scene.COMPOSED -> composed()
             }
             weather()
         }
@@ -537,6 +564,150 @@ object PixelScenes {
             }
             c.rect(0, Y(0.9f), w, h - Y(0.9f), 0x14070a)
         }
+
+        // -- composed song art (PROMPT_VERSION 2): the AI's things on a ground --
+
+        fun composed() {
+            val dark = luma(look.sky.top) < 0.22f
+            val cell = maxOf(1, (w / 40f).roundToInt())
+            val placed = PixelThings.place(look.things, look.seed)
+            val hasStar = placed.any { it.sprite.name in setOf("star", "comet", "sun") }
+            if (dark) stars(if (hasStar) 14 else 24, look.seed + 3, Y(0.62f))
+            for (p in placed) if (p.slot.kind == PixelThings.Kind.SKY) thing(p, cell)
+            // people and houses don't stand on the sea: water with land things on it becomes a beach
+            val onWater = look.ground == PixelThings.Ground.WATER && placed.any {
+                it.slot.kind == PixelThings.Kind.GROUND && it.sprite.name !in setOf("boat", "wave", "lighthouse")
+            }
+            val ground = if (onWater) PixelThings.Ground.SAND else look.ground
+            // a boat on a beach floats on the strip of sea behind the sand
+            seaLine = if (ground == PixelThings.Ground.SAND) horizon + 7 else null
+            groundFor(ground, placed)
+            for (p in placed.filter { it.slot.kind == PixelThings.Kind.GROUND }.sortedBy { it.slot.fy }) thing(p, cell)
+            for (p in placed) if (p.slot.kind == PixelThings.Kind.AIR) thing(p, cell)
+        }
+
+        private var seaLine: Int? = null
+
+        private fun thing(p: PixelThings.Placed, cell: Int) {
+            val size = cell + (if (p.sprite.name in PixelThings.BIG_BY_NATURE) 1 else 0) + (if (p.big) 1 else 0)
+            val jitter = ((look.seed * 7 + p.index * 13) % 7) - 3
+            val cx = X(p.slot.fx) + jitter
+            val sea = seaLine
+            val by = when {
+                p.sprite.name == "boat" && sea != null && p.slot.kind == PixelThings.Kind.GROUND -> sea
+                p.slot.kind == PixelThings.Kind.GROUND -> if (look.ground == PixelThings.Ground.NONE) Y(p.slot.fy) else Y(p.slot.fy) + 1
+                else -> Y(p.slot.fy) + p.sprite.h * size / 2
+            }
+            PixelThings.draw(c, p.sprite, cx, by, size, look.accent.rgb, t, phase = p.index * 0.23f + look.seed * 0.07f)
+        }
+
+        private fun tint(rgb: Int): Int = Canvas.mix(rgb, look.sky.top, if (luma(look.sky.top) < 0.22f) 0.5f else 0.12f)
+
+        private fun groundFor(g: PixelThings.Ground, placed: List<PixelThings.Placed>) {
+            val hz = horizon
+            when (g) {
+                PixelThings.Ground.NONE -> Unit
+                PixelThings.Ground.GRASS -> {
+                    val base = tint(0x4c9a3c)
+                    c.rect(0, hz, w, h - hz, base)
+                    val r = Rnd(look.seed + 21)
+                    repeat(w / 3) {
+                        val x = (r.next() * w).toInt()
+                        val y = hz + 2 + (r.next() * (h - hz - 2)).toInt()
+                        c.rect(x, y, 1, 2, darker(base, 0.72f))
+                        if (it % 9 == 0) c.dot(x + 1, y, tint(0xffe36a))
+                    }
+                    c.rect(0, hz, w, 1, Canvas.mix(base, 0xffffff, 0.15f))
+                }
+                PixelThings.Ground.HILLS -> {
+                    val back = tint(0x3f8a4a)
+                    val front = tint(0x2f6e38)
+                    for (x in 0 until w) {
+                        val y1 = hz - 10 + (sin(x / w.toFloat() * 2.6f * PI + look.seed).toFloat() * 6).roundToInt()
+                        c.rect(x, y1, 1, h - y1, back)
+                        val y2 = hz + 3 + (sin(x / w.toFloat() * 1.7f * PI + look.seed * 2).toFloat() * 5).roundToInt()
+                        c.rect(x, y2, 1, h - y2, front)
+                    }
+                }
+                PixelThings.Ground.SAND -> {
+                    water(hz, hz + 9, placed)
+                    val sand = tint(0xe3c48a)
+                    c.rect(0, hz + 9, w, h - hz - 9, sand)
+                    // the wet edge where the waves come in
+                    val reach = (s(1) * 2).roundToInt()
+                    c.rect(0, hz + 9, w, 2 + reach, Canvas.mix(sand, 0xffffff, 0.35f), 0.7f)
+                    val r = Rnd(look.seed + 5)
+                    repeat(w / 4) { c.dot((r.next() * w).toInt(), hz + 12 + (r.next() * (h - hz - 12)).toInt(), darker(sand, 0.82f)) }
+                }
+                PixelThings.Ground.WATER -> water(hz, h, placed)
+                PixelThings.Ground.STREET -> {
+                    c.rect(0, hz, w, 4, tint(0x8a8f99))
+                    c.rect(0, hz + 4, w, 1, tint(0x5c616b))
+                    val road = tint(0x2e3138)
+                    c.rect(0, hz + 5, w, h - hz - 5, road)
+                    val mid = hz + 5 + (h - hz - 5) / 2
+                    val shift = (t * 16).toInt()
+                    for (x in -16 until w step 16) c.rect(x + shift, mid, 8, 1, tint(0xffd65a))
+                    // street lights' glow on wet road when it rains
+                    if (look.weather == Weather.RAIN) for (x in 0 until w step 3) c.dot(x, mid + 4 + (x % 5), 0x9fc0e8, 0.25f)
+                }
+                PixelThings.Ground.SNOW -> {
+                    val snow = tint(0xf2f6ff)
+                    c.rect(0, hz, w, h - hz, snow)
+                    for (x in 0 until w step 9) c.rect(x, hz + 6 + (x * 7) % 13, 6, 1, tint(0xb8c8e8))
+                }
+                PixelThings.Ground.FLOOR -> {
+                    c.rect(0, hz - 18, w, 18, tint(0x5a3d5c), 0.55f)
+                    val wood = tint(0x8b5a2b)
+                    c.rect(0, hz, w, h - hz, wood)
+                    var y = hz + 3
+                    var k = 0
+                    while (y < h) {
+                        c.rect(0, y, w, 1, darker(wood, 0.7f))
+                        val off = (k * 11) % 23
+                        for (x in off until w step 23) c.rect(x, y - 3, 1, 3, darker(wood, 0.75f))
+                        y += 4 + k
+                        k++
+                    }
+                }
+                PixelThings.Ground.ROOFTOP -> {
+                    val r = Rnd(look.seed + 31)
+                    var x = 0
+                    while (x < w) {
+                        val bw = 8 + (r.next() * 12).toInt()
+                        val bh = 10 + (r.next() * 22).toInt()
+                        val col = tint(0x2a2e3d)
+                        c.rect(x, hz - bh, bw - 1, bh, col)
+                        for (wy in hz - bh + 2 until hz - 1 step 4) for (wx in x + 2 until x + bw - 3 step 3) {
+                            val on = r.next() > 0.55f
+                            if (on && s(1, (wx * 31 + wy) * 0.013f) > -0.7f) c.dot(wx, wy, 0xffd65a, 0.85f)
+                        }
+                        x += bw
+                    }
+                    val roof = tint(0x55596a)
+                    c.rect(0, hz, w, h - hz, roof)
+                    c.rect(0, hz, w, 2, Canvas.mix(roof, 0xffffff, 0.2f))
+                }
+            }
+        }
+
+        /** Sea from [from] to [to]: moving light lines, and a path of light under a moon or sun. */
+        private fun water(from: Int, to: Int, placed: List<PixelThings.Placed>) {
+            val sea = tint(0x2a6fb0)
+            for (y in from until to) c.rect(0, y, w, 1, Canvas.mix(sea, darker(sea, 0.6f), (y - from) / (to - from).coerceAtLeast(1).toFloat()))
+            val light = placed.firstOrNull { it.slot.kind == PixelThings.Kind.SKY && it.sprite.name in setOf("moon", "full_moon", "sun") }
+            for (y in from + 1 until to step 3) {
+                val shift = ((s(1, y * 0.05f)) * 4).roundToInt()
+                for (x in ((y * 7) % 11) - 11 until w step 11) c.rect(x + shift, y, 4, 1, Canvas.mix(sea, 0xffffff, 0.35f), 0.6f)
+                if (light != null) {
+                    val lx = X(light.slot.fx)
+                    val spread = 2 + (y - from) / 4
+                    if (s(2, y * 0.11f) > -0.3f) c.rect(lx - spread / 2 + ((y * 5) % 3) - 1, y, spread, 1, 0xfff1a8, 0.55f)
+                }
+            }
+        }
+
+        private fun luma(rgb: Int): Float = (((rgb shr 16) and 0xFF) * 0.3f + ((rgb shr 8) and 0xFF) * 0.59f + (rgb and 0xFF) * 0.11f) / 255f
 
         fun weather() {
             when (look.weather) {

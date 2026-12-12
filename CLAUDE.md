@@ -314,6 +314,8 @@ draws per song section from an AI scene plan (themes only, never the words). Pro
 notes in `docs/PICTURE-MODE.md`. Pictures are `pic-` shows sharing the 8 places with Library shows; song art uses `pic-art-a`/`-b`.
 Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). Use made-up lines in tests.
 
+- Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

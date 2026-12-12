@@ -319,7 +319,7 @@ internal class PictureManager(
         val np = nowPlaying.value
         val bpm = tempo.value?.takeIf { it.trackId == trackId }?.bpm?.toFloat() ?: 0f
         val key = aiKey.value
-        if (np == null || !LyricsAi.looksLikeKey(key)) return SongArt.fallback(lines, bpm)
+        if (np == null || !LyricsAi.looksLikeKey(key)) return SongArt.fallback(lines, bpm, title = np?.title.orEmpty())
         return SongArt.plan(transport, key, aiFree(), np.title, np.artist, lines, np.durationMs, bpm) { why ->
             log.w(TAG, "Song art AI: $why (using the song's mood instead)")
         }
