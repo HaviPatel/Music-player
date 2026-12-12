@@ -788,8 +788,7 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     memcpy(motion, f, len);
     motionLen = len;
     ++motionVersion;
-    hostLog("COVER_MOTION for track #%08lx: %u parts, %u patches, %u bytes", m.trackId, m.regions, m.patches,
-            static_cast<unsigned>(len));
+    hostLog("%sCOVER_MOTION: %lu parts, %lu bytes", "", m.regions, static_cast<uint32_t>(len));
   }
   void onPowerOff() override {
     if (!cfg.powerOff) return;

@@ -253,7 +253,7 @@ class CoverMotion {
     return moving;
   }
 
-  static bool bit(const Patch& P, int x, int y) {
+  static bool inMask(const Patch& P, int x, int y) {
     if (x < P.x || y < P.y || x >= P.x + P.w || y >= P.y + P.h) return false;
     const int i = (y - P.y) * P.w + (x - P.x);
     return (P.bits[i >> 3] >> (i & 7)) & 1;
@@ -372,7 +372,7 @@ class CoverMotion {
             sy = y + static_cast<int>((n + 16384) * amt / (32768 * 10));
             sx = x + static_cast<int>(sinU(y * 16 + q.c) * 12 / (16384 * 10));
             pf = 236 + (sinU(q.f + x * 2) + 16384) * 41 / 32768;
-            if (!bit(P, sx, sy)) {  // never pull in what's outside the flames
+            if (!inMask(P, sx, sy)) {  // never pull in what's outside the flames
               sx = x;
               sy = y;
             }
@@ -387,7 +387,7 @@ class CoverMotion {
           case MotionRule::Drift:
           case MotionRule::Sway:
             sx = x - rowDx;
-            if (!bit(P, sx, sy)) sx = x;  // never slide in what's outside the shape (lettering)
+            if (!inMask(P, sx, sy)) sx = x;  // never slide in what's outside the shape (lettering)
             break;
           default:
             break;

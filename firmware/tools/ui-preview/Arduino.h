@@ -8,3 +8,5 @@
 extern uint32_t g_fakeMillis;  // advanced by the renderer to animate the marquee
 inline uint32_t millis() { return g_fakeMillis; }
 inline uint32_t micros() { return g_fakeMillis * 1000u; }
+// Real Arduino cores define these as macros: kept here so a clash shows up in the preview build too.
+#define bit(b) (1UL << (b))
