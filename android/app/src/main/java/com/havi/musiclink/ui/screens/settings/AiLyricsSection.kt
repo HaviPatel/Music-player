@@ -100,7 +100,13 @@ private fun statusText(status: AiLyricsStatus): String? = when (status) {
     } else {
         stringResource(R.string.ai_lyrics_done, status.title, "%.1f".format(status.seconds))
     }
-    is AiLyricsStatus.Failed -> stringResource(
+    is AiLyricsStatus.Failed -> failureText(status)
+}
+
+/** Why it failed, plus the service's own words when it gave any (they say what to fix). */
+@Composable
+private fun failureText(status: AiLyricsStatus.Failed): String {
+    val text = stringResource(
         when (status.reason) {
             AiLyricsFailure.NO_KEY -> R.string.ai_lyrics_fail_no_key
             AiLyricsFailure.NOT_A_KEY -> R.string.ai_lyrics_fail_not_a_key
@@ -111,4 +117,8 @@ private fun statusText(status: AiLyricsStatus): String? = when (status) {
             AiLyricsFailure.BAD_ANSWER -> R.string.ai_lyrics_fail_bad_answer
         },
     )
+    val said = status.detail?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_DETAIL_CHARS) ?: return text
+    return text + "\n" + stringResource(R.string.ai_lyrics_fail_said, said)
 }
+
+private const val MAX_DETAIL_CHARS = 140
