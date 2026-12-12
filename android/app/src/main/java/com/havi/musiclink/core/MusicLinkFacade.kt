@@ -1,6 +1,7 @@
 package com.havi.musiclink.core
 
 import com.havi.musiclink.core.model.AiLyricsState
+import com.havi.musiclink.core.model.CoverMotionStatus
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
@@ -71,6 +72,12 @@ interface MusicLinkFacade {
 
     /** AI lyrics (Settings ▸ AI Lyrics): the saved key, masked, and how the last song went. */
     val aiLyrics: StateFlow<AiLyricsState>
+
+    /** Moving covers (Settings ▸ Moving Covers): how the last cover's moving parts were picked. */
+    val coverMotion: StateFlow<CoverMotionStatus>
+
+    /** The Google AI Studio key moving covers fall back to, masked ("AIzaSyD…x9Q2"), or null. */
+    val geminiKey: StateFlow<String?>
 
     /** Re-check permissions/adapter state (call from Activity.onResume and after permission results). */
     fun refreshPermissions()
@@ -172,4 +179,7 @@ interface MusicLinkFacade {
 
     /** Sends a one-line request with the saved key; the result shows in [aiLyrics]. */
     fun testAiLyrics()
+
+    /** Saves the Google AI Studio key ([key] null: removes it); false (and nothing saved) if it isn't one. */
+    fun setGeminiKey(key: String?): Boolean
 }

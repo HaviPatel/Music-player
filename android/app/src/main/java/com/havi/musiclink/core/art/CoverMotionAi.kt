@@ -14,6 +14,12 @@ import java.util.Base64
  * the one AI lyrics use), which parts of a cover could move and how. It answers rough boxes;
  * [CoverMotion.regions] finds the exact pixels. The model never draws anything.
  */
+/**
+ * Asks a vision model which parts of a cover could move and how. First NVIDIA's Nemotron 3.5 Super
+ * VL (with the user's own OpenRouter or NVIDIA key, the one AI lyrics use); as a backup Google's
+ * Gemini Flash (its own key, through Google's OpenAI-style endpoint). It answers rough boxes;
+ * [CoverMotion.regions] finds the exact pixels. The model never draws anything.
+ */
 object CoverMotionAi {
     /** Bump when the prompt or the parsing changes, so saved answers are asked again. */
     const val PROMPT_VERSION = 1
@@ -22,44 +28,86 @@ object CoverMotionAi {
     const val OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl"
     const val NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
+    /** Google AI Studio's Flash model (its free tier keeps what is sent to improve Google's products). */
+    const val GEMINI_MODEL = "gemini-3.8-flash"
+
     const val MAX_PARTS = 8
     private const val TIMEOUT_MS = 60_000
 
-    fun model(provider: LyricsAi.Provider, free: Boolean): String = when (provider) {
-        LyricsAi.Provider.OPENROUTER -> if (free) "$OPENROUTER_MODEL:free" else OPENROUTER_MODEL
-        LyricsAi.Provider.NVIDIA -> NVIDIA_MODEL
+    /** Where a cover is sent. */
+    enum class Service(val url: String, val label: String) {
+        OPENROUTER(LyricsAi.Provider.OPENROUTER.url, "Super VL 3.5"),
+        NVIDIA(LyricsAi.Provider.NVIDIA.url, "Super VL 3.5"),
+        GEMINI("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "Gemini"),
+        ;
+
+        companion object {
+            /** The service the AI lyrics key [key] belongs to (OpenRouter or NVIDIA), if any. */
+            fun forLyricsKey(key: String): Service? = when {
+                !LyricsAi.looksLikeKey(key) -> null
+                LyricsAi.providerFor(key) == LyricsAi.Provider.OPENROUTER -> OPENROUTER
+                LyricsAi.providerFor(key) == LyricsAi.Provider.NVIDIA -> NVIDIA
+                else -> null
+            }
+        }
+    }
+
+    /** A Google AI Studio key: "AIza" and about 35 more characters. */
+    fun looksLikeGeminiKey(key: String): Boolean {
+        val k = key.trim()
+        return k.startsWith("AIza") && k.length in 30..80 && k.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+    }
+
+    fun model(service: Service, free: Boolean): String = when (service) {
+        Service.OPENROUTER -> if (free) "$OPENROUTER_MODEL:free" else OPENROUTER_MODEL
+        Service.NVIDIA -> NVIDIA_MODEL
+        Service.GEMINI -> GEMINI_MODEL
     }
 
     sealed interface Outcome {
         /** [parts]: what moves (maybe none: the model said keep it still). */
         class Done(val parts: List<CoverMotion.Part>, val model: String, val millis: Long) : Outcome
 
-        /** [why]: for the log; [retryLater]: worth asking again for another cover soon. */
-        class Failed(val why: String, val retryLater: Boolean) : Outcome
+        /**
+         * [why]: for the log. [busy]: refused for now (429, 5xx, offline): worth trying the backup
+         * and asking again later. Otherwise the key or the answer was wrong.
+         */
+        class Failed(val why: String, val busy: Boolean) : Outcome
     }
 
     /**
      * Blocking: call it off the main thread. [jpeg] is the cover as the display gets it, [n] its
      * edge in pixels (the boxes come back in those pixels).
      */
-    fun ask(transport: LyricsAiClient.Transport, key: String, free: Boolean, jpeg: ByteArray, n: Int): Outcome {
-        val provider = LyricsAi.providerFor(key)
-        if (provider == null || !LyricsAi.looksLikeKey(key)) return Outcome.Failed("no key", retryLater = false)
-        val model = model(provider, free)
+    fun ask(transport: LyricsAiClient.Transport, service: Service, key: String, free: Boolean, jpeg: ByteArray, n: Int): Outcome {
+        val ok = if (service == Service.GEMINI) looksLikeGeminiKey(key) else Service.forLyricsKey(key) == service
+        if (!ok) return Outcome.Failed("no key", busy = false)
+        val model = model(service, free)
         val started = System.nanoTime()
         val response = try {
-            transport.post(provider.url, LyricsAi.headers(provider, key), requestBody(provider, model, jpeg), TIMEOUT_MS)
+            transport.post(service.url, headers(service, key), requestBody(service, model, jpeg), TIMEOUT_MS)
         } catch (e: IOException) {
-            return Outcome.Failed("unreachable: ${e.message ?: e.javaClass.simpleName}", retryLater = true)
+            return Outcome.Failed("unreachable: ${e.message ?: e.javaClass.simpleName}", busy = true)
         }
         val reply = LyricsAi.reply(response.body)
         val content = reply?.content
         if (response.code != 200 || content == null) {
-            val bad = response.code == 401 || response.code == 403 || response.code == 402
-            return Outcome.Failed("HTTP ${response.code}: ${reply?.error ?: "no answer"}", retryLater = !bad)
+            val busy = response.code == 429 || response.code >= 500 || response.code == 200
+            return Outcome.Failed("HTTP ${response.code}: ${reply?.error ?: "no answer"}", busy = busy)
         }
-        val parts = parse(content, n) ?: return Outcome.Failed("no usable answer", retryLater = false)
+        val parts = parse(content, n, yFirst = service == Service.GEMINI)
+            ?: return Outcome.Failed("no usable answer", busy = false)
         return Outcome.Done(parts, model, (System.nanoTime() - started) / 1_000_000)
+    }
+
+    private fun headers(service: Service, key: String): Map<String, String> = when (service) {
+        Service.OPENROUTER -> LyricsAi.headers(LyricsAi.Provider.OPENROUTER, key)
+        Service.NVIDIA -> LyricsAi.headers(LyricsAi.Provider.NVIDIA, key)
+        Service.GEMINI -> mapOf(
+            "Authorization" to "Bearer " + key.trim(),
+            "Content-Type" to "application/json",
+            "Accept" to "application/json",
+        )
     }
 
     val SYSTEM_PROMPT = """
@@ -82,17 +130,28 @@ object CoverMotionAi {
         Give each wheel its own line. At most 8 lines. If nothing should move, answer NONE.
     """.trimIndent()
 
-    fun requestBody(provider: LyricsAi.Provider, model: String, jpeg: ByteArray): String = buildString {
+    /** Gemini is trained on boxes as [ymin, xmin, ymax, xmax]: asking in its own order avoids mix-ups. */
+    val GEMINI_PROMPT = SYSTEM_PROMPT
+        .replace("move|x0,y0,x1,y1|what", "move|ymin,xmin,ymax,xmax|what")
+        .replace(
+            "The box is the part's corners, from 0,0 at the top left to 1000,1000 at the bottom right.",
+            "The box is ymin,xmin,ymax,xmax on a 0 to 1000 scale, 0,0 at the top left.",
+        )
+
+    fun requestBody(service: Service, model: String, jpeg: ByteArray): String = buildString {
         val url = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)
+        val prompt = if (service == Service.GEMINI) GEMINI_PROMPT else SYSTEM_PROMPT
         append("{\"model\":").append(LyricsAi.json(model))
-        append(",\"messages\":[{\"role\":\"system\",\"content\":").append(LyricsAi.json(SYSTEM_PROMPT)).append('}')
+        append(",\"messages\":[{\"role\":\"system\",\"content\":").append(LyricsAi.json(prompt)).append('}')
         append(",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":")
         append(LyricsAi.json("Which parts of this album cover should move?"))
         append("},{\"type\":\"image_url\",\"image_url\":{\"url\":").append(LyricsAi.json(url)).append("}}]}]")
-        append(",\"temperature\":0.2,\"max_tokens\":500")
-        when (provider) {
-            LyricsAi.Provider.OPENROUTER -> append(",\"reasoning\":{\"enabled\":false}")
-            LyricsAi.Provider.NVIDIA -> append(",\"chat_template_kwargs\":{\"enable_thinking\":false}")
+        append(",\"temperature\":0.2,\"max_tokens\":").append(if (service == Service.GEMINI) 2000 else 500)
+        when (service) {
+            Service.OPENROUTER -> append(",\"reasoning\":{\"enabled\":false}")
+            Service.NVIDIA -> append(",\"chat_template_kwargs\":{\"enable_thinking\":false}")
+            // Gemini 3 models can't switch thinking off: "low" keeps it short.
+            Service.GEMINI -> append(",\"reasoning_effort\":\"low\"")
         }
         append('}')
     }
@@ -100,16 +159,17 @@ object CoverMotionAi {
     /**
      * The parts in [text], boxes in [n]-pixel cover coordinates. Forgiving: "move|x0,y0,x1,y1|what"
      * lines (any separators, brackets, numbering), or a JSON list of {move/rule, box/bbox, what}.
-     * Null: nothing usable (an empty list: the model said nothing moves).
+     * Null: nothing usable (an empty list: the model said nothing moves). [yFirst]: line boxes are
+     * ymin,xmin,ymax,xmax (Gemini's order); a JSON "box_2d" always is.
      */
-    fun parse(text: String, n: Int): List<CoverMotion.Part>? {
+    fun parse(text: String, n: Int, yFirst: Boolean = false): List<CoverMotion.Part>? {
         val t = text.replace("```json", "").replace("```", "").trim()
         if (t.isEmpty()) return null
         if (Regex("^\\W*none\\W*$", RegexOption.IGNORE_CASE).matches(t)) return emptyList()
-        fromJson(t, n)?.let { return it }
+        fromJson(t, n, yFirst)?.let { return it }
         val parts = ArrayList<CoverMotion.Part>()
         for (line in t.lines()) {
-            partOf(line, n)?.let { parts.add(it) }
+            partOf(line, n, yFirst)?.let { parts.add(it) }
             if (parts.size >= MAX_PARTS) break
         }
         return parts.takeIf { it.isNotEmpty() }
@@ -118,17 +178,17 @@ object CoverMotionAi {
     private val WORD = Regex("[A-Za-z]+")
     private val NUMBER = Regex("-?\\d+(?:\\.\\d+)?")
 
-    private fun partOf(line: String, n: Int): CoverMotion.Part? {
+    private fun partOf(line: String, n: Int, yFirst: Boolean): CoverMotion.Part? {
         val hit = WORD.findAll(line).firstOrNull { MotionRule.ofWord(synonym(it.value)) != null } ?: return null
         val rule = MotionRule.ofWord(synonym(hit.value)) ?: return null
         val afterRule = line.substring(hit.range.last + 1)
         val nums = NUMBER.findAll(afterRule).map { it.value.toDouble() }.take(4).toList()
         if (nums.size < 4) return null
         val what = afterRule.substringAfterLast('|', "").trim().take(40)
-        return box(rule, nums, n, what)
+        return box(rule, if (yFirst) xFirst(nums) else nums, n, what)
     }
 
-    private fun fromJson(t: String, n: Int): List<CoverMotion.Part>? {
+    private fun fromJson(t: String, n: Int, yFirst: Boolean): List<CoverMotion.Part>? {
         val start = t.indexOfFirst { it == '[' || it == '{' }
         if (start < 0) return null
         val root = try {
@@ -145,11 +205,17 @@ object CoverMotionAi {
             val m = item as? Map<*, *> ?: return@mapNotNull null
             val word = (m["move"] ?: m["rule"] ?: m["motion"]) as? String ?: return@mapNotNull null
             val rule = MotionRule.ofWord(synonym(word)) ?: return@mapNotNull null
-            val nums = ((m["box"] ?: m["bbox"]) as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() } ?: return@mapNotNull null
+            val box2d = m["box_2d"] as? List<*>
+            val raw = (box2d ?: m["box"] ?: m["bbox"]) as? List<*> ?: return@mapNotNull null
+            val nums = raw.mapNotNull { (it as? Number)?.toDouble() }
             if (nums.size < 4) return@mapNotNull null
-            box(rule, nums, n, ((m["what"] ?: m["label"]) as? String).orEmpty().take(40))
+            val xy = if (box2d != null || yFirst) xFirst(nums) else nums
+            box(rule, xy, n, ((m["what"] ?: m["label"]) as? String).orEmpty().take(40))
         }.take(MAX_PARTS)
     }
+
+    /** [ymin, xmin, ymax, xmax] → [xmin, ymin, xmax, ymax]. */
+    fun xFirst(nums: List<Double>): List<Double> = listOf(nums[1], nums[0], nums[3], nums[2])
 
     private fun box(rule: MotionRule, nums: List<Double>, n: Int, what: String): CoverMotion.Part? {
         // 0..1 boxes (some models answer fractions) count as 0..1000

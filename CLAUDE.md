@@ -333,6 +333,13 @@ no-key fallback = twinkle on a dark cover with many small lights only), `core/pr
 (patch runs + fitting to 2048 B / 160 patches), `core/art/CoverMotionService` (cache by cover CRC, AI
 paused after failures). `LinkEngine.startMotion` runs once the device answers ART_STATUS OK; the scheduler's
 MOTION slot goes after the cover and is paced like other bulk. Setting: Settings ▸ Artwork ▸ Moving Covers.
+Dec 12 (after Havi showed a Gemini plan): backup Gemini 3.8 Flash (own "AIza" key, Settings ▸ Moving Covers,
+Google's OpenAI-style endpoint, asked for boxes in its own ymin,xmin,ymax,xmax order), `CoverMotionBudget`
+(per-service daily share: OpenRouter free 25/day since lyrics share its 50, Gemini 100/day reset midnight
+Pacific, gaps between requests, pauses after refusals), AI answers saved for good in files/cover-motion/<crc>.txt
+(phone guesses are not saved). AI keys are locked with Android Keystore (`settings/KeyLock`). Left out of
+Gemini's plan on purpose: particles and a tinted default glow (new pixels), artist+album cache keys (wrong
+art for singles/deluxe), box-only maps (smear lettering), a decoded cover copy on the C3, background scans.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

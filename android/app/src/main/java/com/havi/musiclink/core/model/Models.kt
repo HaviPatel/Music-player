@@ -259,3 +259,26 @@ data class DisplayMemory(
         const val FLAG_RECOVERED = 4
     }
 }
+
+/** Moving covers (PROTOCOL §18): how the last cover's moving parts were picked, for Settings. */
+data class CoverMotionStatus(
+    val source: Source = Source.NONE,
+    /** Parts that move (0: the cover stays still). */
+    val parts: Int = 0,
+    /** Which service answered ("Super VL 3.5", "Gemini"), when one did. */
+    val service: String? = null,
+) {
+    enum class Source {
+        /** No cover asked about yet. */
+        NONE,
+
+        /** An AI service answered just now. */
+        AI,
+
+        /** An AI answer saved earlier for this cover. */
+        SAVED,
+
+        /** No AI could be asked (no key, busy, or today's allowance used): the phone's own guess. */
+        PHONE,
+    }
+}

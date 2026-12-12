@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
+import com.havi.musiclink.core.art.CoverMotionAi
 import com.havi.musiclink.core.art.CoverMotionService
 import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
@@ -39,6 +40,7 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
+import com.havi.musiclink.core.model.CoverMotionStatus
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayMode
@@ -106,7 +108,13 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     private val eyesConnected = MutableStateFlow(false)
     private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
     private val audioRoute = AudioRoute(app)
-    private val coverMotion = CoverMotionService(log, aiKeys.key, aiFree = { settingsStore.settings.value.aiFree })
+    private val coverMotionService = CoverMotionService(
+        app,
+        log,
+        aiKey = aiKeys.key,
+        geminiKey = aiKeys.gemini,
+        aiFree = { settingsStore.settings.value.aiFree },
+    )
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -117,7 +125,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
         pacing = BulkPacing(), // (leaves the headphones room while music plays)
-        coverMotion = coverMotion::frameFor,
+        coverMotion = coverMotionService::frameFor,
         bluetoothAudio = { audioRoute.bluetooth },
         musicActive = audioRoute::musicActive,
         onCommand = ::onDeviceCommand,
@@ -180,6 +188,12 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
     override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
+
+    override val coverMotion: StateFlow<CoverMotionStatus> = coverMotionService.status
+
+    override val geminiKey: StateFlow<String?> = aiKeys.gemini
+        .map { key -> key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey) }
+        .stateIn(mainScope, SharingStarted.Eagerly, aiKeys.gemini.value.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey))
 
     private fun aiLyricsState(key: String, status: AiLyricsStatus) = AiLyricsState(
         maskedKey = key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey),
@@ -394,6 +408,13 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         aiKeys.set(key)
         lyricsAi.reset()
         log.i(TAG, if (key == null) "AI key removed" else "AI key saved (${LyricsAi.providerFor(key)?.label})")
+        return true
+    }
+
+    override fun setGeminiKey(key: String?): Boolean {
+        if (key != null && !CoverMotionAi.looksLikeGeminiKey(key)) return false
+        aiKeys.setGemini(key)
+        log.i(TAG, if (key == null) "Gemini key removed" else "Gemini key saved")
         return true
     }
 

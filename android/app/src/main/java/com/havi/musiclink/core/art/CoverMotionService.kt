@@ -1,84 +1,135 @@
 package com.havi.musiclink.core.art
 
-import android.os.SystemClock
+import android.content.Context
 import com.havi.musiclink.core.CoreLog
+import com.havi.musiclink.core.art.CoverMotionAi.Service
 import com.havi.musiclink.core.lyrics.LyricsAiClient
+import com.havi.musiclink.core.model.CoverMotionStatus
 import com.havi.musiclink.core.protocol.CoverMotionFrames
 import com.havi.musiclink.core.protocol.MotionRegion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 
 /**
- * Living covers (PROTOCOL §18), phone side: which parts of a cover move and how. Nemotron's vision
- * model ([CoverMotionAi]) names the parts with the user's own key; the phone then traces each part's
- * pixels on the cover ([CoverMotion.regions]) and packs them into a COVER_MOTION frame. Without a key,
- * or when the model can't be reached, the phone's own guess ([CoverMotion.fallback]) is used.
+ * Living covers (PROTOCOL §18), phone side: which parts of a cover move and how. A vision model
+ * names the parts: Nemotron 3.5 Super VL with the user's AI lyrics key, or Gemini Flash with their
+ * Google key when that one is busy, unset or has used today's allowance ([CoverMotionBudget]). The
+ * phone then traces each part's pixels on the cover ([CoverMotion.regions]) and packs them into a
+ * COVER_MOTION frame. With no AI to ask, the phone's own careful guess ([CoverMotion.fallback]).
  *
- * Nothing is drawn or generated: the display moves the cover's own pixels. Answers are kept per
- * cover (by CRC) so a cover is only asked about once. The key never goes in the log.
+ * Nothing is drawn or generated: the display moves the cover's own pixels. Each AI answer is saved
+ * for good per cover (by the CRC of the image the display shows), so a cover is only ever sent
+ * once; only the cover now playing is asked about. Keys never go in the log.
  */
 internal class CoverMotionService(
+    context: Context,
     private val log: CoreLog,
     private val aiKey: StateFlow<String>,
+    private val geminiKey: StateFlow<String>,
     private val aiFree: () -> Boolean,
     private val transport: LyricsAiClient.Transport = LyricsAiClient.UrlTransport(),
 ) {
+    private val dir = File(context.applicationContext.filesDir, "cover-motion")
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val budget = CoverMotionBudget({ prefs.getString(it, null) }, { k, v -> prefs.edit().putString(k, v).apply() })
     private val oneAtATime = Mutex()
-    private val cache = object : LinkedHashMap<Long, List<MotionRegion>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, List<MotionRegion>>?): Boolean =
-            size > CACHE_ENTRIES
+
+    /** Covers worked out in this run (AI answers and phone guesses alike), by CRC. */
+    private val memory = object : LinkedHashMap<Long, Worked>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Worked>?): Boolean = size > MEMORY_ENTRIES
     }
 
-    /** After a refusal or no answer, the AI is left alone until then (the phone guesses meanwhile). */
-    @Volatile
-    private var aiPausedUntil = 0L
+    private class Worked(val regions: List<MotionRegion>, val status: CoverMotionStatus)
+
+    private val _status = MutableStateFlow(CoverMotionStatus())
+    val status: StateFlow<CoverMotionStatus> = _status.asStateFlow()
 
     /** The COVER_MOTION frame for [art] (shown for [trackId]), or null when nothing should move. */
     suspend fun frameFor(trackId: Long, art: EncodedArt): ByteArray? = withContext(Dispatchers.IO) {
-        val regions = oneAtATime.withLock { synchronized(cache) { cache[art.crc32] } ?: work(art) }
-        if (regions.isEmpty()) null else CoverMotionFrames.encode(trackId, art.crc32, art.width, regions)
+        val worked = oneAtATime.withLock { synchronized(memory) { memory[art.crc32] } ?: work(art) }
+        _status.value = worked.status
+        if (worked.regions.isEmpty()) null else CoverMotionFrames.encode(trackId, art.crc32, art.width, worked.regions)
     }
 
-    private fun work(art: EncodedArt): List<MotionRegion> {
+    private fun work(art: EncodedArt): Worked {
         val n = art.width
-        if (n != art.height || n <= 0) return emptyList()
+        if (n != art.height || n <= 0) return Worked(emptyList(), CoverMotionStatus(CoverMotionStatus.Source.PHONE))
         val pixels = IntArray(n * n)
         art.preview.getPixels(pixels, 0, n, 0, 0, n, n)
 
-        val parts = askAi(art, n) ?: CoverMotion.fallback(pixels, n).also {
-            if (it.isNotEmpty()) log.i(TAG, "Phone's guess: ${it.joinToString { p -> p.rule.word }}")
+        val saved = load(art.crc32)?.takeIf { it.n == n }
+        val (parts, status) = when {
+            saved != null -> saved.parts to CoverMotionStatus(CoverMotionStatus.Source.SAVED, service = saved.source)
+            else -> askAi(art, n)?.let { answer ->
+                save(art.crc32, answer)
+                answer.parts to CoverMotionStatus(CoverMotionStatus.Source.AI, service = answer.source)
+            } ?: (CoverMotion.fallback(pixels, n) to CoverMotionStatus(CoverMotionStatus.Source.PHONE))
         }
         val regions = CoverMotion.regions(pixels, n, parts)
-        synchronized(cache) { cache[art.crc32] = regions }
-        return regions
+        val worked = Worked(regions, status.copy(parts = regions.size))
+        // A phone guess is kept for this run only, so an AI can be asked about the cover another day.
+        synchronized(memory) { memory[art.crc32] = worked }
+        return worked
     }
 
-    /** The model's parts, or null to let the phone guess (no key, paused, or it failed). */
-    private fun askAi(art: EncodedArt, n: Int): List<CoverMotion.Part>? {
-        val key = aiKey.value
-        if (key.isBlank()) return null
-        if (SystemClock.elapsedRealtime() < aiPausedUntil) return null
-        return when (val outcome = CoverMotionAi.ask(transport, key, aiFree(), art.bytes, n)) {
-            is CoverMotionAi.Outcome.Done -> {
-                val what = outcome.parts.joinToString { "${it.rule.word} ${it.what}".trim() }.ifEmpty { "nothing" }
-                log.i(TAG, "${outcome.model} in ${outcome.millis} ms: $what")
-                outcome.parts
+    /** The first AI answer, trying the AI lyrics key's service then Gemini; null to let the phone guess. */
+    private fun askAi(art: EncodedArt, n: Int): CoverMotionFile.Saved? {
+        val free = aiFree()
+        val tries = listOfNotNull(
+            Service.forLyricsKey(aiKey.value)?.let { it to aiKey.value },
+            geminiKey.value.takeIf(CoverMotionAi::looksLikeGeminiKey)?.let { Service.GEMINI to it },
+        )
+        for ((service, key) in tries) {
+            val limits = CoverMotionBudget.limitsFor(service, free)
+            if (!budget.canAsk(service, limits)) {
+                log.d(TAG, "${service.label} not asked (today: ${budget.usedToday(service, limits)} of ${limits.perDay}, or resting)")
+                continue
             }
-            is CoverMotionAi.Outcome.Failed -> {
-                log.w(TAG, "Nemotron couldn't pick the moving parts (${outcome.why}); the phone guesses")
-                aiPausedUntil = SystemClock.elapsedRealtime() + if (outcome.retryLater) SHORT_PAUSE_MS else LONG_PAUSE_MS
-                null
+            budget.spend(service, limits)
+            when (val outcome = CoverMotionAi.ask(transport, service, key, free, art.bytes, n)) {
+                is CoverMotionAi.Outcome.Done -> {
+                    val what = outcome.parts.joinToString { "${it.rule.word} ${it.what}".trim() }.ifEmpty { "nothing" }
+                    log.i(TAG, "${outcome.model} in ${outcome.millis} ms: $what")
+                    return CoverMotionFile.Saved(n, service.label, outcome.parts)
+                }
+                is CoverMotionAi.Outcome.Failed -> {
+                    log.w(TAG, "${service.label} couldn't pick the moving parts (${outcome.why})")
+                    budget.pause(service, limits, if (outcome.busy) BUSY_PAUSE_MS else REFUSED_PAUSE_MS)
+                }
             }
+        }
+        return null
+    }
+
+    private fun fileFor(crc: Long) = File(dir, "%08x.txt".format(crc))
+
+    private fun load(crc: Long): CoverMotionFile.Saved? = try {
+        fileFor(crc).takeIf { it.isFile }?.readLines(Charsets.UTF_8)?.let(CoverMotionFile::decode)
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun save(crc: Long, saved: CoverMotionFile.Saved) {
+        try {
+            dir.mkdirs()
+            fileFor(crc).writeText(CoverMotionFile.encode(saved).joinToString("\n"), Charsets.UTF_8)
+        } catch (e: IOException) {
+            log.w(TAG, "Couldn't save the cover's moving parts", e)
         }
     }
 
     private companion object {
         const val TAG = "CoverMotion"
-        const val CACHE_ENTRIES = 64
-        const val SHORT_PAUSE_MS = 2 * 60_000L
-        const val LONG_PAUSE_MS = 30 * 60_000L
+        const val PREFS = "cover_motion"
+        const val MEMORY_ENTRIES = 64
+        const val BUSY_PAUSE_MS = 5 * 60_000L
+        const val REFUSED_PAUSE_MS = 60 * 60_000L
     }
 }

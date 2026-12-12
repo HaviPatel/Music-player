@@ -1,6 +1,5 @@
 package com.havi.musiclink.core.art
 
-import com.havi.musiclink.core.lyrics.LyricsAi
 import com.havi.musiclink.core.lyrics.LyricsAiClient
 import com.havi.musiclink.core.protocol.MotionRule
 import org.junit.Assert.assertEquals
@@ -58,11 +57,11 @@ class CoverMotionAiTest {
 
     @Test
     fun requestAsksWithoutThinking() {
-        val or = CoverMotionAi.requestBody(LyricsAi.Provider.OPENROUTER, CoverMotionAi.OPENROUTER_MODEL + ":free", byteArrayOf(1, 2, 3))
+        val or = CoverMotionAi.requestBody(CoverMotionAi.Service.OPENROUTER, CoverMotionAi.OPENROUTER_MODEL + ":free", byteArrayOf(1, 2, 3))
         assertTrue(or.contains("\"model\":\"nvidia/nemotron-3.5-super-vl:free\""))
         assertTrue(or.contains("data:image/jpeg;base64,AQID"))
         assertTrue(or.contains("\"reasoning\":{\"enabled\":false}"))
-        val nv = CoverMotionAi.requestBody(LyricsAi.Provider.NVIDIA, CoverMotionAi.NVIDIA_MODEL, byteArrayOf(1))
+        val nv = CoverMotionAi.requestBody(CoverMotionAi.Service.NVIDIA, CoverMotionAi.NVIDIA_MODEL, byteArrayOf(1))
         assertTrue(nv.contains("\"enable_thinking\":false"))
         assertFalse(nv.contains("reasoning"))
     }
@@ -74,7 +73,7 @@ class CoverMotionAiTest {
             sentTo = url
             LyricsAiClient.Response(200, "{\"choices\":[{\"message\":{\"content\":\"blink|480,40,520,80|beacon\"}}]}")
         }
-        val outcome = CoverMotionAi.ask(transport, KEY, free = true, jpeg = byteArrayOf(1), n = n)
+        val outcome = CoverMotionAi.ask(transport, CoverMotionAi.Service.OPENROUTER, KEY, free = true, jpeg = byteArrayOf(1), n = n)
         assertTrue(outcome is CoverMotionAi.Outcome.Done)
         outcome as CoverMotionAi.Outcome.Done
         assertEquals(MotionRule.BLINK, outcome.parts.single().rule)
@@ -85,17 +84,55 @@ class CoverMotionAiTest {
     @Test
     fun askFailures() {
         val refused = LyricsAiClient.Transport { _, _, _, _ -> LyricsAiClient.Response(401, "{\"error\":{\"message\":\"bad key\"}}") }
-        val failed = CoverMotionAi.ask(refused, KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed
-        assertFalse(failed.retryLater)
+        val failed = CoverMotionAi.ask(refused, CoverMotionAi.Service.OPENROUTER, KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed
+        assertFalse(failed.busy)
         assertFalse(failed.why.contains(KEY))
         val offline = LyricsAiClient.Transport { _, _, _, _ -> throw IOException("offline") }
-        assertTrue((CoverMotionAi.ask(offline, KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).retryLater)
-        val noKey = CoverMotionAi.ask(refused, "", true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed
+        assertTrue((CoverMotionAi.ask(offline, CoverMotionAi.Service.OPENROUTER, KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).busy)
+        val noKey = CoverMotionAi.ask(refused, CoverMotionAi.Service.OPENROUTER, "", true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed
         assertEquals("no key", noKey.why)
+    }
+
+    @Test
+    fun geminiBoxesComeYFirst() {
+        // Gemini's own order: ymin, xmin, ymax, xmax
+        val line = CoverMotionAi.parse("spin|600,100,800,280|front wheel", n, yFirst = true)!!.single()
+        assertEquals(CoverMotion.Part(MotionRule.SPIN, 22, 132, 62, 176, what = "front wheel"), line)
+        // JSON box_2d is always y first, whoever answers
+        val json = CoverMotionAi.parse("[{\"move\":\"spin\",\"box_2d\":[600,100,800,280]}]", n)!!.single()
+        assertEquals(22, json.x0)
+        assertEquals(132, json.y0)
+        assertEquals(62, json.x1)
+        assertEquals(176, json.y1)
+    }
+
+    @Test
+    fun geminiRequest() {
+        val body = CoverMotionAi.requestBody(CoverMotionAi.Service.GEMINI, CoverMotionAi.GEMINI_MODEL, byteArrayOf(1))
+        assertTrue(body.contains("\"model\":\"gemini-3.8-flash\""))
+        assertTrue(body.contains("\"reasoning_effort\":\"low\""))
+        assertTrue(body.contains("ymin,xmin,ymax,xmax"))
+        var url = ""
+        var auth = ""
+        val transport = LyricsAiClient.Transport { u, h, _, _ ->
+            url = u
+            auth = h["Authorization"].orEmpty()
+            LyricsAiClient.Response(200, "{\"choices\":[{\"message\":{\"content\":\"NONE\"}}]}")
+        }
+        val done = CoverMotionAi.ask(transport, CoverMotionAi.Service.GEMINI, GEMINI_KEY, true, byteArrayOf(1), n)
+        assertTrue(done is CoverMotionAi.Outcome.Done && done.parts.isEmpty())
+        assertTrue(url.startsWith("https://generativelanguage.googleapis.com/v1beta/openai/"))
+        assertEquals("Bearer $GEMINI_KEY", auth)
+        // the AI lyrics key is no Gemini key, and the other way round
+        assertEquals("no key", (CoverMotionAi.ask(transport, CoverMotionAi.Service.GEMINI, KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).why)
+        assertEquals("no key", (CoverMotionAi.ask(transport, CoverMotionAi.Service.OPENROUTER, GEMINI_KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).why)
+        val busy = LyricsAiClient.Transport { _, _, _, _ -> LyricsAiClient.Response(429, "{}") }
+        assertTrue((CoverMotionAi.ask(busy, CoverMotionAi.Service.GEMINI, GEMINI_KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).busy)
     }
 
     private companion object {
         // Made up, shaped like an OpenRouter key.
         const val KEY = "sk-or-v1-made-up-test-key"
+        const val GEMINI_KEY = "AIza-made-up-test-key-for-covers"
     }
 }

@@ -85,12 +85,7 @@ fun SettingsScreen(
         item(key = "artwork") {
             GroupedSection(
                 header = stringResource(R.string.settings_artwork_header),
-                footer = artworkFooter(deviceInfo) + " " + stringResource(R.string.settings_lyrics_footer) +
-                    if (settings.sendArtwork && deviceInfo?.supportsCoverMotion != false) {
-                        " " + stringResource(R.string.settings_moving_covers_footer)
-                    } else {
-                        ""
-                    },
+                footer = artworkFooter(deviceInfo) + " " + stringResource(R.string.settings_lyrics_footer),
             ) {
                 SwitchRow(
                     title = stringResource(R.string.settings_send_artwork),
@@ -114,6 +109,9 @@ fun SettingsScreen(
                     value = if (settings.sendLyrics) lyricsStatusText(lyrics) else null,
                 )
             }
+        }
+        if (settings.sendArtwork && settings.movingCovers && deviceInfo?.supportsCoverMotion != false) {
+            item(key = "moving-covers") { MovingCoversSection(musicLink) }
         }
         if (settings.sendLyrics) {
             item(key = "ai-lyrics") { AiLyricsSection(settings, aiLyrics, musicLink) }
