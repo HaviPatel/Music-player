@@ -183,6 +183,11 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val sourceFilter: SourceFilter = SourceFilter.APPLE_MUSIC,
     val sendArtwork: Boolean = true,
+    /**
+     * Parts of the cover move on displays that can (§18): Nemotron's vision model picks them with the
+     * user's AI key, the phone guesses without one. The cover itself is never redrawn.
+     */
+    val movingCovers: Boolean = true,
     val startOnBoot: Boolean = true,
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,

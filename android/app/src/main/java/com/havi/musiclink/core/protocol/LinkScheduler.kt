@@ -26,7 +26,7 @@ class LinkScheduler(
 ) {
     enum class Kind {
         HELLO, UPDATE_MODE, POWER_OFF, SESSION_CLEAR, TRACK, PLAYBACK, TEMPO, COLORS, SET_DISPLAY, SHOW_CONTROL,
-        ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, LYRICS, LINE_ART, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
+        ART_CLEAR, ART_BEGIN, ART_CHUNK, ART_END, MOTION, LYRICS, LINE_ART, SHOW_BEGIN, SHOW_CHUNK, SHOW_END,
     }
 
     class Outgoing(val kind: Kind, val frame: ByteArray, val transfer: ArtTransfer? = null, val show: ShowTransfer? = null)
@@ -41,6 +41,7 @@ class LinkScheduler(
     private var colors: ByteArray? = null
     private var artClear: ByteArray? = null
     private var transfer: ArtTransfer? = null
+    private var motion: ByteArray? = null
     private var setDisplay: ByteArray? = null
     private val lyrics = ArrayDeque<ByteArray>()
     private val lineArt = ArrayDeque<ByteArray>()
@@ -55,7 +56,7 @@ class LinkScheduler(
 
     /** Lyrics, drawn lines, artwork or a show still to send (what `next(allowBulk = false)` holds back). */
     val hasBulk: Boolean
-        get() = lyrics.isNotEmpty() || lineArt.isNotEmpty() || transfer != null || show != null
+        get() = lyrics.isNotEmpty() || lineArt.isNotEmpty() || transfer != null || motion != null || show != null
 
     /** Lyrics frames queued and not sent yet. */
     val hasPendingLyrics: Boolean get() = lyrics.isNotEmpty()
@@ -63,7 +64,7 @@ class LinkScheduler(
     val isIdle: Boolean
         get() = hello == null && updateMode == null && powerOff == null && sessionClear == null && track == null &&
             !playbackPending && tempo == null && colors == null &&
-            artClear == null && transfer == null && setDisplay == null && lyrics.isEmpty() && lineArt.isEmpty() &&
+            artClear == null && transfer == null && motion == null && setDisplay == null && lyrics.isEmpty() && lineArt.isEmpty() &&
             showControl.isEmpty() && show == null
 
     /** SHOW_DELETE / SET_SCREENSAVER, in order (small; they are never coalesced). */
@@ -155,11 +156,25 @@ class LinkScheduler(
 
     fun queueArtClear(frame: ByteArray) {
         transfer = null
+        motion = null
         artClear = frame
+    }
+
+    /**
+     * §18: the newest COVER_MOTION (a new one replaces an unsent one). It goes after the cover it
+     * belongs to has finished sending, since the display can only use it on that cover.
+     */
+    fun queueMotion(frame: ByteArray) {
+        motion = frame
+    }
+
+    fun cancelMotion() {
+        motion = null
     }
 
     fun queueArtTransfer(newTransfer: ArtTransfer) {
         artClear = null
+        motion = null
         transfer = newTransfer
     }
 
@@ -168,6 +183,7 @@ class LinkScheduler(
         val dropped = transfer
         transfer = null
         artClear = null
+        motion = null
         return dropped
     }
 
@@ -182,6 +198,7 @@ class LinkScheduler(
         colors = null
         artClear = null
         transfer = null
+        motion = null
         setDisplay = null
         lyrics.clear()
         lineArt.clear()
@@ -243,6 +260,10 @@ class LinkScheduler(
             val outgoing = current.nextFrame()
             if (current.isComplete) transfer = null
             return outgoing
+        }
+        motion?.let {
+            motion = null
+            return Outgoing(Kind.MOTION, it)
         }
         return show?.let { showFrame(it) }
     }

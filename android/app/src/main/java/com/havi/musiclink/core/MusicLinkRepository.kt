@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
+import com.havi.musiclink.core.art.CoverMotionService
 import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
@@ -105,6 +106,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     private val eyesConnected = MutableStateFlow(false)
     private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
     private val audioRoute = AudioRoute(app)
+    private val coverMotion = CoverMotionService(log, aiKeys.key, aiFree = { settingsStore.settings.value.aiFree })
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -115,6 +117,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
         pacing = BulkPacing(), // (leaves the headphones room while music plays)
+        coverMotion = coverMotion::frameFor,
         bluetoothAudio = { audioRoute.bluetooth },
         musicActive = audioRoute::musicActive,
         onCommand = ::onDeviceCommand,

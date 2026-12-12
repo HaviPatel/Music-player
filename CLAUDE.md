@@ -326,6 +326,13 @@ counts in `coverCopyOk` so the 1.6.0 low-RAM bug can't come back) and redraws th
 and puts the cover back exactly on a pause, new cover, view change, lyrics, eyes or a show.
 `tools/cover_motion.py` = reference encoder; host check: `render_c3 240 320 out cover.jpg motion frame.bin`.
 It must sit alongside Album, Lyrics and Eyes, never replace them. Real Apple motion covers: later.
+App side: `core/art/CoverMotionAi` (asks the model for `move|x0,y0,x1,y1|what` lines in 0–1000 boxes,
+reasoning off, forgiving parser), `core/art/CoverMotion` (tightens each box to the real pixels: circle for
+spin, warm bright pixels for flicker, small bright spots for twinkle, box less lettering for drift/sway;
+no-key fallback = twinkle on a dark cover with many small lights only), `core/protocol/CoverMotionWire`
+(patch runs + fitting to 2048 B / 160 patches), `core/art/CoverMotionService` (cache by cover CRC, AI
+paused after failures). `LinkEngine.startMotion` runs once the device answers ART_STATUS OK; the scheduler's
+MOTION slot goes after the cover and is paced like other bulk. Setting: Settings ▸ Artwork ▸ Moving Covers.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

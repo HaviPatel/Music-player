@@ -85,7 +85,12 @@ fun SettingsScreen(
         item(key = "artwork") {
             GroupedSection(
                 header = stringResource(R.string.settings_artwork_header),
-                footer = artworkFooter(deviceInfo) + " " + stringResource(R.string.settings_lyrics_footer),
+                footer = artworkFooter(deviceInfo) + " " + stringResource(R.string.settings_lyrics_footer) +
+                    if (settings.sendArtwork && deviceInfo?.supportsCoverMotion != false) {
+                        " " + stringResource(R.string.settings_moving_covers_footer)
+                    } else {
+                        ""
+                    },
             ) {
                 SwitchRow(
                     title = stringResource(R.string.settings_send_artwork),
@@ -93,6 +98,14 @@ fun SettingsScreen(
                     onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendArtwork = enabled) } },
                     icon = tileIcon(Symbols.Photo, colors.systemOrange),
                 )
+                if (settings.sendArtwork && deviceInfo?.supportsCoverMotion != false) {
+                    SwitchRow(
+                        title = stringResource(R.string.settings_moving_covers),
+                        checked = settings.movingCovers,
+                        onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(movingCovers = enabled) } },
+                        icon = tileIcon(Symbols.PlayCircleFill, colors.systemPink),
+                    )
+                }
                 SwitchRow(
                     title = stringResource(R.string.settings_lyrics),
                     checked = settings.sendLyrics,

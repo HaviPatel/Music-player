@@ -50,6 +50,25 @@ object PhoneFrames {
         return b.build()
     }
 
+    /**
+     * §18: which parts of [trackId]'s cover move and how. [artCrc] is the CRC-32 of the artwork
+     * bytes they were found on (0 = any cover of the track), [size] the edge their coordinates are
+     * in. No regions: keep the cover still. Use [CoverMotionFrame.encode], which also fits the
+     * frame into [Protocol.MAX_FRAME_BYTES].
+     */
+    fun coverMotion(trackId: Long, artCrc: Long, size: Int, regions: List<MotionRegion>): ByteArray {
+        val b = FrameBuilder(FrameType.COVER_MOTION, capacity = 64)
+            .u32(trackId).u32(artCrc).u8(size.coerceIn(0, 255)).u8(regions.size)
+        for (r in regions) {
+            b.u8(r.rule.wire).u8(r.speed.coerceIn(-127, 127) and 0xFF).u8(r.amount.coerceIn(0, 255)).u8(r.patches.size)
+            for (p in r.patches) {
+                b.u8(p.x).u8(p.y).u8(p.w).u8(p.h).u16(p.runs.size)
+                for (run in p.runs) b.u8(run)
+            }
+        }
+        return b.build()
+    }
+
     fun artBegin(
         artId: Long,
         trackId: Long,
@@ -251,6 +270,7 @@ object DeviceInfoCodec {
             supportsDrawnLyrics = features2 and 0x02 != 0,
             supportsPictures = features2 and 0x04 != 0,
             twoModes = features2 and 0x08 != 0,
+            supportsCoverMotion = features2 and 0x10 != 0,
             lineArtBytes = lineArtBytes,
             screenWidth = screenWidth,
             screenHeight = screenHeight,
@@ -272,7 +292,8 @@ object DeviceInfoCodec {
             .u8(info.jpegQuality)
             .str(info.firmwareName)
         val features2 = (if (info.supportsPowerOff) 0x01 else 0) or (if (info.supportsDrawnLyrics) 0x02 else 0) or
-            (if (info.supportsPictures) 0x04 else 0) or (if (info.twoModes) 0x08 else 0)
+            (if (info.supportsPictures) 0x04 else 0) or (if (info.twoModes) 0x08 else 0) or
+            (if (info.supportsCoverMotion) 0x10 else 0)
         val v16 = features2 != 0 || info.lineArtBytes > 0 || info.screenWidth > 0 || info.screenHeight > 0
         // §10.1: a buildId needs maxLyricsBytes (then always sent, 0 = none) in front of it.
         if (info.maxLyricsBytes > 0 || info.buildId.isNotEmpty() || v16) builder.u16(info.maxLyricsBytes.coerceIn(0, 0xFFFF))

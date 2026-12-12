@@ -49,6 +49,8 @@ data class DeviceInfo(
     val supportsPictures: Boolean = false,
     /** INFO features2 bit3 (v1.9 §17): offers only Album (mode 0) and Picture (mode 3). */
     val twoModes: Boolean = false,
+    /** INFO features2 bit4 (v1.10 §18): moves parts of the cover (COVER_MOTION). */
+    val supportsCoverMotion: Boolean = false,
     /** INFO trailing field (v1.6): bytes of each of the device's three line pictures. */
     val lineArtBytes: Int = 0,
     /** INFO trailing fields (v1.6): the screen at rotation 0 (rotations 1 and 3 swap them). */

@@ -90,6 +90,11 @@ internal class LinkEngine(
     private val lineArtPainter: LineArtPainter? = null,
     /** How the bulky frames share the radio with headphones while music plays (null: as fast as the link goes). */
     private val pacing: BulkPacing? = null,
+    /**
+     * §18: works out a COVER_MOTION frame for a cover the device just showed (null: nothing moves,
+     * or it couldn't). Slow (it may ask an AI service): it switches to its own dispatcher.
+     */
+    private val coverMotion: (suspend (trackId: Long, art: EncodedArt) -> ByteArray?)? = null,
     /** Whether the phone's sound goes to Bluetooth headphones or speakers right now ([pacing] only matters then). */
     private val bluetoothAudio: () -> Boolean = { true },
     /** The phone's own "music is playing" signal (AudioManager), on top of the player's state. */
@@ -358,6 +363,10 @@ internal class LinkEngine(
         /** trackId + CRC of the last image the device acknowledged OK on this connection. */
         private var lastOk: Pair<Long, Long>? = null
         private var clearedTrackId: Long? = null
+
+        /** §18: the cover (trackId + CRC) whose motion was worked out or is being worked out. */
+        private var motionFor: Pair<Long, Long>? = null
+        private var motionJob: Job? = null
 
         /** What was queued as lyrics for [lastTrackId]: the [TrackLyrics] object, or [LYRICS_OFF]. */
         private var lyricsQueued: Any? = null
@@ -920,7 +929,10 @@ internal class LinkEngine(
                         log.w(TAG, "Artwork doesn't fit the device (${info.maxArtBytes} B max); sending placeholder")
                         sendArtClear(trackId)
                     }
-                    lastOk == (trackId to encoded.crc32) -> log.d(TAG, "Device already shows this artwork")
+                    lastOk == (trackId to encoded.crc32) -> {
+                        log.d(TAG, "Device already shows this artwork")
+                        startMotion(trackId, encoded)
+                    }
                     isAlreadyOnItsWay(trackId, encoded) -> Unit
                     else -> startTransfer(trackId, encoded, retry = false)
                 }
@@ -972,8 +984,44 @@ internal class LinkEngine(
             wake()
         }
 
+        /**
+         * §18: once the device shows [art] for [trackId], works out which parts of it move and
+         * sends that (after the cover, never instead of it). Once per cover per connection.
+         */
+        private fun startMotion(trackId: Long, art: EncodedArt) {
+            val make = coverMotion ?: return
+            if (!info.supportsCoverMotion || art.format != ArtFormat.JPEG || !settings.value.movingCovers) return
+            val key = trackId to art.crc32
+            if (motionFor == key) return
+            motionFor = key
+            motionJob?.cancel()
+            motionJob = scope.launch {
+                val frame = try {
+                    make(trackId, art)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    log.w(TAG, "Couldn't work out the moving parts of the cover", e)
+                    null
+                }
+                // The song or cover may have changed while it was being worked out.
+                if (frame == null || lastOk != key || motionFor != key) return@launch
+                scheduler.queueMotion(frame)
+                log.i(TAG, "Cover motion: ${frame.size} B")
+                wake()
+            }
+        }
+
+        private fun dropMotion() {
+            motionJob?.cancel()
+            motionJob = null
+            motionFor = null
+            scheduler.cancelMotion()
+        }
+
         /** Drops queued/encoding artwork work (not a frame already partly written). */
         private fun dropArt() {
+            dropMotion()
             encodeJob?.cancel()
             encodeJob = null
             artInput = null
@@ -1120,6 +1168,7 @@ internal class LinkEngine(
                     lastOk = flight.transfer.trackId to flight.transfer.crc32
                     log.i(TAG, "Artwork #${message.artId} shown (${flight.transfer.size} B in $millis ms)")
                     updateStats { it.copy(lastArtStatus = label, lastArtMillis = millis, artTransferProgress = null) }
+                    startMotion(flight.transfer.trackId, flight.art)
                 }
                 ArtStatusCode.CRC_MISMATCH -> {
                     updateStats { it.copy(lastArtStatus = label, artTransferProgress = null) }

@@ -69,6 +69,7 @@ object FrameType {
     const val PLAYBACK = 0x11
     const val TEMPO = 0x12 // v1.4 §12
     const val COVER_COLORS = 0x13 // v1.5 §13
+    const val COVER_MOTION = 0x15 // v1.10 §18 (0x14 is song energy)
     const val ART_BEGIN = 0x20
     const val ART_CHUNK = 0x21
     const val ART_END = 0x22

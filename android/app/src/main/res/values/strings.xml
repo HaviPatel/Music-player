@@ -92,6 +92,8 @@
     <string name="settings_source_footer">Choose which app’s playback is sent to your ESP32.</string>
     <string name="settings_artwork_header">Artwork</string>
     <string name="settings_send_artwork">Send Artwork</string>
+    <string name="settings_moving_covers">Moving Covers</string>
+    <string name="settings_moving_covers_footer">Moving Covers makes parts of the cover move on the display, like fire or wheels. With your AI key, the cover is shown to Nemotron to pick the parts. On OpenRouter's free model, NVIDIA keeps what is sent.</string>
     <string name="settings_artwork_footer_requested">Your ESP32 requested %1$d × %2$d %3$s.</string>
     <string name="settings_artwork_footer_no_display">Your ESP32 doesn’t ask for artwork, so none is sent.</string>
     <string name="settings_artwork_footer_disconnected">Artwork is resized to whatever your ESP32 asks for when it connects.</string>

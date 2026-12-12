@@ -40,11 +40,12 @@ internal data class BulkPacing(
     fun pauseAfterMs(bytes: Int): Long = bytes * 1000L / bytesPerSecond
 
     companion object {
-        /** The frames that are paced: covers, lyrics and drawn lyric lines (not shows: installs the user started). */
+        /** The frames that are paced: covers, cover motion, lyrics and drawn lyric lines (not shows: installs the user started). */
         fun isPaced(kind: LinkScheduler.Kind): Boolean = when (kind) {
             LinkScheduler.Kind.ART_BEGIN,
             LinkScheduler.Kind.ART_CHUNK,
             LinkScheduler.Kind.ART_END,
+            LinkScheduler.Kind.MOTION,
             LinkScheduler.Kind.LYRICS,
             LinkScheduler.Kind.LINE_ART,
             -> true
