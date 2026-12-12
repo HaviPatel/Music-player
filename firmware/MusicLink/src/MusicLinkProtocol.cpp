@@ -382,6 +382,62 @@ bool parseLyricsMoods(const uint8_t* f, size_t len, LyricsMoodsFrame& out) {
 }
 
 // ---------------------------------------------------------------------------
+// v1.10 §18 living covers
+// ---------------------------------------------------------------------------
+bool CoverMotionReader::nextRegion(MotionRegionView& r) {
+  if (end_ - p_ < 4) return false;
+  r.rule = static_cast<MotionRule>(p_[0] <= kMaxMotionRule ? p_[0] : 0);
+  r.speed = static_cast<int8_t>(p_[1]);
+  r.amount = p_[2];
+  r.patchCount = p_[3];
+  p_ += 4;
+  return true;
+}
+
+bool CoverMotionReader::nextPatch(MotionPatchView& v) {
+  if (end_ - p_ < 6) return false;
+  v.x = p_[0];
+  v.y = p_[1];
+  v.w = p_[2];
+  v.h = p_[3];
+  v.runCount = rd16(p_ + 4);
+  p_ += 6;
+  if (static_cast<size_t>(end_ - p_) < v.runCount) return false;
+  v.runs = p_;
+  p_ += v.runCount;
+  return true;
+}
+
+bool parseCoverMotion(const uint8_t* f, size_t len, CoverMotionFrame& out) {
+  if (!isType(f, len, FrameType::CoverMotion) || len < 11) return false;
+  CoverMotionFrame m;
+  m.trackId = rd32(f + 1);
+  m.artCrc = rd32(f + 5);
+  m.size = f[9];
+  m.regions = f[10];
+  m.body = f + 11;
+  m.bodyLen = len - 11;
+  if (m.regions > kMaxMotionRegions || (m.regions > 0 && m.size < 8)) return false;
+  CoverMotionReader rd(m);
+  for (uint8_t i = 0; i < m.regions; ++i) {
+    MotionRegionView r;
+    if (!rd.nextRegion(r) || r.patchCount == 0) return false;
+    m.patches = static_cast<uint16_t>(m.patches + r.patchCount);
+    if (m.patches > kMaxMotionPatches) return false;
+    for (uint8_t k = 0; k < r.patchCount; ++k) {
+      MotionPatchView p;
+      if (!rd.nextPatch(p) || p.w == 0 || p.h == 0) return false;
+      if (static_cast<unsigned>(p.x) + p.w > m.size || static_cast<unsigned>(p.y) + p.h > m.size) return false;
+      uint32_t sum = 0;
+      for (uint16_t j = 0; j < p.runCount; ++j) sum += p.runs[j];
+      if (sum > static_cast<uint32_t>(p.w) * p.h) return false;
+    }
+  }
+  out = m;  // (bytes after the last region: a later version's, ignored as §3 says)
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // v1.6 §14 switching off, drawn lyrics
 // ---------------------------------------------------------------------------
 bool parsePowerOff(const uint8_t* f, size_t len) { return isType(f, len, FrameType::PowerOff); }
@@ -1152,6 +1208,11 @@ void Receiver::onFrame(const uint8_t* f, size_t len) {
     case FrameType::SetPicture: {
       char id[kMaxShowIdBytes + 1];
       if ((ok = parseSetPicture(f, len, id))) listener_.onSetPicture(id);
+      break;
+    }
+    case FrameType::CoverMotion: {
+      CoverMotionFrame m;
+      if ((ok = parseCoverMotion(f, len, m))) listener_.onCoverMotion(m, f, len);
       break;
     }
     default:

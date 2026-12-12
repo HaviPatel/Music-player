@@ -2453,3 +2453,95 @@ int main() {
               failedTests);
   return g_failures == 0 ? 0 : 1;
 }
+
+TEST(v110_cover_motion) {
+  const uint32_t tid = VU32("track_id.id");
+  const Bytes f = frameVec("cover_motion");
+  CoverMotionFrame m;
+  CHECK(parseCoverMotion(f.data(), f.size(), m));
+  CHECK_EQ(m.trackId, tid);
+  CHECK_EQ(m.artCrc, VU32("art_payload_crc32"));
+  CHECK_EQ(m.size, 220u);
+  CHECK_EQ(m.regions, 2u);
+  CHECK_EQ(m.patches, 3u);
+  CoverMotionReader rd(m);
+  MotionRegionView r;
+  MotionPatchView p;
+  CHECK(rd.nextRegion(r));
+  CHECK(r.rule == MotionRule::Spin);
+  CHECK_EQ(r.speed, 16);
+  CHECK_EQ(r.patchCount, 1u);
+  CHECK(rd.nextPatch(p));
+  CHECK_EQ(p.x, 45u);
+  CHECK_EQ(p.w, 40u);
+  CHECK_EQ(p.runCount, 0u);  // the whole box moves
+  CHECK(rd.nextRegion(r));
+  CHECK(r.rule == MotionRule::Twinkle);
+  CHECK_EQ(r.patchCount, 2u);
+  CHECK(rd.nextPatch(p));
+  CHECK(rd.nextPatch(p));
+  CHECK_EQ(p.x, 30u);
+  CHECK_EQ(p.runCount, 2u);
+  CHECK_EQ(p.runs[0], 1u);
+  CHECK_EQ(p.runs[1], 4u);
+  CHECK(!rd.nextRegion(r));  // that was all
+
+  // "keep it still": no regions
+  const Bytes none = frameVec("cover_motion_none");
+  CHECK(parseCoverMotion(none.data(), none.size(), m));
+  CHECK_EQ(m.regions, 0u);
+
+  // broken frames are refused whole
+  CHECK(!parseCoverMotion(f.data(), f.size() - 1, m));  // cut short
+  CHECK(!parseCoverMotion(f.data(), 10, m));            // no header
+  Bytes b = f;
+  b[0] = 0x14;                                           // another frame
+  CHECK(!parseCoverMotion(b.data(), b.size(), m));
+  b = f;
+  b[9] = 30;                                             // patches outside a 30 px cover
+  CHECK(!parseCoverMotion(b.data(), b.size(), m));
+  b = f;
+  b[10] = 9;                                             // more regions than the limit
+  CHECK(!parseCoverMotion(b.data(), b.size(), m));
+  b = f;
+  b[11] = 10;                                            // a rule from a later version: allowed
+  CHECK(parseCoverMotion(b.data(), b.size(), m));        // (that region stays still)
+  b = f;
+  b.back() = 6;                                          // mask runs longer than the 3x2 patch
+  CHECK(!parseCoverMotion(b.data(), b.size(), m));
+  b = f;
+  b.push_back(0);                                        // bytes after the last region: a later
+  CHECK(parseCoverMotion(b.data(), b.size(), m));        // version's fields, ignored (§3)
+
+  // the receiver hands it on, raw
+  struct L : ReceiverListener {
+    size_t got = 0;
+    uint32_t track = 0;
+    void onCoverMotion(const CoverMotionFrame& c, const uint8_t*, size_t len) override {
+      got = len;
+      track = c.trackId;
+    }
+  } l;
+  Receiver rx(l);
+  rx.onFrame(f.data(), f.size());
+  CHECK_EQ(l.got, f.size());
+  CHECK_EQ(l.track, tid);
+
+  // INFO features2 bit 4
+  DeviceInfo info;
+  info.artFormat = ArtFormat::Jpeg;
+  info.artWidth = 220;
+  info.artHeight = 220;
+  info.maxArtBytes = 24576;
+  info.features = 0xFF;
+  info.firmwareName = "MusicLink C3 1.10";
+  info.maxLyricsBytes = 8192;
+  info.buildId = "nowplaying-c3@1.9.0+3f2a1b0";
+  info.features2 = kFeature2PowerOff | kFeature2DrawnLyrics | kFeature2CoverMotion;
+  info.lineArtBytes = 16384;
+  info.screenWidth = 240;
+  info.screenHeight = 320;
+  uint8_t ib[kMaxInfoSize];
+  const size_t in = encodeInfo(ib, sizeof ib, info);
+  CHECK_BYTES(Bytes(ib, ib + in), VB("info_example_v110"));
+}

@@ -139,6 +139,9 @@ struct MusicLinkConfig {
   bool pictures = false;
   // v1.9 §17: the sketch offers only Now Playing (0) and Picture (3): INFO features2 bit 3.
   bool twoModes = false;
+  // v1.10 §18 living covers: the phone says which parts of each cover move and how
+  // (COVER_MOTION, coverMotion()). Sets INFO features2 bit 4.
+  bool coverMotion = false;
 };
 
 // v1.6 §14.3: one drawn lyric line (copied out of the store; its pictures stay where they are).
@@ -268,6 +271,13 @@ class MusicLink {
   bool lineArt(uint32_t trackId, uint16_t index, uint32_t textCrc, uint16_t width, uint16_t height,
                MusicLinkLineArt& out, const uint8_t*& pixels) const;
   uint32_t lineArtVersion() const;  // changes when a line arrives or lines are dropped
+
+  // ---- v1.10 living covers (config.coverMotion) ----
+  // Copies the newest COVER_MOTION frame (raw, type byte included, at most 2048 bytes) into
+  // `out`; returns its length, 0 when there is none or `cap` is too small. Parse it with
+  // musiclink::parseCoverMotion; it says which track and cover it is for.
+  size_t coverMotion(uint8_t* out, size_t cap) const;
+  uint32_t coverMotionVersion() const;  // changes when a new one arrives or it is dropped
 
   // ---- v1.1 display settings / lyrics ----
   // The settings now in effect: sent as DISPLAY_STATE right after the phone's HELLO and

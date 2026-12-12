@@ -32,6 +32,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "CoverMotion.h"
 #include "FontOps.h"
 #include "InterFonts.h"
 
@@ -149,6 +150,7 @@ class NowPlayingUI {
     mode = mode > 1 ? 1 : mode;
     flags &= 3;
     if (viewSet_ && rotation == rotation_ && mode == mode_ && flags == flags_) return;
+    motionOff();
     viewSet_ = true;
     rotation_ = rotation;
     mode_ = mode;
@@ -224,13 +226,14 @@ class NowPlayingUI {
   bool lyricsStripOk() const { return !lyricsFull() || lyBandW_ > 0; }
   bool decoderOk() const { return jpeg_ != nullptr && band_ != nullptr; }
   // (in full-screen lyrics the copy is lent out for the phone's line pictures: still ours)
-  bool coverCopyOk() const { return copy_ != nullptr || copyArt_ != nullptr; }
+  // (and while the cover moves, v1.10, the copy holds the moving parts: still ours)
+  bool coverCopyOk() const { return copy_ != nullptr || copyArt_ != nullptr || motionMem_ != nullptr; }
   // Bytes this UI holds on the heap besides the text sprites (for the [mem] log).
-  uint32_t coverCopyBytes() const { return copy_ || copyArt_ ? copyBytes() : 0; }
+  uint32_t coverCopyBytes() const { return coverCopyOk() ? copyBytes() : 0; }
   // v1.6: bytes for each of the phone's three line pictures (INFO lineArtBytes): a third of the
   // paused-cover copy, which holds them while the full-screen lyrics show. 0 = no copy.
   uint16_t lineArtSlotBytes() const {
-    if (copy_ == nullptr && copyArt_ == nullptr) return 0;
+    if (!coverCopyOk()) return 0;
     const uint32_t b = copyBytes() / musiclink::kLineArtSlots;
     return static_cast<uint16_t>(b > 0xFFFFu ? 0xFFFFu : b);
   }
@@ -239,6 +242,7 @@ class NowPlayingUI {
   }
   // Gives the paused-size copy back to the heap (animation then decodes every frame).
   void releaseCoverCopy() {
+    motionOff();
     lyArtReclaim();
     free(copy_);
     copy_ = nullptr;
@@ -256,6 +260,7 @@ class NowPlayingUI {
   LentMemory lendMemory() {
     LentMemory l;
     if (lent_ || !showMode_) return l;
+    motionOff();
     lyArtReclaim();
     lent_ = true;
     int k = 0;
@@ -314,6 +319,7 @@ class NowPlayingUI {
 
   // ---- state changes (call from MusicLink callbacks) ----
   void showWaiting() {
+    motionOff();
     screen_ = Screen::Waiting;
     forgetArt();  // the library reclaims the art buffer on disconnect
     copyValid_ = false;
@@ -343,6 +349,7 @@ class NowPlayingUI {
 
   void setTrack(const MusicLinkTrack& t) {
     const bool newTrack = t.id != trackId_ || !hasTrack_;
+    if (newTrack) motionOff();
     hasTrack_ = true;
     trackId_ = t.id;
     durationMs_ = t.durationMs;
@@ -363,6 +370,7 @@ class NowPlayingUI {
 
   void setPlaying(bool playing) {
     if (playing == playing_) return;
+    motionOff();  // (the shrink or grow redraws the cover from the copy, given back here)
     playing_ = playing;
     if (!canDraw() || screen_ != Screen::NowPlaying || shown_.d == 0 || lyricsFull()) {
       shownScale_ = targetScale();
@@ -373,6 +381,7 @@ class NowPlayingUI {
 
   // `a` must stay valid until the next artwork callback (MusicLink guarantees this).
   void setArtwork(const MusicLinkArtwork& a) {
+    motionOff();
     if (hasTrack_ && a.trackId != trackId_) {
       // Late art for a previous track: don't show it. MusicLink has handed us a new buffer,
       // so the one behind art_ may be reused: keep the pixels, drop the pointer.
@@ -395,6 +404,7 @@ class NowPlayingUI {
   }
 
   void clearArtwork(uint32_t trackId) {
+    motionOff();
     forgetArt();  // MusicLink released our buffer; the pixels in the copy stay valid
     if (hasTrack_ && trackId != trackId_) return;
     artStaleSince_ = 0;
@@ -434,6 +444,14 @@ class NowPlayingUI {
       stepAnimation(now);
       return;
     }
+    if (motionOn_) {  // v1.10 living cover: a frame every kMotionFrameMs
+      if (!motionReady(true)) {
+        motionStill();
+      } else if (static_cast<int32_t>(now - motionNext_) >= 0) {
+        motionNext_ = now + kMotionFrameMs;
+        drawMotion(now);
+      }
+    }
     if (now - lastMarquee_ >= kMarqueeFrameMs) {
       lastMarquee_ = now;
       renderLines(false);
@@ -446,6 +464,59 @@ class NowPlayingUI {
     }
     if (lyricsBeside() && hasTrack_) lyUpdate(now, positionMs);
   }
+
+  // ---- v1.10 living covers (PROTOCOL.md §18) ----
+  // True when the Album screen could move the cover now and hasn't tried these parts (`version`
+  // = MusicLink::coverMotionVersion()) on this cover yet: then call startMotion() with them.
+  bool wantsMotion(uint32_t version) const {
+    if (motionOn_ || version == 0 || !motionReady(false)) return false;
+    return version != motionTriedVer_ || art_.crc32 != motionTriedArt_ || trackId_ != motionTriedTrack_;
+  }
+  // `frame` / `len`: a raw COVER_MOTION frame (copied, so it may be a temporary buffer). The
+  // parts move only if they are for this track and cover. It borrows the paused-cover copy (given
+  // back on a pause, a new cover or any other view) and decodes the cover once more to keep the
+  // pixels the parts need. True: the cover moves.
+  // Somewhere to fetch the frame into without a heap block: the last `cap` bytes of the paused
+  // copy (no longer a valid copy after this; startMotion() decodes the cover again anyway).
+  uint8_t* motionInbox(size_t& cap) {
+    cap = 0;
+    if (!motionReady(false) || copyBytes() < 2 * musiclink::kMaxFrameSize + 4096) return nullptr;
+    copyValid_ = false;
+    cap = musiclink::kMaxFrameSize;
+    return reinterpret_cast<uint8_t*>(copy_) + copyBytes() - cap;
+  }
+  bool startMotion(const uint8_t* frame, size_t len, uint32_t version) {
+    motionTriedVer_ = version;
+    motionTriedArt_ = art_.crc32;
+    motionTriedTrack_ = trackId_;
+    if (!motionReady(false) || frame == nullptr || len == 0) return false;
+    musiclink::CoverMotionFrame m;
+    if (!musiclink::parseCoverMotion(frame, len, m)) return false;
+    if (m.trackId != trackId_ || (m.artCrc != 0 && m.artCrc != art_.crc32) || m.regions == 0) return false;
+    const size_t cap = copyBytes();
+    if (len + 4096 > cap) return false;
+    // The frame goes at the end of the copy's memory, the parts are laid out from its start.
+    copyValid_ = false;
+    uint8_t* mem = reinterpret_cast<uint8_t*>(copy_);
+    uint8_t* raw = mem + cap - len;
+    memmove(raw, frame, len);
+    if (!musiclink::parseCoverMotion(raw, len, m) || motion_.load(m, L_.S, mem, cap, raw, len) == 0) return false;
+    motionMem_ = copy_;
+    copy_ = nullptr;
+    if (!decodeArt(nullptr, false, true) || !motion_.captured()) {
+      motionOff();
+      return false;
+    }
+    motionOn_ = true;
+    motionTriedVer_ = 0;  // (worked: try again after a pause or another view)
+    motionT0_ = millis();
+    motionNext_ = motionT0_;
+    return true;
+  }
+  // Stops it and puts the cover back as it was.
+  void stopMotion() { motionStill(); }
+  bool motionOn() const { return motionOn_; }
+  const nptui::CoverMotion& motion() const { return motion_; }
 
   bool playing() const { return playing_; }
   // Waiting for a phone, or connected with nothing playing (for backlight dimming).
@@ -507,6 +578,7 @@ class NowPlayingUI {
   // (unless the caller is about to draw a whole screen itself).
   void beginShow() {
     if (showMode_) return;
+    motionOff();
     showMode_ = true;
     anim_.active = false;
     showW_ = showH_ = 0;
@@ -564,6 +636,7 @@ class NowPlayingUI {
   static constexpr int kMarqueePxPerS = 26;
   static constexpr int kMarqueeGap = 36;
   static constexpr uint32_t kArtTimeoutMs = 3000;
+  static constexpr uint32_t kMotionFrameMs = 40;  // v1.10 living cover: 25 frames a second
 
   using RGB = nptui::RGB;
 
@@ -609,6 +682,7 @@ class NowPlayingUI {
     int d, next;
     int32_t stepX, stepY;
     bool toCopy;
+    bool toMotion;  // v1.10: rows go to the living cover's kept pixels
   };
 
   struct Anim {
@@ -632,6 +706,57 @@ class NowPlayingUI {
     artValid_ = false;
   }
   bool canDecode() const { return artValid_ && jpeg_ != nullptr && band_ != nullptr; }
+
+  // ---------------------------------------------------------------------------
+  // v1.10 living covers
+  // ---------------------------------------------------------------------------
+  // The cover may move: Album screen, playing, full size and still (no animation), the cover
+  // decoded from this track's art. `running`: it moves already (the copy is borrowed).
+  bool motionReady(bool running) const {
+    return canDraw() && screen_ == Screen::NowPlaying && hasTrack_ && playing_ && !lyricsFull() &&
+           !anim_.active && !lent_ && cover_ == Cover::Art && canDecode() && copyArt_ == nullptr &&
+           artStaleSince_ == 0 && coverTrackId_ == trackId_ && shown_.d == L_.S && L_.S <= 255 &&
+           (running ? motionMem_ != nullptr : copy_ != nullptr);
+  }
+  // Gives the copy back (nothing redrawn: callers draw the cover themselves).
+  void motionOff() {
+    motionOn_ = false;
+    if (motionMem_ == nullptr) return;
+    motion_.clear();
+    copy_ = motionMem_;
+    motionMem_ = nullptr;
+    copyValid_ = false;
+  }
+  // Puts the moving parts back as they were, then gives the copy back.
+  void motionStill() {
+    if (motionOn_ && canDraw() && motion_.captured()) {
+      const Frame f = shown_;
+      tft_.startWrite();
+      motion_.restore(coverBuf_, [this, &f](int x, int y, int w, uint16_t* row) { motionEmit(f, x, y, w, row); });
+      tft_.endWrite();
+    }
+    motionOff();
+  }
+  void drawMotion(uint32_t now) {
+    const Frame f = shown_;
+    tft_.startWrite();
+    motion_.render(now - motionT0_, coverBuf_,
+                   [this, &f](int x, int y, int w, uint16_t* row) { motionEmit(f, x, y, w, row); });
+    tft_.endWrite();
+  }
+  // One row of a moving part to the screen, with the cover's rounded corners.
+  void motionEmit(const Frame& f, int x, int y, int w, uint16_t* row) {
+    const int sy = f.y + y;
+    if (sy < clip_.y || sy >= clip_.y + clip_.h) return;
+    for (int i = 0; i < w; ++i) {
+      const uint8_t cov = coverage(f.d, y, x + i);
+      if (cov == 255) continue;
+      const int sx = f.x + x + i;
+      const uint16_t bg = bgPx(sx, sy, shadowAt(sx, sy));
+      row[i] = cov ? blend565(row[i], bg, cov) : bg;
+    }
+    tft_.pushImage(f.x + x, sy, w, 1, row);
+  }
 
   // ---------------------------------------------------------------------------
   // Layout
@@ -1072,10 +1197,10 @@ class NowPlayingUI {
   // JPEG (JPEGDEC, RGB8888 output): strips are collected into band_ (one MCU row + the row
   // before it), then bilinear-resampled to the screen and/or the paused-size copy.
   // ---------------------------------------------------------------------------
-  bool decodeArt(const Frame* screen, bool toCopy) {
+  bool decodeArt(const Frame* screen, bool toCopy, bool toMotion = false) {
     if (!canDecode()) return false;
     if (toCopy && copy_ == nullptr) toCopy = false;
-    if (screen == nullptr && !toCopy) return false;
+    if (screen == nullptr && !toCopy && !toMotion) return false;
     JPEGDEC& j = *jpeg_;
     if (!j.openRAM(const_cast<uint8_t*>(art_.data), static_cast<int>(art_.length), jpegBandCb)) return false;
     int w = j.getWidth(), h = j.getHeight(), opt = 0;
@@ -1098,6 +1223,12 @@ class NowPlayingUI {
       res_[nRes_++] = makeResampler(screen->d, false);
     }
     if (toCopy) res_[nRes_++] = makeResampler(L_.P, true);
+    if (toMotion && nRes_ < 2) {  // the cover as it is on screen now (same size, same dither)
+      scr_ = shown_;
+      Resampler r = makeResampler(shown_.d, false);
+      r.toMotion = true;
+      res_[nRes_++] = r;
+    }
     copyFrame_ = frameFor(L_.P);
     const uint32_t t0 = millis();
     j.setUserPointer(this);
@@ -1119,6 +1250,7 @@ class NowPlayingUI {
     r.stepX = (static_cast<int32_t>(imgW_) << 16) / d;
     r.stepY = (static_cast<int32_t>(imgH_) << 16) / d;
     r.toCopy = toCopy;
+    r.toMotion = false;
     return r;
   }
 
@@ -1232,7 +1364,10 @@ class NowPlayingUI {
           rgbRow_[3 * c + k] = static_cast<uint8_t>((top * 256 + (bot - top) * wy) >> 16);
         }
       }
-      if (rs.toCopy) {
+      if (rs.toMotion) {
+        toneRow(rgbRow_, rs.d, scr_.x, scr_.y + rs.next, coverBuf_);
+        motion_.captureRow(rs.next, coverBuf_);
+      } else if (rs.toCopy) {
         uint16_t* out = copy_ + rs.next * L_.P;
         const Frame& f = copyFrame_;
         toneRow(rgbRow_, rs.d, f.x, f.y + rs.next, out);
@@ -1313,6 +1448,7 @@ class NowPlayingUI {
   // Full redraw and the pause / play animation
   // ---------------------------------------------------------------------------
   void drawAll() {
+    motionOff();
     if (!canDraw()) return;
     if (lyricsFull()) {
       anim_.active = false;
@@ -2317,6 +2453,7 @@ class NowPlayingUI {
   // v1.6 drawn lyrics: while the full-screen lyrics show, the paused-cover copy (only the cover
   // view draws from it) is lent to the lyrics source for the phone's pictures of the lines.
   void lyArtLend() {
+    if (motionMem_ != nullptr) motionOff();
     const bool want = lyricsFull() && !lent_ && lySrc_ != nullptr;
     if (!want) {
       lyArtReclaim();
@@ -3205,6 +3342,12 @@ class NowPlayingUI {
   uint8_t lyColMain_[3] = {0, 0, 0}, lyColSecond_[3] = {0, 0, 0};
   uint8_t lyColK_[kMaxH] = {};  // the gradient's brightness per row (x255)   // (kBandRows + 1) x S x RGB888
   uint16_t* copy_ = nullptr;  // P x P RGB565, tone-mapped + dithered for the paused position
+  // v1.10 living cover: copy_'s memory while the cover moves (holds the moving parts)
+  uint16_t* motionMem_ = nullptr;
+  nptui::CoverMotion motion_;
+  bool motionOn_ = false;
+  uint32_t motionT0_ = 0, motionNext_ = 0;
+  uint32_t motionTriedVer_ = 0, motionTriedArt_ = 0, motionTriedTrack_ = 0;
   bool copyValid_ = false;
   Frame copyFrame_ = {};
   Frame scr_ = {};

@@ -81,6 +81,15 @@ def cover_colors(tid, flags, main, second):
 # v1.6 (§14): switching off, drawn lyrics
 def power_off(): return u8(0x41)
 
+# v1.10 (PROTOCOL.md §18): regions = [(rule, speed, amount, [(x, y, w, h, [runs])])]
+def cover_motion(tid, art_crc, size, regions):
+    body = b""
+    for rule, speed, amount, patches in regions:
+        body += u8(rule) + struct.pack("<b", speed) + u8(amount) + u8(len(patches))
+        for x, y, w, h, runs in patches:
+            body += u8(x) + u8(y) + u8(w) + u8(h) + u16(len(runs)) + bytes(runs)
+    return u8(0x15) + u32(tid) + u32(art_crc) + u8(size) + u8(len(regions)) + body
+
 def line_art_begin(tid, index, text_crc, w, h, bpp, size, words):
     out = u8(0x54) + u32(tid) + u16(index) + u32(text_crc) + u16(w) + u16(h) + u8(bpp) + u32(size) + u8(len(words))
     for x, y, ww, hh, at in words:
@@ -188,6 +197,13 @@ def main():
         "line_art_begin": line_art_begin(tid, 2, crc32("Café ☕ 日本".encode("utf-8")), 240, 320, 4, 6,
                                          [(14, 120, 3, 2, 0), (-2, 160, 2, 2, 450)]),
         "line_art_data": line_art_data(tid, 2, 0, bytes([0x0F, 0x80, 0xFF, 0xF0, 0x7F, 0xF7])),
+        # v1.10 additions (PROTOCOL.md §18): a wheel that spins at 1.6 turns/s, and two little
+        # windows that twinkle (the second one's mask: 1 out, 4 in, the last pixel out)
+        "cover_motion": cover_motion(tid, art_crc, 220, [
+            (1, 16, 0, [(45, 150, 40, 40, [])]),
+            (4, 7, 0, [(10, 20, 2, 2, []), (30, 20, 3, 2, [1, 4])]),
+        ]),
+        "cover_motion_none": cover_motion(tid, 0, 0, []),
         # v1.2 additions (PROTOCOL.md §10)
         "update_mode": update_mode("Zt8sQ2mN4vXc7LpA"),
         "update_status_ready": update_status(0, "MusicLink-1A2B"),
@@ -241,6 +257,8 @@ def main():
                                + string("nowplaying-c3@1.5.0+3f2a1b0")),
         "info_example_v16": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.6") + u16(8192)
                                + string("nowplaying-c3@1.6.0+3f2a1b0") + u8(0b11) + u16(16384) + u16(240) + u16(320)),
+        "info_example_v110": hx(info(1, 1, 220, 220, 24576, 0b11111111, 0, "MusicLink C3 1.10") + u16(8192)
+                                + string("nowplaying-c3@1.9.0+3f2a1b0") + u8(0b10011) + u16(16384) + u16(240) + u16(320)),
         "show_file_hex": hx(show_file),
         "show_file_crc32": f"{crc32(show_file):08x}",
         "packetize_mtu23_track": [hx(p) for p in packetize(frames["track"], 23, 0)[0]],

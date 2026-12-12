@@ -53,6 +53,7 @@ enum class FrameType : uint8_t {
   Playback = 0x11,
   Tempo = 0x12,        // v1.4 §12
   CoverColors = 0x13,  // v1.5 §13
+  CoverMotion = 0x15,  // v1.10 §18 (0x14 is v1.7 song energy)
   ArtBegin = 0x20,
   ArtChunk = 0x21,
   ArtEnd = 0x22,
@@ -125,6 +126,7 @@ enum Feature2Bits : uint8_t {
   kFeature2DrawnLyrics = 1u << 1,  // LINE_ART_* (§14.3)
   kFeature2Pictures = 1u << 2,     // v1.9 §17: SET_DISPLAY mode 3 (picture), SET_PICTURE, SHOWS.picture
   kFeature2TwoModes = 1u << 3,     // v1.9 §17: only modes 0 (now playing) and 3 (picture) are offered
+  kFeature2CoverMotion = 1u << 4,  // v1.10 §18: COVER_MOTION (living covers)
 };
 
 const char* toString(PlayState s);
@@ -380,6 +382,59 @@ class LineArtStore {
   uint16_t slotBytes_ = 0;
   Slot slots_[kLineArtSlots];
   uint32_t version_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// v1.10 §18 living covers: which parts of the cover move, and how
+// ---------------------------------------------------------------------------
+enum class MotionRule : uint8_t {
+  None = 0,
+  Spin = 1,     // turns round the patch's centre: speed = turns/s x10 (sign = direction)
+  Scroll = 2,   // slides sideways, wrapping inside the patch: speed = px/s
+  Flicker = 3,  // licks upwards like flames: amount = px x10
+  Twinkle = 4,  // each patch brightens and dims on its own: speed = twinkles/s x10
+  Blink = 5,    // flashes on and off: speed = blinks/s x10
+  Ripple = 6,   // sideways wave, stronger towards the bottom: amount = px x10
+  Drift = 7,    // slow sideways drift: amount = px x10
+  Sway = 8,     // bends sideways from a still bottom: amount = px x10 at the top
+  Pulse = 9,    // brightness swells: speed = swells/s x10
+};
+constexpr uint8_t kMaxMotionRule = 9;
+constexpr size_t kMaxMotionRegions = 8;
+constexpr size_t kMaxMotionPatches = 160;  // over all regions
+struct CoverMotionFrame {
+  uint32_t trackId = 0;
+  uint32_t artCrc = 0;    // CRC-32 of the artwork bytes the parts were found on; 0 = any cover of the track
+  uint8_t size = 0;       // the cover edge the coordinates refer to
+  uint8_t regions = 0;    // 0 = keep the cover still
+  uint16_t patches = 0;   // over all regions
+  const uint8_t* body = nullptr;  // the regions, inside the frame
+  size_t bodyLen = 0;
+};
+// Checks the whole frame (every patch inside `size`, every mask inside its patch). A rule this
+// device doesn't know is allowed: that region stays still.
+bool parseCoverMotion(const uint8_t* frame, size_t len, CoverMotionFrame& out);
+// Walks a parsed frame's regions and patches. Mask runs: the patch row by row, alternating
+// lengths out, in, out, ... (runCount 0 = the whole patch moves).
+struct MotionRegionView {
+  MotionRule rule = MotionRule::None;
+  int8_t speed = 0;
+  uint8_t amount = 0;
+  uint8_t patchCount = 0;
+};
+struct MotionPatchView {
+  uint8_t x = 0, y = 0, w = 0, h = 0;
+  uint16_t runCount = 0;
+  const uint8_t* runs = nullptr;
+};
+class CoverMotionReader {
+ public:
+  explicit CoverMotionReader(const CoverMotionFrame& f) : p_(f.body), end_(f.body + f.bodyLen) {}
+  bool nextRegion(MotionRegionView& r);  // then patchCount x nextPatch()
+  bool nextPatch(MotionPatchView& p);
+ private:
+  const uint8_t* p_;
+  const uint8_t* end_;
 };
 
 // Iterates the lines of a parsed LYRICS_LINES frame: start with pos = 0. `text` is NOT
@@ -721,6 +776,8 @@ class ReceiverListener {
   virtual void onSetScreensaver(const char* /*id*/, uint16_t /*delaySec*/) {}
   // v1.9 §17.
   virtual void onSetPicture(const char* /*id*/) {}
+  // v1.10 §18: `frame` / `len` are the raw frame (valid during the call).
+  virtual void onCoverMotion(const CoverMotionFrame&, const uint8_t* /*frame*/, size_t /*len*/) {}
 };
 
 class Receiver {

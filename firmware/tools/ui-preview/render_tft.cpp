@@ -305,6 +305,77 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  // v1.10 living cover: artDir = a cover JPEG (art x art), argv[6] = a raw COVER_MOTION frame.
+  // Dumps 3 s of frames 40 ms apart, then checks the cover goes back exactly on a pause + resume.
+  if (variant == "motion") {
+    if (argc < 7) return 2;
+    std::vector<uint8_t> cover = readFile(artDir), frame = readFile(argv[6]);
+    musiclink::CoverMotionFrame m;
+    if (cover.empty() || !musiclink::parseCoverMotion(frame.data(), frame.size(), m)) {
+      fprintf(stderr, "need a cover and a valid COVER_MOTION frame\n");
+      return 1;
+    }
+    ui.setView(0, 0, SHOW_PROGRESS ? 2 : 0);
+    ui.showConnected();
+    MusicLinkTrack t;
+    setTrack(t, m.trackId, 200040, "Night Run", "Chrome Avenue", "Made Up");
+    ui.setTrack(t);
+    ui.setPlaying(true);
+    MusicLinkArtwork a;
+    a.data = cover.data();
+    a.length = cover.size();
+    a.width = a.height = art;
+    a.format = MusicLinkArtFormat::JPEG;
+    a.trackId = t.id;
+    a.crc32 = m.artCrc;
+    ui.setArtwork(a);
+    run(ui, 400, 40, 61500, 200040);
+    dump(tft, out + "_still.ppm");
+    int bad = 0;
+    auto check = [&](bool ok, const char* what) {
+      printf("[%s] %s\n", ok ? " OK " : "FAIL", what);
+      if (!ok) ++bad;
+    };
+    check(ui.wantsMotion(1), "wants the parts once the cover is up");
+    {  // as the sketch does: fetched straight into the screen's copy, no heap block
+      size_t cap = 0;
+      uint8_t* inbox = ui.motionInbox(cap);
+      check(inbox != nullptr && frame.size() <= cap, "the copy has room for the frame");
+      if (inbox != nullptr && frame.size() <= cap) memcpy(inbox, frame.data(), frame.size());
+      check(ui.startMotion(inbox, frame.size(), 1), "the cover moves");
+    }
+    const nptui::CoverMotion& mo = ui.motion();
+    printf("motion: %d parts, %d patches, %u moving px, %u px redrawn a frame, %u bytes of %u\n", mo.regions(),
+           mo.patches(), static_cast<unsigned>(mo.movingPixels()), static_cast<unsigned>(mo.boxPixels()),
+           static_cast<unsigned>(mo.bytesUsed()), static_cast<unsigned>(ui.coverCopyBytes()));
+    check(ui.coverCopyOk() && ui.lineArtSlotBytes() > 0, "the borrowed copy still counts (low-RAM checks)");
+    check(!ui.wantsMotion(1), "doesn't want them again while moving");
+    for (int i = 0; i < 75; ++i) {
+      run(ui, 40, 40, 61500, 200040);
+      char name[32];
+      snprintf(name, sizeof name, "_m%03d.ppm", i);
+      dump(tft, out + name);
+    }
+    ui.setPlaying(false);
+    check(!ui.motionOn(), "a pause stops it");
+    run(ui, 800, 100, 61500, 200040);
+    ui.setPlaying(true);
+    run(ui, 800, 100, 61500, 200040);
+    dump(tft, out + "_back.ppm");
+    check(ui.wantsMotion(1), "wants them again after the pause");
+    check(ui.startMotion(frame.data(), frame.size(), 1), "moves again");
+    run(ui, 200, 40, 61500, 200040);
+    ui.stopMotion();
+    dump(tft, out + "_stopped.ppm");
+    std::vector<uint8_t> wrong = frame;
+    wrong[1] ^= 1;  // another track
+    check(ui.wantsMotion(2) && !ui.startMotion(wrong.data(), wrong.size(), 2), "parts for another track are refused");
+    check(!ui.wantsMotion(2), "and not asked for again");
+    ui.setView(0, 1, 0);
+    check(!ui.wantsMotion(3), "no motion in full-screen lyrics");
+    return bad == 0 ? 0 : 1;
+  }
+
   if (variant == "portrait") {
     ui.setView(0, 0, SHOW_PROGRESS ? 2 : 0);
     ui.showWaiting();

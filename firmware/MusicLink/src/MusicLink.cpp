@@ -284,6 +284,10 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   // v1.5
   CoverColorsFrame rxColors;
   uint32_t rxColorsVersion = 0;
+  // v1.10
+  uint8_t* motion = nullptr;  // the newest COVER_MOTION frame (cfg.coverMotion), malloc'd
+  size_t motionLen = 0, motionCap = 0;
+  uint32_t motionVersion = 0;
   uint8_t* moods = nullptr;  // kMaxLyricsLines feelings for the lyrics of moodsTrack (cfg.colors)
   uint32_t moodsTrack = 0;
   // v1.6
@@ -772,6 +776,21 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
     hostLog("%sCOVER_COLORS for track #%08lx: %06lx", c.hasColors() ? "" : "(no colour) ", c.trackId,
             (static_cast<uint32_t>(c.main[0]) << 16) | (static_cast<uint32_t>(c.main[1]) << 8) | c.main[2]);
   }
+  void onCoverMotion(const CoverMotionFrame& m, const uint8_t* f, size_t len) override {
+    if (!cfg.coverMotion) return;
+    Lock l(stateMutex);
+    if (len > motionCap) {
+      uint8_t* p = static_cast<uint8_t*>(realloc(motion, len));
+      if (p == nullptr) return;
+      motion = p;
+      motionCap = len;
+    }
+    memcpy(motion, f, len);
+    motionLen = len;
+    ++motionVersion;
+    hostLog("COVER_MOTION for track #%08lx: %u parts, %u patches, %u bytes", m.trackId, m.regions, m.patches,
+            static_cast<unsigned>(len));
+  }
   void onPowerOff() override {
     if (!cfg.powerOff) return;
     Lock l(stateMutex);
@@ -1006,7 +1025,8 @@ bool MusicLink::begin(const MusicLinkConfig& config) {
   info.features2 = static_cast<uint8_t>((config.powerOff ? kFeature2PowerOff : 0) |
                                         (config.lineArtBytes > 0 ? kFeature2DrawnLyrics : 0) |
                                         (config.pictures && d->shows != nullptr ? kFeature2Pictures : 0) |
-                                        (config.twoModes ? kFeature2TwoModes : 0));
+                                        (config.twoModes ? kFeature2TwoModes : 0) |
+                                        (config.coverMotion ? kFeature2CoverMotion : 0));
   info.lineArtBytes = config.lineArtBytes;
   info.screenWidth = config.screenWidth;
   info.screenHeight = config.screenHeight;
@@ -1408,6 +1428,21 @@ MusicLinkCoverColors MusicLink::coverColors() const {
     c.second[i] = f.second[i];
   }
   return c;
+}
+
+// ---- v1.10 living covers ----
+size_t MusicLink::coverMotion(uint8_t* out, size_t cap) const {
+  if (impl_ == nullptr || out == nullptr) return 0;
+  Lock l(impl_->stateMutex);
+  if (impl_->motionLen == 0 || impl_->motionLen > cap) return 0;
+  memcpy(out, impl_->motion, impl_->motionLen);
+  return impl_->motionLen;
+}
+
+uint32_t MusicLink::coverMotionVersion() const {
+  if (impl_ == nullptr) return 0;
+  Lock l(impl_->stateMutex);
+  return impl_->motionVersion;
 }
 
 uint8_t MusicLink::lyricMood(int index) const {

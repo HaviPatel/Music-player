@@ -316,6 +316,17 @@ Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). U
 
 - Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
 
+**Living covers (Dec 12, branch `claude/living-covers`, display 1.9.0, not published):** Havi's idea: no
+generated video; the phone "traces" the cover and an AI (NVIDIA Nemotron 3.5 Super VL, free on OpenRouter,
+his own key from Settings ▸ AI Lyrics, never hardcoded or logged) says which parts move and how (wheels
+spin, fire flickers, windows twinkle). Frame 0x15 COVER_MOTION, `features2` bit4, protocol v1.10
+(PROTOCOL §18). The device does the moving: `ui/CoverMotion.h` (integer only, the C3 has no FPU) keeps
+just the moving parts' pixels in the borrowed paused-cover copy (`startMotion`/`motionOff`; the copy still
+counts in `coverCopyOk` so the 1.6.0 low-RAM bug can't come back) and redraws them every 40 ms. It stops
+and puts the cover back exactly on a pause, new cover, view change, lyrics, eyes or a show.
+`tools/cover_motion.py` = reference encoder; host check: `render_c3 240 320 out cover.jpg motion frame.bin`.
+It must sit alongside Album, Lyrics and Eyes, never replace them. Real Apple motion covers: later.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

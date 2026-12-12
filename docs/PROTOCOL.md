@@ -556,7 +556,7 @@ New trailing fields after `buildId` (a device that sends them always sends `maxL
 
 | Field | Type | Notes |
 |---|---|---|
-| `features2` | u8 | bit0 **POWER_OFF** (§14.2), bit1 **DRAWN_LYRICS** (§14.3) |
+| `features2` | u8 | bit0 **POWER_OFF** (§14.2), bit1 **DRAWN_LYRICS** (§14.3), bit2 **PICTURES** and bit3 **TWO_MODES** (§17), bit4 **COVER_MOTION** (§18) |
 | `lineArtBytes` | u16 | the size of each of the device's three line slots (§14.3); 0 = no drawn lyrics |
 | `screenWidth` | u16 | the panel in rotation 0 (portrait), pixels |
 | `screenHeight` | u16 | |
@@ -665,3 +665,60 @@ screen, or the phone's pixel song art. Pictures are ordinary shows (§11) whose 
   while a Library install or a photo send is going.
 
 Pictures and song art share the 8 show places and ~1.4 MB with Library shows.
+
+---
+
+## 18. Living covers (v1.10, backward compatible)
+
+`protocolVersion` stays **1**. The phone tells the device which parts of the cover may move and
+how (a car's wheels turn, flames lick, windows twinkle). Nothing new is drawn: the device moves the
+cover's own pixels, from a copy it keeps, while the song plays on the Album screen.
+
+| Type | Direction | Name | Payload |
+|---|---|---|---|
+| `0x15` | phone → ESP32 | **COVER_MOTION** | `trackId u32`, `artCrc u32`, `size u8`, `regionCount u8`, then the regions |
+
+A region is `rule u8`, `speed i8`, `amount u8`, `patchCount u8`, then its patches. A patch is
+`x u8`, `y u8`, `w u8`, `h u8`, `runCount u16`, `runs u8 × runCount`.
+
+* `INFO.features2` bit4 **COVER_MOTION**: the device moves covers. Only such devices get the frame.
+* `trackId` is the track, `artCrc` the CRC-32 of the artwork bytes the parts were found on (the
+  `crc32` of its `ART_BEGIN`); `0` = any cover of the track. The device ignores parts for another
+  track or cover. `size` is the cover edge the coordinates are in (normally the artwork's width);
+  the device scales them to the cover it shows. `regionCount` 0 = keep the cover still.
+* A patch is a box inside `size × size`. Its mask is runs over the box, row by row: out, in, out, …,
+  starting with "out" (a run over 255 is split with a 0-length run of the other kind). Pixels after
+  the last run are out. `runCount` 0 = the whole box moves. The runs never add up to more than
+  `w × h`.
+* `rule` and what `speed` and `amount` mean:
+
+| `rule` | Name | Movement | `speed` | `amount` |
+|---|---|---|---|---|
+| 1 | SPIN | turns round the patch's centre (wheels, records) | turns/s × 10, sign = direction | — |
+| 2 | SCROLL | slides sideways, wrapping inside the patch (road lines) | px/s, sign = direction | — |
+| 3 | FLICKER | licks upwards and shimmers, never leaving the mask (fire) | × 10 (10 = usual) | px × 10 |
+| 4 | TWINKLE | each patch dims and brightens on its own clock (lights, stars) | twinkles/s × 10 | — |
+| 5 | BLINK | flashes on and off (a beacon) | blinks/s × 10 | — |
+| 6 | RIPPLE | sideways wave, stronger lower down, bright pixels glint (water) | waves/s × 10 | px × 10 |
+| 7 | DRIFT | slow sideways drift (clouds) | turns/s × 10 | px × 10 |
+| 8 | SWAY | bends from a still bottom (trees, grass) | sways/s × 10 | px × 10 at the top |
+| 9 | PULSE | brightness swells (a glow) | swells/s × 10 | — |
+
+  A rule the device doesn't know keeps that region still. Speed 0 means the rule's usual speed.
+* SPIN, SCROLL, FLICKER, RIPPLE, DRIFT and SWAY move pixels within the mask; DRIFT and SWAY never
+  pull in pixels from outside it, so the phone leaves lettering on a cloud out of the mask. TWINKLE,
+  BLINK and PULSE only change brightness.
+* The device moves the cover only on the Album screen, while playing, at full size and when nothing
+  else needs the copy (the pause animation, the full-screen lyrics' drawn lines, eyes). It puts the
+  cover back exactly as it was before any of those, and starts again when it can.
+* The phone sends `COVER_MOTION` after the artwork is through, at the pace of other bulk frames
+  (§10 pacing). It sends it again after a reconnect or a new cover; the device keeps only the last
+  one.
+
+### 18.1 Limits
+
+| Limit | Value |
+|---|---|
+| Regions | 8 |
+| Patches (over all regions) | 160 |
+| Frame | 2048 bytes (§8): the phone leaves out patches until it fits |

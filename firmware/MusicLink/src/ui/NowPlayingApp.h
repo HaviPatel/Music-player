@@ -444,6 +444,9 @@ class NowPlayingApp {
       lc.screenWidth = static_cast<uint16_t>(ui_.width0());
       lc.screenHeight = static_cast<uint16_t>(ui_.height0());
     }
+    // v1.10 living covers: the phone may send which parts of the cover move and how; the screen
+    // moves them from the paused-cover copy, so only when there is one.
+    lc.coverMotion = ui_.coverCopyOk();
     if (lc.pictures) {  // v1.9: the phone makes pictures at exactly this size
       lc.screenWidth = static_cast<uint16_t>(ui_.width0());
       lc.screenHeight = static_cast<uint16_t>(ui_.height0());
@@ -521,13 +524,34 @@ class NowPlayingApp {
       eyesFrame();
       return;
     }
+    motionTick();
     ui_.update(link_.positionMs(), link_.durationMs());
-    if (!ui_.animating()) delay(2);
+    if (!ui_.animating() && !ui_.motionOn()) delay(2);
   }
 
  private:
   static const uint32_t kOptimisticTimeoutMs = 1500;
   static const uint32_t kMemReportMs = 5000;
+
+  // v1.10 living covers: when the screen can move this cover and the phone has sent its moving
+  // parts (or new ones), hand them over. The frame is fetched straight into the screen's copy.
+  void motionTick() {
+    const uint32_t ver = link_.coverMotionVersion();
+    if (!ui_.wantsMotion(ver)) return;
+    size_t cap = 0;
+    uint8_t* inbox = ui_.motionInbox(cap);
+    const size_t len = inbox != nullptr ? link_.coverMotion(inbox, cap) : 0;
+    const bool on = ui_.startMotion(inbox, len, ver);
+    const nptui::CoverMotion& m = ui_.motion();
+    if (on) {
+      Serial.printf("[motion] on: %d parts, %d patches, %lu pixels move (%lu redrawn a frame), %lu bytes\n",
+                    m.regions(), m.patches(), static_cast<unsigned long>(m.movingPixels()),
+                    static_cast<unsigned long>(m.boxPixels()), static_cast<unsigned long>(m.bytesUsed()));
+    } else {
+      Serial.printf("[motion] not used (%u bytes: another cover, or too big for the copy)\n",
+                    static_cast<unsigned>(len));
+    }
+  }
 
   // v1.8 memory. If the full-screen lyrics found no memory for their strip (only possible when
   // the sprites have no shared block, and the heap is in pieces), try again; if that fails, give
