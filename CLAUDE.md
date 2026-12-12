@@ -316,6 +316,8 @@ Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). U
 
 - Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
 
+**Eyes on the C3 (Dec 12):** 1.8.0 (Picture mode) dropped `app.enableEyes()` from NowPlayingC3.ino and 1.8.1 and 1.9.0 shipped without it, so Eyes vanished (Havi was angry). 1.9.1 / picture-c3 1.1.1 put it back; `firmware/test/run_tests.sh` now fails if either sketch stops calling it. Album, Lyrics and Eyes must always stay.
+
 **Living covers (Dec 12, branch `claude/living-covers`, display 1.9.0, published Dec 12 on Havi's yes):** Havi's idea: no
 generated video; the phone "traces" the cover and an AI (NVIDIA Nemotron 3.5 Super VL, free on OpenRouter,
 his own key from Settings ▸ AI Lyrics, never hardcoded or logged) says which parts move and how (wheels

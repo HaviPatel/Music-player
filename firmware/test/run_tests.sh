@@ -28,3 +28,12 @@ ASAN_OPTIONS="detect_leaks=1:abort_on_error=1" UBSAN_OPTIONS="print_stacktrace=1
 
 echo "== eyes: the generated shape data matches Eyes.h's builder"
 CXX="$CXX" bash "$ROOT/firmware/tools/eyes-preview/gen_shapes.sh" --check
+
+echo "== sketches: Music player keeps Album, Lyrics and Eyes"
+for ino in "$ROOT/firmware/MusicLink/examples/NowPlayingC3/NowPlayingC3.ino" "$ROOT/firmware/MusicLink/examples/NowPlayingTFT/NowPlayingTFT.ino"; do
+  if ! grep -qE '^[[:space:]]*app\.enableEyes\(\);' "$ino"; then
+    echo "FAIL: $(basename "$ino") doesn't call app.enableEyes(): Eyes would vanish from the display" >&2
+    exit 1
+  fi
+done
+echo "Eyes switched on in both sketches"

@@ -35,10 +35,10 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.9.0"
+#define NOWPLAYING_C3_VERSION "1.9.1"
 // The Library's "Music player + Picture" (id picture-c3) is this same sketch built with
 // LIBRARY_PICTURE_MODE: everything above plus Picture mode (PROTOCOL.md §17). It has its own version.
-#define PICTURE_C3_VERSION "1.1.0"
+#define PICTURE_C3_VERSION "1.1.1"
 #ifdef LIBRARY_PICTURE_MODE
 #define SKETCH_ID "picture-c3"
 #define SKETCH_VERSION PICTURE_C3_VERSION
@@ -139,6 +139,8 @@ void setup() {
   });
 #endif
   app.setBuildId(LIBRARY_BUILD_ID);
+  app.enableEyes();   // the "Eyes" display mode: eyes that live with the music (PROTOCOL.md §12).
+                      // Never remove: Music player always keeps Album, Lyrics and Eyes (1.8.0 to 1.9.0 lost this line).
   app.enableShows();  // animations from the phone's Library, played as the screensaver (PROTOCOL.md §11)
 #ifdef LIBRARY_PICTURE_MODE
   // v1.9 picture mode: your pictures and GIFs or pixel song art from the app, full screen
