@@ -18,8 +18,15 @@ data class LyricsQuery(val title: String, val artist: String, val album: String,
         get() = listOf(artist, title, album).joinToString("\u0001") { it.trim().lowercase() }
 }
 
-/** Lyrics as found, with the length of the LRCLIB recording they belong to (0 = unknown). */
-data class FoundLyrics(val body: LyricsBody, val recordSec: Double)
+/**
+ * Lyrics as found, with the length of the LRCLIB recording they belong to (0 = unknown) and its
+ * title (spots sped-up / slowed versions, [LyricsFit]).
+ */
+data class FoundLyrics(val body: LyricsBody, val recordSec: Double, val recordTitle: String? = null) {
+    /** [body] fitted to a song that plays for [trackSec] seconds titled [title] ([LyricsFit]). */
+    fun fittedTo(trackSec: Long, title: String?): LyricsBody =
+        LyricsFit.fit(body, recordSec, trackSec.toDouble(), listOf(title, recordTitle))
+}
 
 /** Lyrics as found (or not): empty [lines] = no lyrics for this track. [converted] = romanized by us. */
 data class LyricsBody(val synced: Boolean, val lines: List<LyricLine>, val converted: Boolean = false) {
@@ -83,26 +90,33 @@ object LrcLib {
      * [DURATION_TOLERANCE_SEC] when the duration is known), the same title first (the search
      * matches keywords, so "Love" also finds "Love Again"), then Latin script (the ESP32 fonts
      * can't draw Devanagari or Urdu), then synced, then closest duration.
+     *
+     * When nothing is that close but a result with the same [title] has lyrics (another version:
+     * a single edit, a sped-up cut, an extended mix), that one is taken instead of nothing:
+     * synced first, then the closest length. Its times are fitted later ([FoundLyrics.fittedTo]).
      */
     fun pickBest(results: List<Record>, durationSec: Long, title: String? = null): LyricsBody =
         pickBestFound(results, durationSec, title)?.body ?: LyricsBody.NONE
 
-    /** [pickBest] with the chosen recording's length, or null when nothing fits. */
+    /** [pickBest] with the chosen recording's length and title, or null when nothing fits. */
     fun pickBestFound(results: List<Record>, durationSec: Long, title: String? = null): FoundLyrics? {
         val wanted = title?.let(::titleKey)?.takeIf { it.isNotEmpty() }
-        val candidates = results
-            .map { it to it.body }
-            .filter { (_, body) -> body.found }
-            .filter { (record, _) -> durationSec <= 0 || abs(record.duration - durationSec) <= DURATION_TOLERANCE_SEC }
-        val best = candidates.minWithOrNull(
-            compareBy<Pair<Record, LyricsBody>> { (record, _) ->
-                if (wanted == null || record.trackName?.let(::titleKey) == wanted) 0 else 1
-            }
+        val withLyrics = results.map { it to it.body }.filter { (_, body) -> body.found }
+        val distance = { record: Record -> if (durationSec > 0) abs(record.duration - durationSec) else 0.0 }
+        val sameTitle = { record: Record -> wanted != null && record.trackName?.let(::titleKey) == wanted }
+        val close = withLyrics.filter { (record, _) -> durationSec <= 0 || distance(record) <= DURATION_TOLERANCE_SEC }
+        val best = close.minWithOrNull(
+            compareBy<Pair<Record, LyricsBody>> { (record, _) -> if (wanted == null || sameTitle(record)) 0 else 1 }
                 .thenBy { (_, body) -> if (body.isLatin) 0 else 1 }
                 .thenBy { (_, body) -> if (body.synced) 0 else 1 }
-                .thenBy { (record, _) -> if (durationSec > 0) abs(record.duration - durationSec) else 0.0 },
+                .thenBy { (record, _) -> distance(record) },
+        ) ?: withLyrics.filter { (record, _) -> sameTitle(record) }.minWithOrNull(
+            // another version of the same song: better than no lyrics at all
+            compareBy<Pair<Record, LyricsBody>> { (_, body) -> if (body.isLatin) 0 else 1 }
+                .thenBy { (_, body) -> if (body.synced) 0 else 1 }
+                .thenBy { (record, _) -> distance(record) },
         )
-        return best?.let { (record, body) -> FoundLyrics(body, record.duration) }
+        return best?.let { (record, body) -> FoundLyrics(body, record.duration, record.trackName) }
     }
 
     /**
@@ -117,7 +131,8 @@ object LrcLib {
         pickLatinFound(results, durationSec, title)?.body
 
     fun pickLatinFound(results: List<Record>, durationSec: Long, title: String? = null): FoundLyrics? =
-        pickBestFound(results, durationSec, title)?.takeIf { it.body.found && it.body.isLatin }
+        pickBestFound(results, durationSec, title)
+            ?.takeIf { it.body.found && it.body.isLatin && (durationSec <= 0 || abs(it.recordSec - durationSec) <= DURATION_TOLERANCE_SEC) }
 
     /** A title for comparing: lower case, without "(...)"/"[...]" parts or a " - Remastered"-style tail, letters and digits only. */
     internal fun titleKey(title: String): String =

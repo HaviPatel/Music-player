@@ -3,6 +3,7 @@ package com.havi.musiclink.ui.widget
 import com.havi.musiclink.core.model.DisplayMode
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +27,17 @@ class ModeWidgetMathTest {
         // Two buttons share the track: each slot is half of it.
         val g = ModeWidgetMath.geometry(SizeDp(180f, 84f), two.size)
         assertEquals(g.track.width / 2f, g.slot, 0.01f)
+    }
+
+    @Test
+    fun theLyricsTimingRowOnlyJoinsATwoRowWidget() {
+        // The approved 2x1 glass never gives up room for it.
+        assertFalse(ModeWidgetMath.hasTimingRow(SizeDp(180f, 84f)))
+        assertFalse(ModeWidgetMath.hasTimingRow(SizeDp(250f, 100f)))
+        assertTrue(ModeWidgetMath.hasTimingRow(SizeDp(180f, 160f)))
+        val glass = ModeWidgetMath.glassCell(SizeDp(180f, 160f), timingRow = true)
+        assertEquals(160f - ModeWidgetMath.TIMING_ROW_DP, glass.height, 0.01f)
+        assertEquals(SizeDp(180f, 84f), ModeWidgetMath.glassCell(SizeDp(180f, 84f), timingRow = false))
     }
 
     @Test

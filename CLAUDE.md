@@ -316,7 +316,7 @@ Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). U
 
 - Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
 
-**Living covers (Dec 12, branch `claude/living-covers`, display 1.9.0, not published):** Havi's idea: no
+**Living covers (Dec 12, branch `claude/living-covers`, display 1.9.0, published Dec 12 on Havi's yes):** Havi's idea: no
 generated video; the phone "traces" the cover and an AI (NVIDIA Nemotron 3.5 Super VL, free on OpenRouter,
 his own key from Settings ▸ AI Lyrics, never hardcoded or logged) says which parts move and how (wheels
 spin, fire flickers, windows twinkle). Frame 0x15 COVER_MOTION, `features2` bit4, protocol v1.10
@@ -340,6 +340,13 @@ Pacific, gaps between requests, pauses after refusals), AI answers saved for goo
 (phone guesses are not saved). AI keys are locked with Android Keystore (`settings/KeyLock`). Left out of
 Gemini's plan on purpose: particles and a tinted default glow (new pixels), artist+album cache keys (wrong
 art for singles/deluxe), box-only maps (smear lettering), a decoded cover copy on the C3, background scans.
+
+**Lyrics sync (Dec 12, app only):** lyrics timed for another version are kept and fitted (scaled for
+sped-up/slowed titles or when a shorter song would cut off the last lines), never dropped; plain lyrics
+always kept. Per-song "Lyrics Timing" nudge (±0.5 s steps) in Display and in the Mode widget when two
+rows tall, applied to line times before sending (sweep follows). Player position re-read every second
+(`PositionDrift`), PLAYBACK resent past 300 ms (was 750), playing position sent 60 ms ahead
+(`PlaybackSync.LINK_LEAD_MS`; interop expects it). Details: docs/LYRICS-SYNC.md. Not tried on the board yet.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
