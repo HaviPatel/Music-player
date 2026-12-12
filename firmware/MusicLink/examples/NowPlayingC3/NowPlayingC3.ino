@@ -35,11 +35,21 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.8.0"
+#define NOWPLAYING_C3_VERSION "1.8.1"
+// The Library's "Music player + Picture" (id picture-c3) is this same sketch built with
+// LIBRARY_PICTURE_MODE: everything above plus Picture mode (PROTOCOL.md §17). It has its own version.
+#define PICTURE_C3_VERSION "1.0.0"
+#ifdef LIBRARY_PICTURE_MODE
+#define SKETCH_ID "picture-c3"
+#define SKETCH_VERSION PICTURE_C3_VERSION
+#else
+#define SKETCH_ID "nowplaying-c3"
+#define SKETCH_VERSION NOWPLAYING_C3_VERSION
+#endif
 // The exact build, sent to the phone (its Library compares it with the list on GitHub). The
 // library builds set it (firmware/scripts/build-library.sh); a build from the IDE is "+local".
 #ifndef LIBRARY_BUILD_ID
-#define LIBRARY_BUILD_ID "nowplaying-c3@" NOWPLAYING_C3_VERSION "+local"
+#define LIBRARY_BUILD_ID SKETCH_ID "@" SKETCH_VERSION "+local"
 #endif
 
 // Defaults for options added in v1.1, so a config.h from an older version still compiles.
@@ -98,7 +108,7 @@ static bool started = false;  // app.begin() worked (Bluetooth is up)
 void setup() {
   Serial.begin(115200);
   delay(300);  // USB CDC: give the PC a moment to open the port
-  Serial.println("\n=== MusicLink NowPlayingC3 " NOWPLAYING_C3_VERSION " ===");
+  Serial.println("\n=== MusicLink NowPlayingC3 " SKETCH_VERSION " (" SKETCH_ID ") ===");
   // Newly installed? Count this start (3 without running properly -> updater). Not a restart from
   // a nearly empty battery: that says nothing about the program (it only shows "Battery low").
   if (esp_reset_reason() != ESP_RST_BROWNOUT) mlupdater::trialBegin();
@@ -130,9 +140,11 @@ void setup() {
 #endif
   app.setBuildId(LIBRARY_BUILD_ID);
   app.enableShows();  // animations from the phone's Library, played as the screensaver (PROTOCOL.md §11)
-  // v1.9 picture mode: a picture or GIF from the app, full screen (PROTOCOL.md §17). This display
-  // offers just two modes, Album and Picture (no Lyrics or Eyes).
-  app.enablePictures(true);
+#ifdef LIBRARY_PICTURE_MODE
+  // v1.9 picture mode: your pictures and GIFs or pixel song art from the app, full screen
+  // (PROTOCOL.md §17), as a fourth mode beside Album, Lyrics and Eyes.
+  app.enablePictures();
+#endif
   started = app.begin();  // UI buffers (before BLE), MusicLink, waiting screen
   Serial.printf("%dx%d, rotation %d, SPI %lu MHz%s\n", (int)display.width(), (int)display.height(),
                 app.settings().rotation, (unsigned long)(TFT_SPI_FREQ / 1000000), TFT_CS_PIN < 0 ? " (no CS, mode 3)" : "");

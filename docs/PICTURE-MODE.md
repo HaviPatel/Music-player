@@ -8,9 +8,12 @@ Wire format: `PROTOCOL.md` §17 (v1.9).
 
 ## On the display (firmware)
 
-- `NowPlayingC3.ino` calls `app.enablePictures(true)`: the C3 offers only Album and Picture
-  (INFO `features2` bit2 + bit3). Lyrics and Eyes are switched off on this build. `enablePictures()`
-  without `true` keeps all four modes (no sketch does that yet; the NodeMCU-32S sketch is unchanged).
+- Two Library programs come from the same sketch (`NowPlayingC3.ino`): **Music player**
+  (`nowplaying-c3`, no picture mode) and **Music player + Picture** (`picture-c3`, built with
+  `LIBRARY_PICTURE_MODE` from the item's `defines`), which calls `app.enablePictures()`: Album,
+  Lyrics, Eyes and Picture. Havi wants Picture as an extra he can install any time, never in place
+  of Lyrics and Eyes (display 1.8.0 did that and is marked broken). `enablePictures(true)` (only
+  Album and Picture, TWO_MODES) is still there but nothing uses it.
 - Pictures are shows (`ShowStore`) with ids starting `pic-`. The picture id lives in the `MLSP`
   extension after the show directory.
 - Picture mode plays the show full screen. Shows with the PIXELS flag are scaled up by whole steps

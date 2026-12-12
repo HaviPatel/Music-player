@@ -99,6 +99,15 @@ def check_item(item, boards):
             die(f"item {item['id']}: each 'keep' entry needs \"version\" (1.2.0) and \"commit\" (a hex SHA)")
     if (broken or keep) and kind != "program":
         die(f"item {item['id']}: 'broken' and 'keep' are for programs")
+    # "defines" (programs only): extra #defines for this item's build, so one sketch can make two
+    # Library programs (Music player, and Music player + Picture with LIBRARY_PICTURE_MODE).
+    defines = item.get("defines", {})
+    if not (isinstance(defines, dict) and all(isinstance(k, str) and re.fullmatch(r"LIBRARY_[A-Z0-9_]{1,40}", k)
+                                              and isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_]{1,40}", v)
+                                              for k, v in defines.items())):
+        die(f"item {item['id']}: 'defines' must map LIBRARY_NAMES to plain values like \"1\"")
+    if defines and kind != "program":
+        die(f"item {item['id']}: 'defines' are for programs")
 
 
 def build_item(cli, config, item, board, short, out_dir, work, root=ROOT):
@@ -123,6 +132,8 @@ def build_item(cli, config, item, board, short, out_dir, work, root=ROOT):
     with open(os.path.join(sketch, "library_board.h"), "w", encoding="utf-8") as f:
         f.write(header)
         f.write(f'\n#define LIBRARY_BUILD_ID "{build_id}"\n')
+        for key, value in item.get("defines", {}).items():
+            f.write(f"#define {key} {value}\n")
     cfg = os.path.join(sketch, "config.h")
     with open(cfg, encoding="utf-8") as f:
         original = f.read()
