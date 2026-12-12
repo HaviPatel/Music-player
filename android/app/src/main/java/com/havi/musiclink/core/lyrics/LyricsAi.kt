@@ -191,6 +191,10 @@ object LyricsAi {
         } ?: return null
         val usage = root["usage"] as? Map<*, *>
         val error = (root["error"] as? Map<*, *>)?.let { (it["message"] as? String) ?: "error ${it["code"]}" }
+            ?: (root["error"] as? String)
+            // NVIDIA's API answers errors as {"status":403,"title":"Forbidden","detail":"Authorization failed"}
+            ?: (root["detail"] as? String)?.takeIf { it.isNotBlank() }
+            ?: (root["title"] as? String)?.takeIf { root["status"] != null && it.isNotBlank() }
         val choice = (root["choices"] as? List<*>)?.firstOrNull() as? Map<*, *>
         val message = choice?.get("message") as? Map<*, *>
         if (error == null && message == null) return null

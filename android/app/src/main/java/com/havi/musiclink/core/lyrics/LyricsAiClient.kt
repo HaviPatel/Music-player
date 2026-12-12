@@ -119,9 +119,9 @@ class LyricsAiClient(
                         LyricsAi.parse(reply.content, plan, chunk, answer)
                     }
                     response.code == 401 || response.code == 403 ->
-                        return Outcome.Failed(Failure.BAD_KEY, reply?.error, Long.MAX_VALUE)
+                        return Outcome.Failed(Failure.BAD_KEY, reply?.error ?: "HTTP ${response.code}", Long.MAX_VALUE)
                     response.code == 402 ->
-                        return Outcome.Failed(Failure.NO_CREDIT, reply?.error, Long.MAX_VALUE)
+                        return Outcome.Failed(Failure.NO_CREDIT, reply?.error ?: "HTTP ${response.code}", Long.MAX_VALUE)
                     response.code == 429 -> {
                         val wait = (response.retryAfterSec ?: 0) * 1000L
                         if (attempt < 2 && wait in 1..MAX_RETRY_WAIT_MS) {

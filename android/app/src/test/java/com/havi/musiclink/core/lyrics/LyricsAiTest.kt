@@ -167,6 +167,9 @@ class LyricsAiTest {
         val err = LyricsAi.reply("""{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}""")!!
         assertEquals("Rate limit exceeded: free-models-per-day", err.error)
         assertNull(err.content)
+        // NVIDIA's own error shape.
+        assertEquals("Authorization failed", LyricsAi.reply("""{"status":403,"title":"Forbidden","detail":"Authorization failed"}""")!!.error)
+        assertEquals("Unauthorized", LyricsAi.reply("""{"status":401,"title":"Unauthorized"}""")!!.error)
         assertNull(LyricsAi.reply("<html>bad gateway</html>"))
         assertNull(LyricsAi.reply("""{"id":"x"}"""))
     }
