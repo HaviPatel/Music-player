@@ -13,6 +13,7 @@ import com.havi.musiclink.core.model.PlaybackStatus
 import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.protocol.PacketReader
 import com.havi.musiclink.core.protocol.PacketWriter
+import com.havi.musiclink.core.protocol.PlaybackSync
 import com.havi.musiclink.core.protocol.Protocol
 import com.havi.musiclink.core.protocol.hex
 import kotlinx.coroutines.CompletableDeferred
@@ -77,7 +78,9 @@ class LinkEngineTest {
     private fun track(
         title: String = "Blinding Lights",
         status: PlaybackStatus = PlaybackStatus.PLAYING,
-        positionMs: Long = 61_500,
+        // A playing position goes out PlaybackSync.LINK_LEAD_MS ahead: start that much earlier so
+        // the PLAYBACK on the wire is the golden one at 61 500 ms.
+        positionMs: Long = if (status == PlaybackStatus.PLAYING) 61_500 - PlaybackSync.LINK_LEAD_MS else 61_500,
     ) = NowPlaying(
         packageName = "com.apple.android.music",
         appLabel = "Apple Music",
