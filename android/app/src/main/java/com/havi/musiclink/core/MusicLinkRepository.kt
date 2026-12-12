@@ -169,6 +169,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val logs: StateFlow<List<LogEntry>> = log.entries
     override val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
     override val lyrics: StateFlow<LyricsStatus> = lyricsService.status
+    override val lyricsNudge: StateFlow<Int?> = lyricsService.nudge
+    override fun nudgeLyrics(deltaMs: Int) = lyricsService.nudgeLyrics(deltaMs)
+    override fun resetLyricsNudge() = lyricsService.resetLyricsNudge()
     override val library: StateFlow<LibraryState> = libraryManager.state
     override val install: StateFlow<InstallState> = libraryManager.install
     override val displayPrograms: StateFlow<Map<String, DisplayProgram>> = libraryManager.seen

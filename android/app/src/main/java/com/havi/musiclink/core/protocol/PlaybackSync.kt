@@ -33,8 +33,24 @@ data class PlaybackWire(
 
 /** When does a PLAYBACK update need to go out (besides the 5 s heartbeat)? */
 object PlaybackSync {
-    /** Position disagreement that counts as a seek rather than clock jitter. */
-    const val DRIFT_TOLERANCE_MS = 750L
+    /**
+     * Position disagreement worth a fresh PLAYBACK. Small enough that lyrics never run a third of
+     * a second off the music, big enough that clock jitter doesn't send one every second. Was
+     * 750 ms before lyrics sync work (docs/LYRICS-SYNC.md).
+     */
+    const val DRIFT_TOLERANCE_MS = 300L
+
+    /**
+     * How long a PLAYBACK frame takes to reach the display and be read: queue, a Bluetooth
+     * connection interval or two, and the display's loop. A playing position goes out this far
+     * ahead so the display's lyrics line up with what the phone plays now. Not the delay of
+     * Bluetooth headphones: that one differs per pair, so the per-song lyrics nudge covers it.
+     */
+    const val LINK_LEAD_MS = 60L
+
+    /** The position to send: [positionMs] plus [LINK_LEAD_MS] while [playing]. */
+    fun sendPosition(positionMs: Long, playing: Boolean): Long =
+        if (playing) positionMs + LINK_LEAD_MS else positionMs
 
     /**
      * True when the device's picture ([sent] at [sentAtMs]) differs from [current] (sampled at

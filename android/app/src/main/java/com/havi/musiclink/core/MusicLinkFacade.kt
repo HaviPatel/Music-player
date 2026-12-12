@@ -51,6 +51,18 @@ interface MusicLinkFacade {
     /** Lyrics lookup for the current track. */
     val lyrics: StateFlow<LyricsStatus>
 
+    /**
+     * The current song's lyrics timing nudge in ms (positive = later, saved per song), or null
+     * while it has no synced lyrics to nudge.
+     */
+    val lyricsNudge: StateFlow<Int?>
+
+    /** Moves the current song's lyrics [deltaMs] later (negative: earlier); remembered for that song. */
+    fun nudgeLyrics(deltaMs: Int)
+
+    /** The current song's lyrics back to their own timing. */
+    fun resetLyricsNudge()
+
     /** The Library: programs published on GitHub that can be installed on the display. */
     val library: StateFlow<LibraryState>
 

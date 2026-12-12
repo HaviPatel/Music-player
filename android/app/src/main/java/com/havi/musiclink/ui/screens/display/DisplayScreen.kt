@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.havi.musiclink.R
+import com.havi.musiclink.core.lyrics.LyricsNudge
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
@@ -49,6 +50,7 @@ import com.havi.musiclink.ui.components.LargeTitleScaffold
 import com.havi.musiclink.ui.components.SeparatorInset
 import com.havi.musiclink.ui.components.SwitchRow
 import com.havi.musiclink.ui.components.SymbolIcon
+import com.havi.musiclink.ui.components.TintedCapsuleButton
 import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.theme.AppleShapes
 import com.havi.musiclink.ui.theme.AppleTheme
@@ -80,6 +82,7 @@ fun DisplayScreen(
     val memory by musicLink.displayMemory.collectAsStateWithLifecycle()
     val pictures by musicLink.pictures.collectAsStateWithLifecycle()
     val shows by musicLink.deviceShows.collectAsStateWithLifecycle()
+    val lyricsNudge by musicLink.lyricsNudge.collectAsStateWithLifecycle()
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) musicLink.addPicture(uri)
     }
@@ -180,6 +183,29 @@ fun DisplayScreen(
                         enabled = enabled,
                         reselect = true,
                     )
+                }
+            }
+        }
+        // The current song's lyrics timing, while it has synced lyrics and the display shows lyrics.
+        val nudge = lyricsNudge
+        if (nudge != null && shown.mode == DisplayMode.LYRICS && settings.sendLyrics) {
+            item(key = "lyricsTiming") {
+                GroupedSection(
+                    header = stringResource(R.string.display_lyrics_timing_header),
+                    footer = stringResource(R.string.display_lyrics_timing_footer),
+                ) {
+                    LyricsTimingRow(
+                        nudgeMs = nudge,
+                        enabled = enabled,
+                        onNudge = { delta -> musicLink.nudgeLyrics(delta) },
+                    )
+                    if (nudge != 0) {
+                        ActionRow(
+                            title = stringResource(R.string.display_lyrics_timing_reset),
+                            enabled = enabled,
+                            onClick = { musicLink.resetLyricsNudge() },
+                        )
+                    }
                 }
             }
         }
@@ -378,6 +404,40 @@ fun DisplayScreen(
             },
         ),
     )
+}
+
+/**
+ * "Earlier  [−0.5 s]  Later": moves this song's lyrics by half a second a tap (saved per song).
+ * Positive = the lyrics show later (they were ahead of the voice).
+ */
+@Composable
+private fun LyricsTimingRow(nudgeMs: Int, enabled: Boolean, onNudge: (Int) -> Unit) {
+    val colors = AppleTheme.colors
+    Row(
+        Modifier
+            .layoutId(SeparatorInset(16.dp))
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TintedCapsuleButton(
+            text = stringResource(R.string.display_lyrics_timing_earlier),
+            onClick = { onNudge(-LyricsNudge.STEP_MS) },
+            enabled = enabled && nudgeMs > -LyricsNudge.MAX_MS,
+        )
+        AppleText(
+            text = LyricsNudge.label(nudgeMs),
+            color = if (nudgeMs == 0) colors.secondaryLabel else colors.label,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        TintedCapsuleButton(
+            text = stringResource(R.string.display_lyrics_timing_later),
+            onClick = { onNudge(LyricsNudge.STEP_MS) },
+            enabled = enabled && nudgeMs < LyricsNudge.MAX_MS,
+        )
+    }
 }
 
 /**

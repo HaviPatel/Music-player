@@ -22,7 +22,15 @@ class PlaybackAndArtMathTest {
         // 3 s later the player is at 13 s: exactly what the device extrapolates.
         assertFalse(PlaybackSync.needsUpdate(playing, 1_000, playing.copy(positionMs = 13_000), 4_000))
         // Small jitter is tolerated.
-        assertFalse(PlaybackSync.needsUpdate(playing, 1_000, playing.copy(positionMs = 13_500), 4_000))
+        assertFalse(PlaybackSync.needsUpdate(playing, 1_000, playing.copy(positionMs = 13_250), 4_000))
+        // Half a second off is enough to throw lyrics off the music: resend.
+        assertTrue(PlaybackSync.needsUpdate(playing, 1_000, playing.copy(positionMs = 13_500), 4_000))
+    }
+
+    @Test
+    fun playingPositionGoesOutALittleAhead() {
+        assertEquals(10_000 + PlaybackSync.LINK_LEAD_MS, PlaybackSync.sendPosition(10_000, playing = true))
+        assertEquals(10_000, PlaybackSync.sendPosition(10_000, playing = false))
     }
 
     @Test

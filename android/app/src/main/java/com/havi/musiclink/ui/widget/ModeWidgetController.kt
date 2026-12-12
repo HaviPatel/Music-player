@@ -14,6 +14,7 @@ import android.util.Log
 import android.widget.RemoteViews
 import com.havi.musiclink.R
 import com.havi.musiclink.core.MusicLinkFacade
+import com.havi.musiclink.core.lyrics.LyricsNudge
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.DisplayMode
 import com.havi.musiclink.core.model.DisplaySettings
@@ -71,12 +72,13 @@ internal class ModeWidgetController private constructor(
 
     private val afterRender = ConcurrentLinkedQueue<() -> Unit>()
 
-    private data class Shown(val mode: DisplayMode, val content: ModeContent)
+    /** [nudge]: the current song's lyrics timing in ms, null when it has no timed lyrics. */
+    private data class Shown(val mode: DisplayMode, val content: ModeContent, val nudge: Int? = null)
 
     private fun start() {
         scope.launch {
-            combine(musicLink.display, musicLink.connection, revision) { display, connection, rev ->
-                shownFor(display, connection) to rev
+            combine(musicLink.display, musicLink.connection, musicLink.lyricsNudge, revision) { display, connection, nudge, rev ->
+                shownFor(display, connection).copy(nudge = nudge) to rev
             }
                 .distinctUntilChanged()
                 .collectLatest { (shown, _) -> show(shown) }
@@ -148,8 +150,10 @@ internal class ModeWidgetController private constructor(
         val light = wallpaper.isLight()
         for (id in ids) {
             try {
-                val size = ModeWidgetMath.bitmapSizeDp(cellSize(manager.getAppWidgetOptions(id)))
-                val views = RemoteViews(app.packageName, layoutFor(content))
+                val cell = cellSize(manager.getAppWidgetOptions(id))
+                val timing = timingRowFor(content, cell)
+                val size = ModeWidgetMath.bitmapSizeDp(ModeWidgetMath.glassCell(cell, timing))
+                val views = RemoteViews(app.packageName, layoutFor(content, timing))
                 views.setImageViewBitmap(R.id.mode_content, renderer.content(size, light, content, frame, FRAME_SCALE))
                 manager.partiallyUpdateAppWidget(id, views)
             } catch (e: Exception) {
@@ -186,8 +190,11 @@ internal class ModeWidgetController private constructor(
     }
 
     private fun build(options: Bundle?, shown: Shown, light: Boolean): RemoteViews {
-        val size = ModeWidgetMath.bitmapSizeDp(cellSize(options))
-        val views = RemoteViews(app.packageName, layoutFor(shown.content))
+        val cell = cellSize(options)
+        val timing = timingRowFor(shown.content, cell)
+        val size = ModeWidgetMath.bitmapSizeDp(ModeWidgetMath.glassCell(cell, timing))
+        val views = RemoteViews(app.packageName, layoutFor(shown.content, timing))
+        if (timing) bindTiming(views, shown, light)
         views.setImageViewBitmap(R.id.mode_panel, renderer.panel(size, light))
         views.setImageViewBitmap(R.id.mode_content, renderer.content(size, light, shown.content, lens))
         for (mode in shown.content.order) {
@@ -208,8 +215,44 @@ internal class ModeWidgetController private constructor(
         return views
     }
 
-    private fun layoutFor(content: ModeContent): Int =
-        if (content.order.size == 2) R.layout.widget_mode_two else R.layout.widget_mode
+    private fun layoutFor(content: ModeContent, timing: Boolean = false): Int = when {
+        content.order.size == 2 -> R.layout.widget_mode_two
+        timing -> R.layout.widget_mode_timing
+        else -> R.layout.widget_mode
+    }
+
+    /** Stretched to two rows on a display with lyrics: the timing row goes under the glass. */
+    private fun timingRowFor(content: ModeContent, cell: SizeDp): Boolean =
+        content.order.size == ModeWidgetMath.SLOTS && ModeWidgetMath.hasTimingRow(cell)
+
+    /** The timing row: Earlier / "Lyrics +0.5 s" / Later; dimmed (taps open the app) without timed lyrics. */
+    private fun bindTiming(views: RemoteViews, shown: Shown, light: Boolean) {
+        val nudge = shown.nudge
+        val usable = shown.content.connected && nudge != null
+        val ink = if (light) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
+        val dim = (ink and 0x00FFFFFF) or 0x66000000
+        val red = 0xFFFA2D48.toInt() // the widget's active-mode red
+        views.setInt(R.id.timing_row, "setBackgroundResource", if (light) R.drawable.widget_timing_bg_light else R.drawable.widget_timing_bg)
+        views.setTextViewText(
+            R.id.timing_value,
+            if (nudge == null) app.getString(R.string.widget_timing_none) else app.getString(R.string.widget_timing_value, LyricsNudge.label(nudge)),
+        )
+        views.setTextColor(R.id.timing_value, if (nudge == null) dim else if (nudge != 0) red else ink)
+        views.setTextColor(R.id.timing_earlier, if (usable) ink else dim)
+        views.setTextColor(R.id.timing_later, if (usable) ink else dim)
+        views.setOnClickPendingIntent(R.id.timing_earlier, if (usable) nudgeIntent(ACTION_LYRICS_EARLIER) else openApp())
+        views.setOnClickPendingIntent(R.id.timing_later, if (usable) nudgeIntent(ACTION_LYRICS_LATER) else openApp())
+        views.setContentDescription(R.id.timing_earlier, app.getString(R.string.widget_timing_cd_earlier))
+        views.setContentDescription(R.id.timing_later, app.getString(R.string.widget_timing_cd_later))
+    }
+
+    private fun nudgeIntent(action: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            app,
+            if (action == ACTION_LYRICS_EARLIER) REQUEST_EARLIER else REQUEST_LATER,
+            Intent(app, WidgetActionReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     private fun cellSize(options: Bundle?): SizeDp {
         val portrait = app.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
@@ -290,12 +333,16 @@ internal class ModeWidgetController private constructor(
         private const val DONE_TIMEOUT_MS = 8_000L
 
         private const val REQUEST_OPEN_APP = 30
-        private const val REQUEST_MODE = 31
+        private const val REQUEST_MODE = 31 // (31 + the mode's wire value: 31..34)
+        private const val REQUEST_EARLIER = 40
+        private const val REQUEST_LATER = 41
 
         const val ACTION_LYRICS = "com.havi.musiclink.widget.MODE_LYRICS"
         const val ACTION_EYES = "com.havi.musiclink.widget.MODE_EYES"
         const val ACTION_ALBUM = "com.havi.musiclink.widget.MODE_ALBUM"
         const val ACTION_PICTURE = "com.havi.musiclink.widget.MODE_PICTURE"
+        const val ACTION_LYRICS_EARLIER = "com.havi.musiclink.widget.LYRICS_EARLIER"
+        const val ACTION_LYRICS_LATER = "com.havi.musiclink.widget.LYRICS_LATER"
 
         @Volatile
         private var instance: ModeWidgetController? = null
@@ -312,6 +359,10 @@ internal class ModeWidgetController private constructor(
 
         /** From [WidgetActionReceiver]: true if [action] was one of this widget's. */
         fun onAction(action: String?, musicLink: MusicLinkFacade): Boolean {
+            if (action == ACTION_LYRICS_EARLIER || action == ACTION_LYRICS_LATER) {
+                musicLink.nudgeLyrics(if (action == ACTION_LYRICS_LATER) LyricsNudge.STEP_MS else -LyricsNudge.STEP_MS)
+                return true
+            }
             val mode = when (action) {
                 ACTION_LYRICS -> DisplayMode.LYRICS
                 ACTION_EYES -> DisplayMode.EYES

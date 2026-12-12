@@ -59,6 +59,7 @@ internal class MediaSessionMonitor(
     private val listenerComponent = ComponentName(context, MediaListenerService::class.java)
     private val loader = ArtworkLoader(context, log)
     private val labels = HashMap<String, String>()
+    private val positionCheck = Runnable { checkPosition() }
 
     private var listening = false
     private val tracked = LinkedHashMap<MediaSession.Token, Tracked>()
@@ -268,6 +269,7 @@ internal class MediaSessionMonitor(
     }
 
     private fun rebuild() {
+        handler.removeCallbacks(positionCheck)
         val session = selected
         val metadata = session?.metadata
         if (session == null || metadata == null) {
@@ -327,6 +329,38 @@ internal class MediaSessionMonitor(
             playbackSpeed = speed,
             actions = mapActions(state?.actions ?: 0L),
         )
+        if (listening && status == PlaybackStatus.PLAYING) handler.postDelayed(positionCheck, PositionDrift.CHECK_MS)
+    }
+
+    /**
+     * While a song plays, re-reads the player's position once a second: some players only report
+     * it on play, pause and seek, then drift. A read that disagrees with the published one by
+     * [PositionDrift.RESYNC_MS] or more replaces it, so the display's lyrics stay on the music.
+     */
+    private fun checkPosition() {
+        val session = selected ?: return
+        val cached = session.playbackState
+        val fresh = session.controller.playbackState
+        if (cached != null && fresh != null && fresh.state == cached.state) {
+            val now = SystemClock.elapsedRealtime()
+            val cachedAt = cached.lastPositionUpdateTime.takeIf { it > 0 } ?: session.sampledAt
+            val drift = PositionDrift.needsResync(
+                cachedPositionMs = cached.position.coerceAtLeast(0),
+                cachedUpdatedAt = cachedAt,
+                cachedSpeed = cached.playbackSpeed.takeIf { it > 0f } ?: 1f,
+                freshPositionMs = fresh.position.coerceAtLeast(0),
+                freshUpdatedAt = fresh.lastPositionUpdateTime,
+                freshSpeed = fresh.playbackSpeed.takeIf { it > 0f } ?: 1f,
+                now = now,
+            )
+            if (!drift) {
+                handler.postDelayed(positionCheck, PositionDrift.CHECK_MS)
+                return
+            }
+        }
+        // Drifted, or the state changed without a callback: take the fresh read.
+        session.playbackState = fresh
+        if (fresh?.state != cached?.state) select() else rebuild()
     }
 
     /** Artwork chain: metadata bitmaps → artwork URIs (async) → the player's notification large icon. */
@@ -401,6 +435,7 @@ internal class MediaSessionMonitor(
     }
 
     private fun clear() {
+        handler.removeCallbacks(positionCheck)
         for (session in tracked.values) session.controller.unregisterCallback(session)
         tracked.clear()
         order = emptyList()

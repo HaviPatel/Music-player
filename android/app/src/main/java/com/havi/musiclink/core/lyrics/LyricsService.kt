@@ -39,6 +39,10 @@ import java.security.MessageDigest
  *
  * While a song plays, the next one in the player's queue ([upNext]) is looked up and improved
  * ahead of time, so when it starts its finished lyrics go out once, from the first second.
+ *
+ * Lyrics timed for another version of the song are kept and fitted to the one playing
+ * ([LyricsFit]); [nudgeLyrics] moves the current song's lyrics earlier or later and remembers it
+ * for that song ([nudge], docs/LYRICS-SYNC.md).
  */
 internal class LyricsService(
     context: Context,
@@ -53,8 +57,14 @@ internal class LyricsService(
 ) {
     private data class Request(val trackId: Long, val query: LyricsQuery)
 
-    /** Lyrics of an upcoming song, found (and maybe improved) before it plays. */
-    private class Ahead(val recordSec: Double, val raw: LyricsBody, val prepared: LyricsBody) {
+    /**
+     * Lyrics of an upcoming song, found (and maybe improved) before it plays. Kept as LRCLIB timed
+     * them: they're fitted to the song's length when it starts ([fitAhead]).
+     */
+    private class Ahead(val found: FoundLyrics, val prepared: LyricsBody) {
+        val recordSec: Double get() = found.recordSec
+        val raw: LyricsBody get() = found.body
+
         @Volatile
         var improved: LyricsBody? = null
     }
@@ -69,13 +79,28 @@ internal class LyricsService(
     private val _status = MutableStateFlow(LyricsStatus.UNKNOWN)
     val status: StateFlow<LyricsStatus> = _status.asStateFlow()
 
+    private val _nudge = MutableStateFlow<Int?>(null)
+
+    /**
+     * The current song's lyrics nudge in ms (positive = later), or null while it has no synced
+     * lyrics to nudge.
+     */
+    val nudge: StateFlow<Int?> = _nudge.asStateFlow()
+
+    /** The lyrics last published, before the nudge: what a nudge re-publishes. */
+    @Volatile
+    private var shown: Pair<Request, LyricsBody>? = null
+    private var nudgeJob: Job? = null
+    private val nudges = context.applicationContext.getSharedPreferences(NUDGE_PREFS, Context.MODE_PRIVATE)
+
     private val memory = object : LinkedHashMap<String, LyricsBody>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsBody>?): Boolean = size > MEMORY_ENTRIES
     }
     // "lyrics2": entries are stored after romanization / the glyph guard (v1 stored raw text).
     // lyrics3 (v1.5): better Hindi / Urdu romanization and each line's feeling, so older copies
-    // (lyrics2) are fetched again rather than read
-    private val diskDir = File(context.applicationContext.filesDir, "lyrics3")
+    // (lyrics2) are fetched again rather than read.
+    // lyrics4: lyrics of another version are kept and fitted (lyrics3 said "none" for those songs)
+    private val diskDir = File(context.applicationContext.filesDir, "lyrics4")
 
     // (declared before init: its collector can start right away on Main.immediate)
     /** The song being looked up (AI answers for any other are saved but not published). */
@@ -95,7 +120,9 @@ internal class LyricsService(
     private var aheadJobKey: String? = null
 
     init {
-        scope.launch(Dispatchers.IO) { File(context.applicationContext.filesDir, "lyrics2").deleteRecursively() } // (the old cache)
+        scope.launch(Dispatchers.IO) {
+            for (old in listOf("lyrics2", "lyrics3")) File(context.applicationContext.filesDir, old).deleteRecursively() // (old caches)
+        }
         val requests = nowPlaying.map { np ->
             np?.let {
                 Request(
@@ -159,7 +186,7 @@ internal class LyricsService(
         val entry = existing ?: run {
             val found = fetchFound(query)?.takeIf { it.body.found } ?: return
             if (!wanted()) return
-            Ahead(found.recordSec, found.body, Romanizer.prepare(found.body, transliteration)).also {
+            Ahead(found, Romanizer.prepare(found.body, transliteration)).also {
                 synchronized(ahead) { ahead[key] = it }
                 log.i(TAG, "Lyrics ready ahead for “${query.title}” (${found.body.lines.size} lines)")
             }
@@ -184,6 +211,10 @@ internal class LyricsService(
         return entry.takeIf { LrcLib.sameRecording(it.recordSec, request.query.durationSec) }
     }
 
+    /** [body] (from [entry]) fitted to [request]'s song length ([LyricsFit]). */
+    private fun fitAhead(entry: Ahead, request: Request, body: LyricsBody): LyricsBody =
+        LyricsFit.fit(body, entry.recordSec, request.query.durationSec.toDouble(), listOf(request.query.title, entry.found.recordTitle))
+
     private suspend fun lookUp(request: Request, withAi: Boolean) {
         val key = request.query.key
         if (withAi && ai != null) {
@@ -193,15 +224,16 @@ internal class LyricsService(
             }
         }
         aheadFor(request)?.let { entry ->
-            val improved = entry.improved?.takeIf { withAi }
+            val improved = entry.improved?.takeIf { withAi }?.let { fitAhead(entry, request, it) }
+            val prepared = fitAhead(entry, request, entry.prepared)
             withContext(Dispatchers.IO) {
                 if (improved != null) ai?.adopt(key, improved)
-                if (entry.prepared.found) writeDisk(key, entry.prepared)
+                if (prepared.found) writeDisk(key, prepared)
             }
-            if (entry.prepared.found) synchronized(memory) { memory[key] = entry.prepared }
+            if (prepared.found) synchronized(memory) { memory[key] = prepared }
             log.i(TAG, "Lyrics for “${request.query.title}”: fetched ahead${if (improved != null) ", AI improved" else ""}")
-            publish(request, improved ?: entry.prepared)
-            if (withAi && improved == null) startAi(request, entry.raw, entry.prepared)
+            publish(request, improved ?: prepared)
+            if (withAi && improved == null) startAi(request, fitAhead(entry, request, entry.raw), prepared)
             return
         }
         synchronized(memory) { memory[key] }?.let {
@@ -251,14 +283,18 @@ internal class LyricsService(
                 apiKey = aiKey.value,
                 free = settings.value.aiFree,
                 // (fetched ahead and answered while this song waited: no second request)
-                reuse = { aheadFor(request)?.improved },
+                reuse = { aheadFor(request)?.let { entry -> entry.improved?.let { fitAhead(entry, request, it) } } },
             ) { currentRequest == request } ?: return@launch
             if (currentRequest == request && improved.found) publish(request, improved)
         }
     }
 
     private fun publish(request: Request?, body: LyricsBody) {
-        _current.value = request?.let { TrackLyrics(it.trackId, body.synced, body.lines) }
+        shown = request?.let { it to body }
+        val nudgeMs = if (request != null && body.found && body.synced) nudgeFor(request.query) else null
+        nudgeJob?.cancel()
+        _nudge.value = nudgeMs
+        _current.value = request?.let { TrackLyrics(it.trackId, body.synced, LyricsNudge.shift(body.lines, nudgeMs ?: 0)) }
         _status.value = when {
             !body.found -> LyricsStatus.NONE
             body.converted -> LyricsStatus.CONVERTED
@@ -268,8 +304,71 @@ internal class LyricsService(
     }
 
     private fun setState(lyrics: TrackLyrics?, status: LyricsStatus) {
+        shown = null
+        nudgeJob?.cancel()
+        _nudge.value = null
         _current.value = lyrics
         _status.value = status
+    }
+
+    // ---- the per-song nudge ------------------------------------------------------------------
+
+    /**
+     * Moves the current song's synced lyrics [deltaMs] later (negative: earlier) and remembers it
+     * for this song. The screen shows the new value at once; the display gets the moved lyrics
+     * once the taps stop for a moment (one resend, not one per tap).
+     */
+    fun nudgeLyrics(deltaMs: Int) {
+        val (request, body) = shown ?: return
+        if (!body.found || !body.synced) return
+        setNudge(request, body, LyricsNudge.clamp((_nudge.value ?: 0) + deltaMs))
+    }
+
+    /** Back to the lyrics' own timing for the current song. */
+    fun resetLyricsNudge() {
+        val (request, body) = shown ?: return
+        if (!body.found || !body.synced) return
+        setNudge(request, body, 0)
+    }
+
+    private fun setNudge(request: Request, body: LyricsBody, ms: Int) {
+        if (_nudge.value == ms) return
+        _nudge.value = ms
+        saveNudge(request.query, ms)
+        log.i(TAG, "Lyrics of “${request.query.title}” moved ${LyricsNudge.label(ms)}")
+        nudgeJob?.cancel()
+        nudgeJob = scope.launch {
+            delay(NUDGE_SEND_DELAY_MS)
+            if (shown?.first == request) {
+                _current.value = TrackLyrics(request.trackId, body.synced, LyricsNudge.shift(body.lines, ms))
+            }
+        }
+    }
+
+    private fun nudgeKey(query: LyricsQuery): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest(query.key.toByteArray(Charsets.UTF_8))
+        return digest.take(10).joinToString("") { "%02x".format(it) }
+    }
+
+    /** Saved as "ms:lastUsed" per song (its length included: another version has its own). */
+    private fun nudgeFor(query: LyricsQuery): Int =
+        nudges.getString(nudgeKey(query), null)?.substringBefore(':')?.toIntOrNull()?.let(LyricsNudge::clamp) ?: 0
+
+    private fun saveNudge(query: LyricsQuery, ms: Int) {
+        val editor = nudges.edit()
+        if (ms == 0) {
+            editor.remove(nudgeKey(query))
+        } else {
+            editor.putString(nudgeKey(query), "$ms:${System.currentTimeMillis()}")
+            val all = nudges.all
+            if (all.size >= NUDGE_ENTRIES) {
+                // keep the songs nudged most recently
+                all.entries.sortedBy { (it.value as? String)?.substringAfter(':')?.toLongOrNull() ?: 0L }
+                    .take(all.size - NUDGE_ENTRIES + 1)
+                    .forEach { editor.remove(it.key) }
+            }
+        }
+        editor.apply()
     }
 
     // ---- LRCLIB -----------------------------------------------------------------------------
@@ -285,20 +384,25 @@ internal class LyricsService(
      * failed. An exact match in another script (Hindi/Urdu) is kept only if search has no
      * Latin-script version of the same recording.
      */
-    private fun fetch(query: LyricsQuery): LyricsBody? = fetchFound(query)?.body
+    private fun fetch(query: LyricsQuery): LyricsBody? = fetchFound(query)?.fittedTo(query.durationSec, query.title)
 
-    /** [fetch] with the length of the LRCLIB recording the lyrics came from. */
+    /**
+     * [fetch] as LRCLIB timed it, with the length and title of the recording the lyrics came
+     * from (not yet fitted to the song: [FoundLyrics.fittedTo]).
+     */
     private fun fetchFound(query: LyricsQuery): FoundLyrics? {
         var exact: FoundLyrics? = null
         LrcLib.getUrl(query)?.let { url ->
             when (val response = get(url)) {
                 is Http.Ok -> {
                     val record = parseOrNull { LrcLib.parseRecord(response.body) }
-                    if (record != null && record.instrumental) return FoundLyrics(LyricsBody.NONE, record.duration)
+                    if (record != null && record.instrumental) return FoundLyrics(LyricsBody.NONE, record.duration, record.trackName)
                     val body = record?.body
                     if (record != null && body != null && body.found) {
-                        if (body.isLatin) return FoundLyrics(body, record.duration)
-                        exact = FoundLyrics(body, record.duration)
+                        val found = FoundLyrics(body, record.duration, record.trackName)
+                        // (the same recording, synced and drawable: nothing better to look for)
+                        if (body.isLatin && body.synced) return found
+                        exact = found
                     }
                 }
                 Http.NotFound -> Unit
@@ -309,10 +413,11 @@ internal class LyricsService(
         return when (val response = get(LrcLib.searchUrl(query))) {
             is Http.Ok -> parseOrNull {
                 val results = LrcLib.parseSearch(response.body)
-                if (found != null) {
-                    LrcLib.pickLatinFound(results, query.durationSec, query.title) ?: found
-                } else {
-                    LrcLib.pickBestFound(results, query.durationSec, query.title) ?: FoundLyrics(LyricsBody.NONE, 0.0)
+                when {
+                    found == null -> LrcLib.pickBestFound(results, query.durationSec, query.title) ?: FoundLyrics(LyricsBody.NONE, 0.0)
+                    !found.body.isLatin -> LrcLib.pickLatinFound(results, query.durationSec, query.title) ?: found
+                    // the exact match has no times: a synced copy of the same recording beats it
+                    else -> LrcLib.pickLatinFound(results, query.durationSec, query.title)?.takeIf { it.body.synced } ?: found
                 }
             } ?: found
             Http.NotFound -> found ?: FoundLyrics(LyricsBody.NONE, 0.0)
@@ -413,5 +518,11 @@ internal class LyricsService(
 
         /** "No lyrics" is re-checked after a few days (LRCLIB grows). */
         const val NONE_TTL_MS = 3L * 24 * 60 * 60 * 1000
+
+        const val NUDGE_PREFS = "lyrics_nudge"
+        const val NUDGE_ENTRIES = 500
+
+        /** Taps on the nudge are gathered this long before the moved lyrics go to the display. */
+        const val NUDGE_SEND_DELAY_MS = 700L
     }
 }

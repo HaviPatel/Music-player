@@ -998,7 +998,8 @@ internal class LinkEngine(
                 PlaybackStatus.PAUSED -> PlayState.PAUSED
                 PlaybackStatus.BUFFERING -> PlayState.BUFFERING
             },
-            positionMs = np.livePositionMs(now),
+            // A little ahead while playing, for the trip to the display (PlaybackSync.LINK_LEAD_MS).
+            positionMs = PlaybackSync.sendPosition(np.livePositionMs(now), np.status == PlaybackStatus.PLAYING),
             rate = PlaybackWire.rateFor(np.isPlaying, np.playbackSpeed),
             actions = ActionBits.of(
                 play = np.actions.play,

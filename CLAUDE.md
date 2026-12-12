@@ -316,6 +316,13 @@ Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). U
 
 - Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
 
+**Lyrics sync (Dec 12, app only):** lyrics timed for another version are kept and fitted (scaled for
+sped-up/slowed titles or when a shorter song would cut off the last lines), never dropped; plain lyrics
+always kept. Per-song "Lyrics Timing" nudge (±0.5 s steps) in Display and in the Mode widget when two
+rows tall, applied to line times before sending (sweep follows). Player position re-read every second
+(`PositionDrift`), PLAYBACK resent past 300 ms (was 750), playing position sent 60 ms ahead
+(`PlaybackSync.LINK_LEAD_MS`; interop expects it). Details: docs/LYRICS-SYNC.md. Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user

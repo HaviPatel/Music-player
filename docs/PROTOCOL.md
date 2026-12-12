@@ -125,6 +125,9 @@ row-major, 2 bytes per pixel, **little-endian** `uint16` (`RRRRRGGG GGGBBBBB`).
 **Position extrapolation:** the ESP32 computes the live position as
 `positionMs + (now − receivedAt) × rate / 1000` while `state == PLAYING`,
 clamped to `[0, durationMs]` when `durationMs > 0`.
+While playing, the phone sends `positionMs` about 60 ms ahead of its player (`PlaybackSync.LINK_LEAD_MS`),
+for the trip over Bluetooth, and resends PLAYBACK when the device's picture is more than 300 ms off.
+Nothing changes on the device. See docs/LYRICS-SYNC.md.
 
 ### 3.2 ESP32 → Phone (notified on TX)
 

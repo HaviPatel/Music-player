@@ -28,7 +28,9 @@ class LyricsAheadTest {
         val found = LrcLib.pickBestFound(results, 0, "Song")!!
         assertEquals(180.0, found.recordSec, 0.0) // unknown length: synced first
         assertEquals(240.0, LrcLib.pickBestFound(results, 241, "Song")!!.recordSec, 0.0)
-        assertNull(LrcLib.pickBestFound(results, 400, "Song"))
+        // nothing close: another version of the same song beats no lyrics (synced first)
+        assertEquals(180.0, LrcLib.pickBestFound(results, 400, "Song")!!.recordSec, 0.0)
+        assertNull(LrcLib.pickBestFound(results, 400, "Other Song"))
         assertNull(LrcLib.pickBestFound(emptyList(), 0))
     }
 

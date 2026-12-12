@@ -96,6 +96,22 @@ internal object ModeWidgetMath {
         return SizeDp(width, height)
     }
 
+    /** The lyrics timing row under the glass (widget_mode_timing.xml: 40 dp + 4 dp gap). */
+    const val TIMING_ROW_DP = 44f
+
+    /**
+     * True when a widget of [cell] has room under the glass for the lyrics timing row: stretched
+     * to two rows. The approved 2x1 glass stays exactly as it was.
+     */
+    fun hasTimingRow(cell: SizeDp): Boolean = cell.height - TIMING_ROW_DP >= MIN_GLASS_WITH_TIMING_DP
+
+    /** The glass keeps at least this much height when the timing row joins it (one row is ~70-100 dp). */
+    const val MIN_GLASS_WITH_TIMING_DP = 68f
+
+    /** The glass's room when the timing row takes the bottom [TIMING_ROW_DP]. */
+    fun glassCell(cell: SizeDp, timingRow: Boolean): SizeDp =
+        if (timingRow) SizeDp(cell.width, cell.height - TIMING_ROW_DP) else cell
+
     fun geometry(size: SizeDp, slots: Int = SLOTS): ModeGeometry {
         val panel = BoxDp(EDGE_SIDE_DP, EDGE_TOP_DP, size.width - EDGE_SIDE_DP, size.height - EDGE_BOTTOM_DP)
         // A short widget squeezes the padding a little rather than the icons.

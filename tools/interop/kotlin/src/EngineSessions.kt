@@ -21,6 +21,7 @@ import com.havi.musiclink.core.protocol.DeviceMessage
 import com.havi.musiclink.core.protocol.FrameType
 import com.havi.musiclink.core.protocol.PacketReader
 import com.havi.musiclink.core.protocol.PlayState
+import com.havi.musiclink.core.protocol.PlaybackSync
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -152,7 +153,9 @@ internal class EngineSession(
             else -> error("bad art")
         }
         if (playback != null) m["playback"] = playback
-        nowPlaying.value?.let { m["phone_position"] = it.livePositionMs(now) }
+        // The device runs PlaybackSync.LINK_LEAD_MS ahead of the phone while playing (the trip
+        // over Bluetooth), so that is where its extrapolation should be.
+        nowPlaying.value?.let { m["phone_position"] = PlaybackSync.sendPosition(it.livePositionMs(now), it.isPlaying) }
         checkpoints += m
     }
 
@@ -316,7 +319,10 @@ internal class SimTransport(private val s: EngineSession) : LinkTransport {
 
 private val JPEG_32K = DeviceCfg(1, 240, 240, 32_768)
 
-/** Expected device PLAYBACK; [sync]: the device's extrapolated position must equal the phone's live one. */
+/**
+ * Expected device PLAYBACK; [sync]: the device's extrapolated position must equal the phone's live one.
+ * [pos] and [posBase] are the phone's position; a playing one arrives PlaybackSync.LINK_LEAD_MS ahead.
+ */
 private fun pb(
     state: Int,
     rate: Int,
@@ -327,8 +333,9 @@ private fun pb(
     minAt: Long? = null,
     sync: Boolean = true,
 ) = mapOf(
-    "state" to state, "rate" to rate, "actions" to actions, "pos" to pos,
-    "pos_base" to posBase, "pos_since" to posSince, "min_at" to minAt, "sync" to sync,
+    "state" to state, "rate" to rate, "actions" to actions,
+    "pos" to pos?.let { PlaybackSync.sendPosition(it, state == PlayState.PLAYING) },
+    "pos_base" to posBase?.let { PlaybackSync.sendPosition(it, state == PlayState.PLAYING) }, "pos_since" to posSince, "min_at" to minAt, "sync" to sync,
 )
 
 internal fun engineScenarios(root: File, exe: String) {
