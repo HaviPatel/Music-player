@@ -316,6 +316,8 @@ Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). U
 
 - Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
 
+**Moving covers without a copy (Dec 13, 1.9.2):** on Havi's C3 the paused-cover copy is given back at start (`low RAM: no cover copy`, free heap < 2 x maxArtBytes + 100 KB), and 1.9.0/1.9.1 tied INFO features2 bit4 to that copy, so the app hid Moving Covers. Now bit4 is always set; with no copy, `motionTick` gives the UI a block of its own (`giveMotionBlock`, up to the copy's size, never leaving under 48 KB free, at least 12 KB), freed on `motionOff()`; it doesn't count in `coverCopyOk()`. Host check: `render_c3 ... motion` runs both paths.
+
 **Eyes on the C3 (Dec 12):** 1.8.0 (Picture mode) dropped `app.enableEyes()` from NowPlayingC3.ino and 1.8.1 and 1.9.0 shipped without it, so Eyes vanished (Havi was angry). 1.9.1 / picture-c3 1.1.1 put it back; `firmware/test/run_tests.sh` now fails if either sketch stops calling it. Album, Lyrics and Eyes must always stay.
 
 **Living covers (Dec 12, branch `claude/living-covers`, display 1.9.0, published Dec 12 on Havi's yes):** Havi's idea: no

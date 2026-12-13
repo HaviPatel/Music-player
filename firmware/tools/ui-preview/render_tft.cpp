@@ -371,6 +371,38 @@ int main(int argc, char** argv) {
     wrong[1] ^= 1;  // another track
     check(ui.wantsMotion(2) && !ui.startMotion(wrong.data(), wrong.size(), 2), "parts for another track are refused");
     check(!ui.wantsMotion(2), "and not asked for again");
+    // 1.9.2: a board that gave its copy back at start (the C3 when RAM is short) moves the parts
+    // from a block of their own, freed when they stop; the copy stays gone.
+    ui.releaseCoverCopy();
+    run(ui, 200, 40, 61500, 200040);
+    check(!ui.hasCoverCopy() && !ui.coverCopyOk(), "copy given back");
+    check(ui.wantsMotion(4), "still wants the parts without a copy");
+    {
+      size_t cap0 = 0;
+      check(ui.motionInbox(cap0) == nullptr, "no inbox before a block is given");
+    }
+    check(ui.giveMotionBlock(40 * 1024), "a 40 KB block of its own");
+    {
+      size_t cap = 0;
+      uint8_t* inbox = ui.motionInbox(cap);
+      check(inbox != nullptr && frame.size() <= cap, "the block has room for the frame");
+      if (inbox != nullptr && frame.size() <= cap) memcpy(inbox, frame.data(), frame.size());
+      check(ui.startMotion(inbox, frame.size(), 4), "the cover moves without a copy");
+    }
+    check(!ui.coverCopyOk(), "its own block doesn't count as a copy (low-RAM checks)");
+    run(ui, 400, 40, 61500, 200040);
+    dump(tft, out + "_own.ppm");
+    ui.setPlaying(false);
+    check(!ui.motionOn() && !ui.hasCoverCopy(), "a pause stops it and frees the block");
+    ui.setPlaying(true);
+    run(ui, 800, 100, 61500, 200040);
+    check(ui.wantsMotion(4) && ui.giveMotionBlock(2048), "a tiny block is given");
+    {
+      size_t cap = 0;
+      check(ui.motionInbox(cap) == nullptr && !ui.startMotion(frame.data(), frame.size(), 4), "too small: no motion");
+    }
+    check(ui.giveMotionBlock(40 * 1024), "and the tiny block was freed (another can be given)");
+    ui.dropMotionBlock();
     ui.setView(0, 1, 0);
     check(!ui.wantsMotion(3), "no motion in full-screen lyrics");
     return bad == 0 ? 0 : 1;

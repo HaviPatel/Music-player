@@ -446,7 +446,7 @@ class NowPlayingApp {
     }
     // v1.10 living covers: the phone may send which parts of the cover move and how; the screen
     // moves them from the paused-cover copy, so only when there is one.
-    lc.coverMotion = ui_.coverCopyOk();
+    lc.coverMotion = true;  // 1.9.2: with or without the copy (else the parts get a block of their own)
     if (lc.pictures) {  // v1.9: the phone makes pictures at exactly this size
       lc.screenWidth = static_cast<uint16_t>(ui_.width0());
       lc.screenHeight = static_cast<uint16_t>(ui_.height0());
@@ -532,12 +532,31 @@ class NowPlayingApp {
  private:
   static const uint32_t kOptimisticTimeoutMs = 1500;
   static const uint32_t kMemReportMs = 5000;
+  static const uint32_t kMotionHeadroom = 48u * 1024u;  // free heap left for Bluetooth while parts move
+  static const uint32_t kMotionMinBlock = 12u * 1024u;
 
   // v1.10 living covers: when the screen can move this cover and the phone has sent its moving
   // parts (or new ones), hand them over. The frame is fetched straight into the screen's copy.
   void motionTick() {
     const uint32_t ver = link_.coverMotionVersion();
     if (!ui_.wantsMotion(ver)) return;
+    if (!ui_.hasCoverCopy()) {
+      // No paused-cover copy (given back at start for RAM): borrow a block only while the parts
+      // move, never below kMotionHeadroom free for Bluetooth. Too little: they just don't move.
+      const uint32_t freeHeap = ESP.getFreeHeap();
+      const uint32_t largest = ESP.getMaxAllocHeap();
+      uint32_t n = ui_.coverCopyBytes();
+      if (freeHeap < kMotionHeadroom + kMotionMinBlock) n = 0;
+      else if (n > freeHeap - kMotionHeadroom) n = freeHeap - kMotionHeadroom;
+      if (n > largest) n = largest & ~3u;
+      if (n < kMotionMinBlock || !ui_.giveMotionBlock(n)) {
+        ui_.markMotionTried(ver);
+        Serial.printf("[motion] not used: %lu bytes free, largest %lu (keeps %lu for Bluetooth)\n",
+                      static_cast<unsigned long>(freeHeap), static_cast<unsigned long>(largest),
+                      static_cast<unsigned long>(kMotionHeadroom));
+        return;
+      }
+    }
     size_t cap = 0;
     uint8_t* inbox = ui_.motionInbox(cap);
     const size_t len = inbox != nullptr ? link_.coverMotion(inbox, cap) : 0;

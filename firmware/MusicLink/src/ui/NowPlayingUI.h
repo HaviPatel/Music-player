@@ -227,7 +227,9 @@ class NowPlayingUI {
   bool decoderOk() const { return jpeg_ != nullptr && band_ != nullptr; }
   // (in full-screen lyrics the copy is lent out for the phone's line pictures: still ours)
   // (and while the cover moves, v1.10, the copy holds the moving parts: still ours)
-  bool coverCopyOk() const { return copy_ != nullptr || copyArt_ != nullptr || motionMem_ != nullptr; }
+  bool coverCopyOk() const {
+    return copy_ != nullptr || copyArt_ != nullptr || (motionMem_ != nullptr && motionOwn_ == nullptr);
+  }
   // Bytes this UI holds on the heap besides the text sprites (for the [mem] log).
   uint32_t coverCopyBytes() const { return coverCopyOk() ? copyBytes() : 0; }
   // v1.6: bytes for each of the phone's three line pictures (INFO lineArtBytes): a third of the
@@ -469,7 +471,7 @@ class NowPlayingUI {
   // True when the Album screen could move the cover now and hasn't tried these parts (`version`
   // = MusicLink::coverMotionVersion()) on this cover yet: then call startMotion() with them.
   bool wantsMotion(uint32_t version) const {
-    if (motionOn_ || version == 0 || !motionReady(false)) return false;
+    if (motionOn_ || version == 0 || !motionReady(false, true)) return false;
     return version != motionTriedVer_ || art_.crc32 != motionTriedArt_ || trackId_ != motionTriedTrack_;
   }
   // `frame` / `len`: a raw COVER_MOTION frame (copied, so it may be a temporary buffer). The
@@ -480,10 +482,38 @@ class NowPlayingUI {
   // copy (no longer a valid copy after this; startMotion() decodes the cover again anyway).
   uint8_t* motionInbox(size_t& cap) {
     cap = 0;
-    if (!motionReady(false) || copyBytes() < 2 * musiclink::kMaxFrameSize + 4096) return nullptr;
-    copyValid_ = false;
+    if (!motionReady(false) || motionBytes() < 2 * musiclink::kMaxFrameSize + 4096) return nullptr;
+    if (motionOwn_ == nullptr) copyValid_ = false;
     cap = musiclink::kMaxFrameSize;
-    return reinterpret_cast<uint8_t*>(copy_) + copyBytes() - cap;
+    return motionBase() + motionBytes() - cap;
+  }
+  // 1.9.2: on a board that gave its paused-cover copy back to the heap at start (the C3 does when
+  // RAM is short), the parts move from a block of their own instead: `bytes` from the heap, only
+  // while they move (freed with motionOff()). The app picks the size from what's free.
+  bool hasCoverCopy() const { return copy_ != nullptr; }
+  // These parts can't move on this cover (no memory for them): don't ask again until another
+  // cover, track or set of parts.
+  void markMotionTried(uint32_t version) {
+    motionTriedVer_ = version;
+    motionTriedArt_ = art_.crc32;
+    motionTriedTrack_ = trackId_;
+  }
+  bool giveMotionBlock(size_t bytes) {
+    if (copy_ != nullptr || motionOwn_ != nullptr || motionMem_ != nullptr) return false;
+    motionOwn_ = static_cast<uint8_t*>(malloc(bytes));
+    motionOwnBytes_ = motionOwn_ != nullptr ? bytes : 0;
+    return motionOwn_ != nullptr;
+  }
+  void dropMotionBlock() {
+    if (motionOwn_ == nullptr) return;
+    if (motionMem_ == reinterpret_cast<uint16_t*>(motionOwn_)) {
+      motion_.clear();
+      motionMem_ = nullptr;
+      motionOn_ = false;
+    }
+    free(motionOwn_);
+    motionOwn_ = nullptr;
+    motionOwnBytes_ = 0;
   }
   bool startMotion(const uint8_t* frame, size_t len, uint32_t version) {
     motionTriedVer_ = version;
@@ -493,16 +523,23 @@ class NowPlayingUI {
     musiclink::CoverMotionFrame m;
     if (!musiclink::parseCoverMotion(frame, len, m)) return false;
     if (m.trackId != trackId_ || (m.artCrc != 0 && m.artCrc != art_.crc32) || m.regions == 0) return false;
-    const size_t cap = copyBytes();
-    if (len + 4096 > cap) return false;
-    // The frame goes at the end of the copy's memory, the parts are laid out from its start.
-    copyValid_ = false;
-    uint8_t* mem = reinterpret_cast<uint8_t*>(copy_);
+    const size_t cap = motionBytes();
+    if (len + 4096 > cap) {
+      dropMotionBlock();
+      return false;
+    }
+    // The frame goes at the end of the memory, the parts are laid out from its start.
+    const bool own = motionOwn_ != nullptr;
+    if (!own) copyValid_ = false;
+    uint8_t* mem = motionBase();
     uint8_t* raw = mem + cap - len;
     memmove(raw, frame, len);
-    if (!musiclink::parseCoverMotion(raw, len, m) || motion_.load(m, L_.S, mem, cap, raw, len) == 0) return false;
-    motionMem_ = copy_;
-    copy_ = nullptr;
+    if (!musiclink::parseCoverMotion(raw, len, m) || motion_.load(m, L_.S, mem, cap, raw, len) == 0) {
+      dropMotionBlock();
+      return false;
+    }
+    motionMem_ = reinterpret_cast<uint16_t*>(mem);
+    if (!own) copy_ = nullptr;
     if (!decodeArt(nullptr, false, true) || !motion_.captured()) {
       motionOff();
       return false;
@@ -712,15 +749,23 @@ class NowPlayingUI {
   // ---------------------------------------------------------------------------
   // The cover may move: Album screen, playing, full size and still (no animation), the cover
   // decoded from this track's art. `running`: it moves already (the copy is borrowed).
-  bool motionReady(bool running) const {
+  bool motionReady(bool running, bool anyMemory = false) const {
     return canDraw() && screen_ == Screen::NowPlaying && hasTrack_ && playing_ && !lyricsFull() &&
            !anim_.active && !lent_ && cover_ == Cover::Art && canDecode() && copyArt_ == nullptr &&
            artStaleSince_ == 0 && coverTrackId_ == trackId_ && shown_.d == L_.S && L_.S <= 255 &&
-           (running ? motionMem_ != nullptr : copy_ != nullptr);
+           (running ? motionMem_ != nullptr : (anyMemory || copy_ != nullptr || motionOwn_ != nullptr));
   }
+  uint8_t* motionBase() const {
+    return motionOwn_ != nullptr ? motionOwn_ : reinterpret_cast<uint8_t*>(copy_);
+  }
+  size_t motionBytes() const { return motionOwn_ != nullptr ? motionOwnBytes_ : (copy_ != nullptr ? copyBytes() : 0); }
   // Gives the copy back (nothing redrawn: callers draw the cover themselves).
   void motionOff() {
     motionOn_ = false;
+    if (motionOwn_ != nullptr) {  // (its own block: back to the heap, the copy was never touched)
+      dropMotionBlock();
+      return;
+    }
     if (motionMem_ == nullptr) return;
     motion_.clear();
     copy_ = motionMem_;
@@ -3344,6 +3389,8 @@ class NowPlayingUI {
   uint16_t* copy_ = nullptr;  // P x P RGB565, tone-mapped + dithered for the paused position
   // v1.10 living cover: copy_'s memory while the cover moves (holds the moving parts)
   uint16_t* motionMem_ = nullptr;
+  uint8_t* motionOwn_ = nullptr;  // 1.9.2: the parts' own heap block when there's no copy
+  size_t motionOwnBytes_ = 0;
   nptui::CoverMotion motion_;
   bool motionOn_ = false;
   uint32_t motionT0_ = 0, motionNext_ = 0;
