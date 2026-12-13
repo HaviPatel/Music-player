@@ -545,7 +545,7 @@ class NowPlayingApp {
       // move, never below kMotionHeadroom free for Bluetooth. Too little: they just don't move.
       const uint32_t freeHeap = ESP.getFreeHeap();
       const uint32_t largest = ESP.getMaxAllocHeap();
-      uint32_t n = ui_.coverCopyBytes();
+      uint32_t n = ui_.pausedCopyBytes();
       if (freeHeap < kMotionHeadroom + kMotionMinBlock) n = 0;
       else if (n > freeHeap - kMotionHeadroom) n = freeHeap - kMotionHeadroom;
       if (n > largest) n = largest & ~3u;

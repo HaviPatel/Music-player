@@ -232,6 +232,8 @@ class NowPlayingUI {
   }
   // Bytes this UI holds on the heap besides the text sprites (for the [mem] log).
   uint32_t coverCopyBytes() const { return coverCopyOk() ? copyBytes() : 0; }
+  // The paused copy's full size, even after releaseCoverCopy(): sizes a motion block of its own.
+  uint32_t pausedCopyBytes() const { return copyBytes(); }
   // v1.6: bytes for each of the phone's three line pictures (INFO lineArtBytes): a third of the
   // paused-cover copy, which holds them while the full-screen lyrics show. 0 = no copy.
   uint16_t lineArtSlotBytes() const {

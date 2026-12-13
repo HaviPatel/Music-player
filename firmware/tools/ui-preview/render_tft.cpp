@@ -381,6 +381,8 @@ int main(int argc, char** argv) {
       size_t cap0 = 0;
       check(ui.motionInbox(cap0) == nullptr, "no inbox before a block is given");
     }
+    check(ui.coverCopyBytes() == 0 && ui.pausedCopyBytes() > 40 * 1024,
+          "the copy is gone but its size still sizes a block");
     check(ui.giveMotionBlock(40 * 1024), "a 40 KB block of its own");
     {
       size_t cap = 0;
