@@ -10,6 +10,7 @@ import androidx.compose.ui.res.stringResource
 import com.havi.musiclink.R
 import com.havi.musiclink.core.MusicLinkFacade
 import com.havi.musiclink.core.model.CoverMotionStatus
+import com.havi.musiclink.core.model.DeviceInfo
 import com.havi.musiclink.ui.components.ActionRow
 import com.havi.musiclink.ui.components.GroupedRow
 import com.havi.musiclink.ui.components.GroupedSection
@@ -22,7 +23,7 @@ import com.havi.musiclink.ui.theme.LocalAppHaptics
  * the AI Lyrics key; only a masked form is shown.
  */
 @Composable
-internal fun MovingCoversSection(musicLink: MusicLinkFacade) {
+internal fun MovingCoversSection(musicLink: MusicLinkFacade, deviceInfo: DeviceInfo?) {
     val colors = AppleTheme.colors
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
@@ -30,7 +31,13 @@ internal fun MovingCoversSection(musicLink: MusicLinkFacade) {
     val gemini by musicLink.geminiKey.collectAsStateWithLifecycle()
     GroupedSection(
         header = stringResource(R.string.moving_covers_header),
-        footer = stringResource(R.string.moving_covers_footer),
+        footer = if (deviceInfo != null && !deviceInfo.supportsCoverMotion) {
+            val version = programVersion(deviceInfo.buildId)
+            if (version != null) stringResource(R.string.moving_covers_old_program, version)
+            else stringResource(R.string.moving_covers_old_program_unknown)
+        } else {
+            stringResource(R.string.moving_covers_footer)
+        },
     ) {
         GroupedRow(
             title = stringResource(R.string.moving_covers_last),
@@ -70,3 +77,7 @@ private fun sourceText(status: CoverMotionStatus): String? = when (status.source
     CoverMotionStatus.Source.SAVED -> stringResource(R.string.moving_covers_by_saved, status.service.orEmpty())
     CoverMotionStatus.Source.PHONE -> stringResource(R.string.moving_covers_by_phone)
 }
+
+/** "nowplaying-c3@1.6.5+bb45cdd" -> "1.6.5"; null when the display sent no build id. */
+internal fun programVersion(buildId: String): String? =
+    buildId.substringAfter('@', "").substringBefore('+').takeIf { it.isNotEmpty() && it.first().isDigit() }

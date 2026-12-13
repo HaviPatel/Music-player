@@ -93,12 +93,16 @@ fun SettingsScreen(
                     onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendArtwork = enabled) } },
                     icon = tileIcon(Symbols.Photo, colors.systemOrange),
                 )
-                if (settings.sendArtwork && deviceInfo?.supportsCoverMotion != false) {
+                if (settings.sendArtwork) {
+                    // Always shown: a display whose program can't move covers greys it out (the
+                    // Moving Covers section below says which program to install), never hides it.
+                    val motionOk = deviceInfo?.supportsCoverMotion != false
                     SwitchRow(
                         title = stringResource(R.string.settings_moving_covers),
                         checked = settings.movingCovers,
                         onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(movingCovers = enabled) } },
                         icon = tileIcon(Symbols.PlayCircleFill, colors.systemPink),
+                        value = if (motionOk) null else stringResource(R.string.moving_covers_needs_update),
                     )
                 }
                 SwitchRow(
@@ -110,8 +114,8 @@ fun SettingsScreen(
                 )
             }
         }
-        if (settings.sendArtwork && settings.movingCovers && deviceInfo?.supportsCoverMotion != false) {
-            item(key = "moving-covers") { MovingCoversSection(musicLink) }
+        if (settings.sendArtwork && settings.movingCovers) {
+            item(key = "moving-covers") { MovingCoversSection(musicLink, deviceInfo) }
         }
         if (settings.sendLyrics) {
             item(key = "ai-lyrics") { AiLyricsSection(settings, aiLyrics, musicLink) }
