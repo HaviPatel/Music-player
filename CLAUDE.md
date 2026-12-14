@@ -11,6 +11,11 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   In-app updates (`core/update/`, Settings ▸ App Update): app.json → download → SHA-256 →
   PackageInstaller session. versionCode = GITHUB_RUN_NUMBER, versionName = `musiclink.versionBase`
   (gradle.properties) + "." + run; every build uses the committed keystore, so no uninstalls.
+- `android/wear/` — the Pixel Watch app (Wear OS, plain Compose, no Wear Compose libraries) +
+  tile; same application id and keystore as the phone app (the Data Layer needs both). Phone side:
+  `core/watch/` + `core/service/WatchListenerService.kt`. Names in `WatchCodec.kt` and
+  `wear/.../WatchPaths.kt` must match. See `docs/WATCH-APP.md`. CI artifact `MusicLink-Watch`,
+  not in any release. Check: `./gradlew :wear:testDebugUnitTest :wear:assembleRelease`.
 - `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples; `src/ui/` = the shared
   now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.

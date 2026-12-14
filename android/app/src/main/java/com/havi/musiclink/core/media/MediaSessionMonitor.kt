@@ -54,6 +54,16 @@ internal class MediaSessionMonitor(
     /** The next song in the followed player's queue, when the player shares its queue. */
     val upNext: StateFlow<UpNextTrack?> = _upNext.asStateFlow()
 
+    private val _queue = MutableStateFlow(PlayerQueue.EMPTY)
+
+    /** The followed player's whole queue and the playing entry (the watch's Up Next). */
+    val queue: StateFlow<PlayerQueue> = _queue.asStateFlow()
+
+    private val _playerActions = MutableStateFlow<List<PlayerAction>>(emptyList())
+
+    /** The player's own extra buttons (love, shuffle, repeat…), as it names them in its PlaybackState. */
+    val playerActions: StateFlow<List<PlayerAction>> = _playerActions.asStateFlow()
+
     private val handler = Handler(Looper.getMainLooper())
     private val sessionManager: MediaSessionManager? = context.getSystemService(MediaSessionManager::class.java)
     private val listenerComponent = ComponentName(context, MediaListenerService::class.java)
@@ -182,6 +192,18 @@ internal class MediaSessionMonitor(
         }
     }
 
+    /** Jumps to one entry of the player's queue (players that don't allow it ignore the call). */
+    fun skipToQueueItem(id: Long) {
+        val target = selected ?: return
+        target.controller.transportControls.skipToQueueItem(id)
+    }
+
+    /** Presses one of the player's own extra buttons ([playerActions]). */
+    fun runPlayerAction(action: String) {
+        val target = selected ?: return
+        target.controller.transportControls.sendCustomAction(action, null)
+    }
+
     fun seekTo(positionMs: Long) {
         val target = selected ?: run {
             log.w(TAG, "No player session to seek")
@@ -275,6 +297,8 @@ internal class MediaSessionMonitor(
         if (session == null || metadata == null) {
             _nowPlaying.value = null
             _upNext.value = null
+            _queue.value = PlayerQueue.EMPTY
+            _playerActions.value = emptyList()
             return
         }
         val title = metadata.text(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -287,11 +311,15 @@ internal class MediaSessionMonitor(
         if (title.isEmpty() && artist.isEmpty() && album.isEmpty()) {
             _nowPlaying.value = null
             _upNext.value = null
+            _queue.value = PlayerQueue.EMPTY
+            _playerActions.value = emptyList()
             return
         }
 
         val state = session.playbackState
         _upNext.value = UpNext.pick(session.queue, state?.activeQueueItemId ?: UpNext.NO_ID, title, artist)
+        _queue.value = PlayerQueue(session.queue, state?.activeQueueItemId ?: UpNext.NO_ID)
+        _playerActions.value = state?.customActions.orEmpty().map { PlayerAction(it.action, it.name?.toString().orEmpty()) }
         val status = mapStatus(state?.state ?: PlaybackState.STATE_NONE, session.lastStatus)
         session.lastStatus = status
 

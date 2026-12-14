@@ -67,6 +67,8 @@ import com.havi.musiclink.core.settings.AiKeyStore
 import com.havi.musiclink.core.settings.SettingsStore
 import com.havi.musiclink.core.tempo.TempoService
 import com.havi.musiclink.core.update.AppUpdater
+import com.havi.musiclink.core.watch.WatchBridge
+import com.havi.musiclink.core.watch.WatchDisplay
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -224,6 +226,69 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             }
         }.stateIn(mainScope, SharingStarted.Eagerly, null)
 
+    /** The Pixel Watch app (docs/WATCH-APP.md): what's playing goes out, the watch's buttons come in. */
+    private val watchBridge = WatchBridge(
+        app = app,
+        scope = mainScope,
+        log = log,
+        nowPlaying = media.nowPlaying,
+        lyrics = lyricsService.current,
+        nudge = lyricsService.nudge,
+        tempo = tempoService.current,
+        queue = media.queue,
+        playerActions = media.playerActions,
+        display = combine(connection, display) { state, settings ->
+            val info = (state as? ConnectionState.Connected)?.info
+            if (info == null) {
+                WatchDisplay.NONE
+            } else {
+                WatchDisplay(
+                    connected = true,
+                    mode = settings?.mode,
+                    modes = if (info.supportsDisplaySettings) info.displayModes else emptyList(),
+                    canTurnOff = info.supportsPowerOff,
+                )
+            }
+        }.stateIn(mainScope, SharingStarted.Eagerly, WatchDisplay.NONE),
+        bluetoothAudio = { audioRoute.bluetooth },
+        controls = object : WatchBridge.Controls {
+            override fun media(command: MediaCommand) {
+                sendMediaCommand(command)
+            }
+
+            override fun seekTo(positionMs: Long) {
+                this@MusicLinkRepository.seekTo(positionMs)
+            }
+
+            override fun playQueueItem(id: Long) {
+                this@MusicLinkRepository.media.skipToQueueItem(id)
+            }
+
+            override fun runPlayerAction(action: String) {
+                this@MusicLinkRepository.media.runPlayerAction(action)
+            }
+
+            override fun selectDisplayMode(mode: DisplayMode) {
+                this@MusicLinkRepository.selectDisplayMode(mode)
+            }
+
+            override fun nudgeLyrics(deltaMs: Int) {
+                this@MusicLinkRepository.nudgeLyrics(deltaMs)
+            }
+
+            override fun resetLyricsNudge() {
+                this@MusicLinkRepository.resetLyricsNudge()
+            }
+
+            override fun turnOffDisplay() {
+                this@MusicLinkRepository.turnOffDisplay()
+            }
+        },
+    )
+
+    /** A button press from the Pixel Watch app (WatchListenerService). */
+    internal fun onWatchMessage(path: String, payload: ByteArray) = watchBridge.onMessage(path, payload)
+
     /** True while the link is wanted (connected or reconnecting); the foreground service follows it. */
     internal val linkActive: StateFlow<Boolean> = connectionManager.active
 
@@ -237,6 +302,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             "Music Link ${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
         )
         bluetooth.register()
+        watchBridge.start()
         // AI lyrics switched on, or free / paid changed: ask again right away (no pause from before)
         mainScope.launch {
             settingsStore.settings.map { it.aiLyrics to it.aiFree }.distinctUntilChanged().drop(1).collect { lyricsAi.reset() }
