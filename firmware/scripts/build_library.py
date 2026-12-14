@@ -34,7 +34,7 @@ LIB_DIR = os.path.join(ROOT, "firmware", "MusicLink")
 SRC = os.path.join(ROOT, "firmware", "library")
 SCHEMA = 1
 SHOW_STORE_BYTES = 1_433_600  # the C3's show store (default partition scheme, PROTOCOL.md §11.4)
-MAX_OLDER = 3  # earlier versions kept per program (docs/LIBRARY-ROLLBACK.md)
+MAX_OLDER = 3  # unpinned earlier versions kept per program (pinned ones always stay) (docs/LIBRARY-ROLLBACK.md)
 OLDER_KEYS = ("version", "build", "file", "size", "md5", "sha256")
 VERSION_RE = r"\d+\.\d+\.\d+"
 FILE_RE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"  # what the app accepts as a file name
@@ -355,7 +355,8 @@ def build_pinned(cli, config, item, pin, out_dir, work):
 
 def add_older(cli, config, item, entry, published, base, out_dir, work):
     """Fills entry["older"]: the published build and its earlier versions carried forward, plus pinned
-    versions rebuilt where missing; newest version first, at most MAX_OLDER, broken ones left out."""
+    versions rebuilt where missing; newest version first, every pinned one plus at most MAX_OLDER others,
+    broken ones left out."""
     skip = {item["version"], *item.get("broken", [])}
     older = []
     prev = next((e for e in (published or {}).get("items", [])
@@ -380,9 +381,14 @@ def add_older(cli, config, item, entry, published, base, out_dir, work):
         except (BuildFailed, OSError, subprocess.CalledProcessError, ValueError) as e:
             print(f"   (couldn't rebuild {item['id']} {pin['version']}: {e})", flush=True)
     older.sort(key=lambda o: version_key(o["version"]), reverse=True)
-    for dropped in older[MAX_OLDER:]:
-        os.remove(os.path.join(out_dir, dropped["file"]))
-    entry["older"] = older[:MAX_OLDER]
+    # Pinned ("keep") versions always stay; up to MAX_OLDER newest unpinned ones go with them.
+    pinned = {pin["version"] for pin in item.get("keep", [])}
+    unpinned = [o for o in older if o["version"] not in pinned]
+    stays = [o for o in older if o["version"] in pinned or o in unpinned[:MAX_OLDER]]
+    for dropped in older:
+        if dropped not in stays:
+            os.remove(os.path.join(out_dir, dropped["file"]))
+    entry["older"] = stays
     if entry["older"]:
         print(f"   earlier versions: {', '.join(o['version'] for o in entry['older'])}", flush=True)
 

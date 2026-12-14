@@ -20,7 +20,8 @@ each push threw the previous program away.
   (its own sketch, library and board header, via `git worktree`). This seeds the history now:
   1.5.0 from b7ef232, the last commit the release served 1.5.0 from. After that, carrying forward
   keeps it.
-- Up to 3 earlier versions per program, newest version first. A file that can't be downloaded
+- Every pinned (`keep`) version, plus up to 3 other earlier versions per program, newest version
+  first. (Before Dec 14 2026 pins counted toward the 3, so publishing 1.9.2 pushed 1.6.5 out.) A file that can't be downloaded
   or doesn't match is left out with a warning; the build doesn't fail for it.
 - Published list, still schema 1 (older apps ignore the new key): each program entry gets
   `"older": [{"version", "build", "file", "size", "md5", "sha256"}, …]`.
