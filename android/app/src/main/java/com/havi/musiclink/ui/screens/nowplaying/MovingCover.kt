@@ -117,9 +117,13 @@ fun MovingCoverImage(motion: PhoneCoverMotion, animate: Boolean, modifier: Modif
 internal class FrameGate(private val everyMs: Long) {
     private var last: Long? = null
 
+    private companion object {
+        const val SLACK_MS = 4L
+    }
+
     fun due(now: Long): Boolean {
         val l = last
-        if (l != null && now - l < everyMs) return false
+        if (l != null && now - l < everyMs - SLACK_MS) return false // screen frames come a ms early or late
         last = now
         return true
     }
