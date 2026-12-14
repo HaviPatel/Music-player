@@ -93,18 +93,14 @@ fun SettingsScreen(
                     onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendArtwork = enabled) } },
                     icon = tileIcon(Symbols.Photo, colors.systemOrange),
                 )
-                if (settings.sendArtwork) {
-                    // Always shown: a display whose program can't move covers greys it out (the
-                    // Moving Covers section below says which program to install), never hides it.
-                    val motionOk = deviceInfo?.supportsCoverMotion != false
-                    SwitchRow(
-                        title = stringResource(R.string.settings_moving_covers),
-                        checked = settings.movingCovers,
-                        onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(movingCovers = enabled) } },
-                        icon = tileIcon(Symbols.PlayCircleFill, colors.systemPink),
-                        value = if (motionOk) null else stringResource(R.string.moving_covers_needs_update),
-                    )
-                }
+                // Always shown: covers move on the phone's Now Playing screen even with no display,
+                // or with a display program that can't move them.
+                SwitchRow(
+                    title = stringResource(R.string.settings_moving_covers),
+                    checked = settings.movingCovers,
+                    onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(movingCovers = enabled) } },
+                    icon = tileIcon(Symbols.PlayCircleFill, colors.systemPink),
+                )
                 SwitchRow(
                     title = stringResource(R.string.settings_lyrics),
                     checked = settings.sendLyrics,
@@ -114,7 +110,7 @@ fun SettingsScreen(
                 )
             }
         }
-        if (settings.sendArtwork && settings.movingCovers) {
+        if (settings.movingCovers) {
             item(key = "moving-covers") { MovingCoversSection(musicLink, deviceInfo) }
         }
         if (settings.sendLyrics) {

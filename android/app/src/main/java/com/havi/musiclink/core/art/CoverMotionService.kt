@@ -58,6 +58,13 @@ internal class CoverMotionService(
         if (worked.regions.isEmpty()) null else CoverMotionFrames.encode(trackId, art.crc32, art.width, worked.regions)
     }
 
+    /** The moving parts of [art] for the phone's own cover (no display needed); empty: it stays still. */
+    suspend fun regionsFor(art: EncodedArt): List<MotionRegion> = withContext(Dispatchers.IO) {
+        val worked = oneAtATime.withLock { synchronized(memory) { memory[art.crc32] } ?: work(art) }
+        _status.value = worked.status
+        worked.regions
+    }
+
     private fun work(art: EncodedArt): Worked {
         val n = art.width
         if (n != art.height || n <= 0) return Worked(emptyList(), CoverMotionStatus(CoverMotionStatus.Source.PHONE))

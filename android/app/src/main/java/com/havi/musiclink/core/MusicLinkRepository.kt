@@ -17,6 +17,8 @@ import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
 import com.havi.musiclink.core.art.CoverMotionAi
 import com.havi.musiclink.core.art.CoverMotionService
+import com.havi.musiclink.core.art.PhoneCoverMotion
+import com.havi.musiclink.core.art.PhoneCoverMotionSource
 import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
@@ -115,6 +117,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         geminiKey = aiKeys.gemini,
         aiFree = { settingsStore.settings.value.aiFree },
     )
+    private val phoneMotion = PhoneCoverMotionSource(mainScope, log, media.nowPlaying, settingsStore.settings, coverMotionService)
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -193,6 +196,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
 
     override val coverMotion: StateFlow<CoverMotionStatus> = coverMotionService.status
+    override val phoneCoverMotion: StateFlow<PhoneCoverMotion?> = phoneMotion.current
 
     override val geminiKey: StateFlow<String?> = aiKeys.gemini
         .map { key -> key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey) }

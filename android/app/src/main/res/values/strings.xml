@@ -94,10 +94,9 @@
     <string name="settings_send_artwork">Send Artwork</string>
     <string name="settings_moving_covers">Moving Covers</string>
     <string name="moving_covers_header">Moving Covers</string>
-    <string name="moving_covers_needs_update">Needs Update</string>
-    <string name="moving_covers_old_program">Your display is on program %1$s, which can\'t move covers. Install the newest Music player from the Library (1.9.1 or later keeps Album, Lyrics and Eyes too).</string>
-    <string name="moving_covers_old_program_unknown">The program on your display can\'t move covers. Install the newest Music player from the Library (1.9.1 or later keeps Album, Lyrics and Eyes too).</string>
-    <string name="moving_covers_footer">Parts of the cover move on the display, like fire, wheels or city lights. Only the cover\'s own pixels move. Each cover is shown once to Nemotron 3.5 Super VL with your AI Lyrics key, or to Gemini when that one is busy or has used today\'s free requests, and the answer is saved. On the free models, NVIDIA and Google keep what is sent. With no key, the phone only makes lights twinkle on night covers.</string>
+    <string name="moving_covers_old_program">Covers move on this phone\'s Now Playing screen. Your display is on program %1$s, which keeps its cover still.</string>
+    <string name="moving_covers_old_program_unknown">Covers move on this phone\'s Now Playing screen. The program on your display keeps its cover still.</string>
+    <string name="moving_covers_footer">Parts of the cover move on this phone\'s Now Playing screen and on the display, like fire, wheels or city lights. Only the cover\'s own pixels move. Each cover is shown once to Nemotron 3.5 Super VL with your AI Lyrics key, or to Gemini when that one is busy or has used today\'s free requests, and the answer is saved. On the free models, NVIDIA and Google keep what is sent. With no key, the phone only makes lights twinkle on night covers.</string>
     <string name="moving_covers_last">Last Cover</string>
     <string name="moving_covers_none_yet">None yet</string>
     <string name="moving_covers_still">Stays still</string>
