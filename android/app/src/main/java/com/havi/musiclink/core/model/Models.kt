@@ -294,6 +294,6 @@ enum class GeminiPaste {
     EMPTY,
     /** The AI Lyrics key (OpenRouter or NVIDIA): that one goes in AI Lyrics. */
     LYRICS_KEY,
-    /** Text, but no "AIza…" key in it. */
+    /** Text, but no "AQ.…" or "AIza…" key in it. */
     NOT_A_GOOGLE_KEY,
 }

@@ -109,25 +109,36 @@ class CoverMotionAiTest {
     @Test
     fun geminiRequest() {
         val body = CoverMotionAi.requestBody(CoverMotionAi.Service.GEMINI, CoverMotionAi.GEMINI_MODEL, byteArrayOf(1))
-        assertTrue(body.contains("\"model\":\"gemini-3.8-flash\""))
-        assertTrue(body.contains("\"reasoning_effort\":\"low\""))
+        assertTrue(body.contains("\"inlineData\":{\"mimeType\":\"image/jpeg\""))
+        assertTrue(body.contains("\"thinkingLevel\":\"low\""))
         assertTrue(body.contains("ymin,xmin,ymax,xmax"))
-        var url = ""
-        var auth = ""
-        val transport = LyricsAiClient.Transport { u, h, _, _ ->
-            url = u
-            auth = h["Authorization"].orEmpty()
-            LyricsAiClient.Response(200, "{\"choices\":[{\"message\":{\"content\":\"NONE\"}}]}")
+        for (key in listOf(GEMINI_KEY, NEW_GEMINI_KEY)) {
+            var url = ""
+            var headers = emptyMap<String, String>()
+            val transport = LyricsAiClient.Transport { u, h, _, _ ->
+                url = u
+                headers = h
+                LyricsAiClient.Response(200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"thinking\",\"thought\":true},{\"text\":\"NONE\"}]}}]}")
+            }
+            val done = CoverMotionAi.ask(transport, CoverMotionAi.Service.GEMINI, key, true, byteArrayOf(1), n)
+            assertTrue(done is CoverMotionAi.Outcome.Done && done.parts.isEmpty())
+            assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent", url)
+            // the key goes in Google's own header, and only there
+            assertEquals(key, headers["x-goog-api-key"])
+            assertNull(headers["Authorization"])
         }
-        val done = CoverMotionAi.ask(transport, CoverMotionAi.Service.GEMINI, GEMINI_KEY, true, byteArrayOf(1), n)
-        assertTrue(done is CoverMotionAi.Outcome.Done && done.parts.isEmpty())
-        assertTrue(url.startsWith("https://generativelanguage.googleapis.com/v1beta/openai/"))
-        assertEquals("Bearer $GEMINI_KEY", auth)
         // the AI lyrics key is no Gemini key, and the other way round
+        val transport = LyricsAiClient.Transport { _, _, _, _ -> LyricsAiClient.Response(200, "{}") }
         assertEquals("no key", (CoverMotionAi.ask(transport, CoverMotionAi.Service.GEMINI, KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).why)
         assertEquals("no key", (CoverMotionAi.ask(transport, CoverMotionAi.Service.OPENROUTER, GEMINI_KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).why)
         val busy = LyricsAiClient.Transport { _, _, _, _ -> LyricsAiClient.Response(429, "{}") }
         assertTrue((CoverMotionAi.ask(busy, CoverMotionAi.Service.GEMINI, GEMINI_KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).busy)
+        val refused = LyricsAiClient.Transport { _, _, _, _ ->
+            LyricsAiClient.Response(401, "{\"error\":{\"code\":401,\"message\":\"made-up refusal\"}}")
+        }
+        val failed = CoverMotionAi.ask(refused, CoverMotionAi.Service.GEMINI, NEW_GEMINI_KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed
+        assertEquals("HTTP 401: made-up refusal", failed.why)
+        assertFalse(failed.busy)
     }
 
     @Test
@@ -139,11 +150,19 @@ class CoverMotionAiTest {
         assertNull(CoverMotionAi.findGeminiKey(""))
         assertNull(CoverMotionAi.findGeminiKey(KEY))
         assertNull(CoverMotionAi.findGeminiKey("AIza-too-short"))
+        // AI Studio's newer auth keys: "AQ." with dots in them
+        assertTrue(CoverMotionAi.looksLikeGeminiKey(NEW_GEMINI_KEY))
+        assertEquals(NEW_GEMINI_KEY, CoverMotionAi.findGeminiKey(NEW_GEMINI_KEY))
+        assertEquals(NEW_GEMINI_KEY, CoverMotionAi.findGeminiKey("My key is $NEW_GEMINI_KEY."))
+        assertEquals(NEW_GEMINI_KEY, CoverMotionAi.findGeminiKey("\"$NEW_GEMINI_KEY\"\n"))
+        assertNull(CoverMotionAi.findGeminiKey("AQ.short"))
     }
 
     private companion object {
         // Made up, shaped like an OpenRouter key.
         const val KEY = "sk-or-v1-made-up-test-key"
         const val GEMINI_KEY = "AIza-made-up-test-key-for-covers"
+        // Made up, shaped like AI Studio's newer auth keys.
+        const val NEW_GEMINI_KEY = "AQ.Ab-made-up.test-key_for-moving-covers-0123456789"
     }
 }

@@ -17,7 +17,8 @@ import java.util.Base64
 /**
  * Asks a vision model which parts of a cover could move and how. First NVIDIA's Nemotron 3.5 Super
  * VL (with the user's own OpenRouter or NVIDIA key, the one AI lyrics use); as a backup Google's
- * Gemini Flash (its own key, through Google's OpenAI-style endpoint). It answers rough boxes;
+ * Gemini Flash (its own key, through Google's own generateContent endpoint, which takes both the
+ * older "AIza…" keys and the newer "AQ.…" auth keys; the OpenAI-style endpoint turns "AQ." keys away). It answers rough boxes;
  * [CoverMotion.regions] finds the exact pixels. The model never draws anything.
  */
 object CoverMotionAi {
@@ -38,7 +39,7 @@ object CoverMotionAi {
     enum class Service(val url: String, val label: String) {
         OPENROUTER(LyricsAi.Provider.OPENROUTER.url, "Super VL 3.5"),
         NVIDIA(LyricsAi.Provider.NVIDIA.url, "Super VL 3.5"),
-        GEMINI("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "Gemini"),
+        GEMINI("https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_MODEL:generateContent", "Gemini"),
         ;
 
         companion object {
@@ -52,10 +53,17 @@ object CoverMotionAi {
         }
     }
 
-    /** A Google AI Studio key: "AIza" and about 35 more characters. */
+    /**
+     * A Google AI Studio key: an auth key, "AQ." and a long run of letters, digits, dots, - and _
+     * (what AI Studio makes since May 2026), or an older standard key, "AIza" and about 35 more.
+     */
     fun looksLikeGeminiKey(key: String): Boolean {
         val k = key.trim()
-        return k.startsWith("AIza") && k.length in 30..80 && k.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+        return when {
+            k.startsWith("AQ.") -> k.length in 30..400 && k.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }
+            k.startsWith("AIza") -> k.length in 30..80 && k.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+            else -> false
+        }
     }
 
     /**
@@ -63,9 +71,9 @@ object CoverMotionAi {
      * ("GEMINI_API_KEY=…"), spaces or a line break round it. Null when there's none.
      */
     fun findGeminiKey(text: String): String? =
-        GEMINI_KEY_IN_TEXT.find(text)?.value?.takeIf(::looksLikeGeminiKey)
+        GEMINI_KEY_IN_TEXT.find(text)?.value?.trimEnd('.')?.takeIf(::looksLikeGeminiKey)
 
-    private val GEMINI_KEY_IN_TEXT = Regex("AIza[0-9A-Za-z_-]{26,76}")
+    private val GEMINI_KEY_IN_TEXT = Regex("AQ\\.[0-9A-Za-z_.-]{27,397}|AIza[0-9A-Za-z_-]{26,76}")
 
     fun model(service: Service, free: Boolean): String = when (service) {
         Service.OPENROUTER -> if (free) "$OPENROUTER_MODEL:free" else OPENROUTER_MODEL
@@ -98,11 +106,14 @@ object CoverMotionAi {
         } catch (e: IOException) {
             return Outcome.Failed("unreachable: ${e.message ?: e.javaClass.simpleName}", busy = true)
         }
-        val reply = LyricsAi.reply(response.body)
-        val content = reply?.content
+        val (content, error) = if (service == Service.GEMINI) {
+            geminiReply(response.body)
+        } else {
+            LyricsAi.reply(response.body).let { it?.content to it?.error }
+        }
         if (response.code != 200 || content == null) {
             val busy = response.code == 429 || response.code >= 500 || response.code == 200
-            return Outcome.Failed("HTTP ${response.code}: ${reply?.error ?: "no answer"}", busy = busy)
+            return Outcome.Failed("HTTP ${response.code}: ${error ?: "no answer"}", busy = busy)
         }
         val parts = parse(content, n, yFirst = service == Service.GEMINI)
             ?: return Outcome.Failed("no usable answer", busy = false)
@@ -112,8 +123,9 @@ object CoverMotionAi {
     private fun headers(service: Service, key: String): Map<String, String> = when (service) {
         Service.OPENROUTER -> LyricsAi.headers(LyricsAi.Provider.OPENROUTER, key)
         Service.NVIDIA -> LyricsAi.headers(LyricsAi.Provider.NVIDIA, key)
+        // One credential only: Google refuses a request that also carries a Bearer token.
         Service.GEMINI -> mapOf(
-            "Authorization" to "Bearer " + key.trim(),
+            "x-goog-api-key" to key.trim(),
             "Content-Type" to "application/json",
             "Accept" to "application/json",
         )
@@ -147,7 +159,41 @@ object CoverMotionAi {
             "The box is ymin,xmin,ymax,xmax on a 0 to 1000 scale, 0,0 at the top left.",
         )
 
-    fun requestBody(service: Service, model: String, jpeg: ByteArray): String = buildString {
+    fun requestBody(service: Service, model: String, jpeg: ByteArray): String =
+        if (service == Service.GEMINI) geminiBody(jpeg) else chatBody(service, model, jpeg)
+
+    /** Google's own request: the instructions, then the question and the cover as inline data. */
+    private fun geminiBody(jpeg: ByteArray): String = buildString {
+        append("{\"systemInstruction\":{\"parts\":[{\"text\":").append(LyricsAi.json(GEMINI_PROMPT)).append("}]}")
+        append(",\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":")
+        append(LyricsAi.json("Which parts of this album cover should move?"))
+        append("},{\"inlineData\":{\"mimeType\":\"image/jpeg\",\"data\":")
+        append(LyricsAi.json(Base64.getEncoder().encodeToString(jpeg))).append("}}]}]")
+        // Gemini 3 models can't switch thinking off: "low" keeps it short.
+        append(",\"generationConfig\":{\"temperature\":0.2,\"maxOutputTokens\":2000,\"thinkingConfig\":{\"thinkingLevel\":\"low\"}}}")
+    }
+
+    /**
+     * Google's answer: the text of the first candidate (thought summaries left out), or the error's
+     * message. Either may be null.
+     */
+    fun geminiReply(responseJson: String): Pair<String?, String?> {
+        val root = try {
+            MiniJson.parse(responseJson) as? Map<*, *>
+        } catch (e: IllegalArgumentException) {
+            null
+        } ?: return null to null
+        val error = (root["error"] as? Map<*, *>)?.let { (it["message"] as? String) ?: "error ${it["code"]}" }
+        val candidate = (root["candidates"] as? List<*>)?.firstOrNull() as? Map<*, *>
+        val parts = ((candidate?.get("content") as? Map<*, *>)?.get("parts") as? List<*>).orEmpty()
+        val text = parts.mapNotNull { p ->
+            (p as? Map<*, *>)?.takeIf { it["thought"] != true }?.get("text") as? String
+        }.joinToString("").takeIf { it.isNotBlank() }
+        val blocked = ((root["promptFeedback"] as? Map<*, *>)?.get("blockReason") as? String)?.let { "blocked: $it" }
+        return text to (error ?: blocked ?: (candidate?.get("finishReason") as? String)?.takeIf { text == null })
+    }
+
+    private fun chatBody(service: Service, model: String, jpeg: ByteArray): String = buildString {
         val url = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)
         val prompt = if (service == Service.GEMINI) GEMINI_PROMPT else SYSTEM_PROMPT
         append("{\"model\":").append(LyricsAi.json(model))

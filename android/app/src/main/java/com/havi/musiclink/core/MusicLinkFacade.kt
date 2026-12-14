@@ -89,7 +89,7 @@ interface MusicLinkFacade {
     /** Moving covers (Settings ▸ Moving Covers): how the last cover's moving parts were picked. */
     val coverMotion: StateFlow<CoverMotionStatus>
 
-    /** The Google AI Studio key moving covers fall back to, masked ("AIzaSyD…x9Q2"), or null. */
+    /** The Google AI Studio key moving covers fall back to, masked ("AQ.Ab8xyz…x9Q2"), or null. */
     val geminiKey: StateFlow<String?>
 
     /** The moving parts of the cover now playing, for the phone's own Now Playing cover (Moving Covers on). */

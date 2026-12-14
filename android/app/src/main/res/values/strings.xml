@@ -110,8 +110,8 @@
     <string name="moving_covers_asking_again">Asking again…</string>
     <string name="moving_covers_paste_saved">Saved. Tap Ask Again to have Gemini look at this cover.</string>
     <string name="moving_covers_paste_empty">The clipboard is empty, or Android didn\'t let the app read it. Copy the key in Google AI Studio, come back and tap Paste.</string>
-    <string name="moving_covers_paste_lyrics_key">That\'s your AI Lyrics key. A Google AI Studio key starts with AIza.</string>
-    <string name="moving_covers_paste_not_key">No Google AI Studio key on the clipboard. Those start with AIza.</string>
+    <string name="moving_covers_paste_lyrics_key">That\'s your AI Lyrics key. A Google AI Studio key starts with AQ. (or AIza on older keys).</string>
+    <string name="moving_covers_paste_not_key">No Google AI Studio key on the clipboard. Those start with AQ. (or AIza on older keys). Tap the copy button next to the key in AI Studio, then Paste here.</string>
     <string name="moving_covers_last">Last Cover</string>
     <string name="moving_covers_none_yet">None yet</string>
     <string name="moving_covers_still">Stays still</string>

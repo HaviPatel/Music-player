@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The user's own AI keys: the OpenRouter "sk-or-..." or NVIDIA "nvapi-..." key for AI lyrics and
- * moving covers, and a Google AI Studio "AIza..." key as the moving covers' backup. Kept apart from
+ * moving covers, and a Google AI Studio key ("AQ...", or "AIza..." on older ones) as the moving covers' backup. Kept apart from
  * the other settings in their own app-private file, which backups skip (res/xml/backup_rules.xml,
  * res/xml/data_extraction_rules.xml), locked with the phone's Keystore ([KeyLock]), never logged.
  * A key saved before the lock is locked the first time it's read.
