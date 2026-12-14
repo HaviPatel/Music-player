@@ -57,6 +57,7 @@ hundred bytes and goes at once.
 - The watch controls the phone; it doesn't play music by itself (Apple Music has no Wear OS app).
 - Love / Shuffle / Repeat show only when the player puts them in its media session.
 - Library browsing and an always-on screen are not built yet.
-- The watch APK goes out as the `MusicLink-Watch` build artifact only; it isn't in any release.
-  First install needs ADB (for example an ADB installer app on the phone, over the watch's
+- The watch APK is published next to the phone app in the release `app` (`MusicLink-Watch.apk`)
+  and as the `MusicLink-Watch` build artifact. The phone app's in-app update doesn't install it on
+  the watch. First install needs ADB (for example an ADB installer app on the phone, over the watch's
   Wireless debugging).

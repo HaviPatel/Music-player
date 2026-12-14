@@ -15,7 +15,7 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   tile; same application id and keystore as the phone app (the Data Layer needs both). Phone side:
   `core/watch/` + `core/service/WatchListenerService.kt`. Names in `WatchCodec.kt` and
   `wear/.../WatchPaths.kt` must match. See `docs/WATCH-APP.md`. CI artifact `MusicLink-Watch`,
-  not in any release. Check: `./gradlew :wear:testDebugUnitTest :wear:assembleRelease`.
+  also published as `MusicLink-Watch.apk` in the release `app`. Check: `./gradlew :wear:testDebugUnitTest :wear:assembleRelease`.
 - `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples; `src/ui/` = the shared
   now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.

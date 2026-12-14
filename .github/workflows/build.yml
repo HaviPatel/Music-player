@@ -60,6 +60,7 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/MusicLink.apk
           cp app/build/outputs/apk/debug/app-debug.apk dist/MusicLink-debug.apk
+          cp wear/build/outputs/apk/release/wear-release.apk dist/MusicLink-Watch.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -68,16 +69,12 @@ jobs:
           path: android/dist/*.apk
           if-no-files-found: error
 
-      # The Pixel Watch app (docs/WATCH-APP.md). Not part of any release yet.
+      # The Pixel Watch app (docs/WATCH-APP.md); also published in the release "app".
       - name: Upload the watch APK
-        run: |
-          mkdir -p dist-watch
-          cp wear/build/outputs/apk/release/wear-release.apk dist-watch/MusicLink-Watch.apk
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: MusicLink-Watch
-          path: android/dist-watch/MusicLink-Watch.apk
+          path: android/dist/MusicLink-Watch.apk
           if-no-files-found: error
 
       # In-app updates (Settings > App Update) read app.json next to the APK in the release "app".
@@ -111,6 +108,7 @@ jobs:
           name: app
           path: |
             android/dist/MusicLink.apk
+            android/dist/MusicLink-Watch.apk
             android/dist/app.json
           if-no-files-found: error
 
