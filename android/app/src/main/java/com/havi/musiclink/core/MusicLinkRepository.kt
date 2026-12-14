@@ -58,6 +58,7 @@ import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.service.MusicLinkService
 import com.havi.musiclink.core.settings.AiKeyStore
+import com.havi.musiclink.core.settings.RetiredData
 import com.havi.musiclink.core.settings.SettingsStore
 import com.havi.musiclink.core.tempo.TempoService
 import com.havi.musiclink.core.update.AppUpdater
