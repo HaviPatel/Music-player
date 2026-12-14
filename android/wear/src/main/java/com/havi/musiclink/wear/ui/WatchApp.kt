@@ -73,11 +73,12 @@ private const val PX_PER_STEP = 36f
 fun WatchApp(link: WatchLink) {
     val state by link.state.collectAsStateWithLifecycle()
     val loaded by link.loaded.collectAsStateWithLifecycle()
+    val linkHint by link.linkHint.collectAsStateWithLifecycle()
     val song = state.song
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         CoverBackdrop(state)
         if (song == null) {
-            NoSongScreen(phoneSeen = state.phoneSeen, loaded = loaded, onRetry = link::sync)
+            NoSongScreen(phoneSeen = state.phoneSeen, loaded = loaded, hint = linkHint, onRetry = link::sync)
         } else {
             val pager = rememberPagerState { PAGES }
             val queueList = rememberLazyListState()
@@ -184,7 +185,7 @@ private fun VolumeArc(volume: Int, shownAt: Long) {
 }
 
 @Composable
-private fun NoSongScreen(phoneSeen: Boolean, loaded: Boolean, onRetry: () -> Unit) {
+private fun NoSongScreen(phoneSeen: Boolean, loaded: Boolean, hint: String?, onRetry: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(30.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -201,6 +202,10 @@ private fun NoSongScreen(phoneSeen: Boolean, loaded: Boolean, onRetry: () -> Uni
             14.sp,
             maxLines = 3,
         )
+        if (hint != null && !phoneSeen) {
+            Spacer(Modifier.height(6.dp))
+            Txt(hint, 11.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 4)
+        }
         if (loaded) {
             Spacer(Modifier.height(10.dp))
             GlassPill("Try Again", onClick = onRetry)

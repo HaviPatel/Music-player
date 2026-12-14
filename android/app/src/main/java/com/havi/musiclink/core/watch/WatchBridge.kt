@@ -112,20 +112,28 @@ internal class WatchBridge(
     fun start() {
         scope.launch {
             try {
-                val info = capabilityClient.getCapability(WatchPaths.WATCH_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await()
                 capabilityClient.addListener(capabilityListener, WatchPaths.WATCH_CAPABILITY)
-                onCapability(info)
             } catch (e: Exception) {
                 // No Play services / no Wear OS app on this phone: no watch to talk to.
-                log.i(TAG, "No watch link on this phone (${e.javaClass.simpleName})")
-                return@launch
+                // Keep going: a message from the watch still switches sending on.
+                log.i(TAG, "Couldn't watch for the Pixel Watch app (${e.javaClass.simpleName}: ${e.message})")
             }
+            lookForWatch()
             watchVolume()
             launch { watchPresent.flatMapLatest { if (it) nowItems() else emptyFlow() }.collectLatest { putNow(it) } }
             launch { watchPresent.flatMapLatest { if (it) coverItems() else emptyFlow() }.collectLatest { putCover(it) } }
             launch { watchPresent.flatMapLatest { if (it) lyricsItems() else emptyFlow() }.collectLatest { putLyrics(it) } }
             launch { watchPresent.flatMapLatest { if (it) queueItems() else emptyFlow() }.collectLatest { putQueue(it) } }
             launch { watchPresent.flatMapLatest { if (it) displayItems() else emptyFlow() }.collectLatest { putDisplay(it) } }
+        }
+    }
+
+    /** Asks Play services which watches have the Music Link watch app. */
+    private suspend fun lookForWatch() {
+        try {
+            onCapability(capabilityClient.getCapability(WatchPaths.WATCH_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await())
+        } catch (e: Exception) {
+            log.w(TAG, "Couldn't look for the watch (${e.javaClass.simpleName}: ${e.message})")
         }
     }
 
@@ -328,6 +336,11 @@ internal class WatchBridge(
             return
         }
         log.d(TAG, "Watch: $command")
+        // A message is proof that a watch with the app is there, whatever the capability lookup said.
+        if (!watchPresent.value) {
+            log.i(TAG, "Pixel Watch app said hello")
+            watchPresent.value = true
+        }
         when (command) {
             WatchCommand.Toggle -> controls.media(MediaCommand.TOGGLE)
             WatchCommand.Next -> controls.media(MediaCommand.NEXT)

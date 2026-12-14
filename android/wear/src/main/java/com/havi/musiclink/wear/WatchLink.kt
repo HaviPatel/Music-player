@@ -41,6 +41,12 @@ class WatchLink private constructor(context: Context) {
     val state: StateFlow<WatchState> = _state.asStateFlow()
 
     /** True once the first look at the saved items is done (before that, "no phone" isn't known). */
+    private val nodeClient = Wearable.getNodeClient(app)
+
+    /** What the last hello to the phone found, shown on the waiting screen. */
+    private val _linkHint = MutableStateFlow<String?>(null)
+    val linkHint: StateFlow<String?> = _linkHint.asStateFlow()
+
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
@@ -230,7 +236,16 @@ class WatchLink private constructor(context: Context) {
     fun turnOffDisplay() = send("poweroff")
 
     /** The app opened: the phone sends everything again (and finds this watch if it hadn't). */
-    fun sync() = send("sync")
+    fun sync() {
+        scope.launch {
+            val sent = sendNow("sync")
+            _linkHint.value = if (sent) {
+                "Your phone got the hello. If nothing shows, open Music Link on the phone once."
+            } else {
+                "Your watch can't see your phone right now. Check Bluetooth on both."
+            }
+        }
+    }
 
     /** Sends a button to the phone; suspends until sent so the tile can wait for it. */
     suspend fun sendNow(verb: String, arg: String = ""): Boolean {
@@ -249,12 +264,22 @@ class WatchLink private constructor(context: Context) {
         scope.launch { sendNow(verb, arg) }
     }
 
-    private suspend fun findPhone(): String? = try {
-        val info = capabilityClient.getCapability(WatchPaths.PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await()
-        (info.nodes.firstOrNull { it.isNearby } ?: info.nodes.firstOrNull())?.id.also { phoneNode = it }
-    } catch (e: Exception) {
-        Log.w(TAG, "Couldn't look for the phone", e)
-        null
+    private suspend fun findPhone(): String? {
+        try {
+            val info = capabilityClient.getCapability(WatchPaths.PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await()
+            val node = info.nodes.firstOrNull { it.isNearby } ?: info.nodes.firstOrNull()
+            if (node != null) return node.id.also { phoneNode = it }
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't look for the phone app", e)
+        }
+        // Fallback: the paired phone itself, even if it hasn't said it has Music Link yet.
+        return try {
+            val nodes = nodeClient.connectedNodes.await()
+            (nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull())?.id
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't look for the phone", e)
+            null
+        }
     }
 
     companion object {
