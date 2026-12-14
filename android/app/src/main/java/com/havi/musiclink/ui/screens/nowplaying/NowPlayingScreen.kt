@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,30 +97,24 @@ fun NowPlayingScreen(onShowDevices: () -> Unit, modifier: Modifier = Modifier) {
     val settings by musicLink.settings.collectAsStateWithLifecycle()
     // (artProgress, not stats: watching stats would read the signal strength every 5 s)
     val artProgress by musicLink.artProgress.collectAsStateWithLifecycle()
-    val coverMotion by musicLink.phoneCoverMotion.collectAsStateWithLifecycle()
     val systemActions = rememberSystemActions()
 
     DarkAppearance {
-        CompositionLocalProvider(
-            LocalPhoneCoverMotion provides coverMotion,
-            LocalShowMovingParts provides settings.showMovingParts,
-        ) {
-            NowPlayingContent(
-                nowPlaying = nowPlaying,
-                connection = connection,
-                hasNotificationAccess = permissions.notificationAccess,
-                appleMusicInstalled = permissions.appleMusicInstalled,
-                sourceFilter = settings.sourceFilter,
-                artProgress = if (settings.sendArtwork) artProgress else null,
-                onShowDevices = onShowDevices,
-                onCommand = musicLink::sendMediaCommand,
-                onSeek = musicLink::seekTo,
-                onGrantAccess = systemActions::openNotificationAccessSettings,
-                onOpenAppInfo = systemActions::openAppDetails,
-                onOpenAppleMusic = { systemActions.openAppleMusic() },
-                modifier = modifier,
-            )
-        }
+        NowPlayingContent(
+            nowPlaying = nowPlaying,
+            connection = connection,
+            hasNotificationAccess = permissions.notificationAccess,
+            appleMusicInstalled = permissions.appleMusicInstalled,
+            sourceFilter = settings.sourceFilter,
+            artProgress = if (settings.sendArtwork) artProgress else null,
+            onShowDevices = onShowDevices,
+            onCommand = musicLink::sendMediaCommand,
+            onSeek = musicLink::seekTo,
+            onGrantAccess = systemActions::openNotificationAccessSettings,
+            onOpenAppInfo = systemActions::openAppDetails,
+            onOpenAppleMusic = { systemActions.openAppleMusic() },
+            modifier = modifier,
+        )
     }
 }
 

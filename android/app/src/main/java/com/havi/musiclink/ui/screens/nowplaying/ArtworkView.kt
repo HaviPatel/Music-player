@@ -30,14 +30,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.havi.musiclink.core.art.PhoneCoverMotion
 import com.havi.musiclink.ui.components.SymbolIcon
 import com.havi.musiclink.ui.icons.Symbols
 import com.havi.musiclink.ui.theme.AppleMotion
 import com.havi.musiclink.ui.theme.AppleShapes
 
 @Immutable
-private data class ArtworkFrame(val trackKey: Any?, val image: ImageBitmap?, val motion: PhoneCoverMotion? = null)
+private data class ArtworkFrame(val trackKey: Any?, val image: ImageBitmap?)
 
 /** Artwork scale while paused — Apple Music's signature "shrink back" when you pause. */
 private const val PausedScale = 0.8f
@@ -67,12 +66,6 @@ fun ArtworkView(
         label = "artworkShadow",
     )
     val image = remember(artwork) { artwork?.takeUnless { it.isRecycled }?.asImageBitmap() }
-    // Moving Covers: the parts the AI picked move on this very image (not a late or older cover).
-    // (the same image, or the same song when the player swapped in an equal image)
-    val motion = LocalPhoneCoverMotion.current?.takeIf { m ->
-        artwork != null && (m.source === artwork || (trackKey as? TrackKey)?.trackId() == m.trackId)
-    }
-    val outline = LocalShowMovingParts.current
     val semantics = if (contentDescription != null) {
         Modifier.semantics {
             this.contentDescription = contentDescription
@@ -96,15 +89,12 @@ fun ArtworkView(
             .then(semantics),
     ) {
         Crossfade(
-            targetState = ArtworkFrame(trackKey, image, motion),
+            targetState = ArtworkFrame(trackKey, image),
             animationSpec = tween(durationMillis = 450),
             modifier = Modifier.fillMaxSize(),
             label = "artworkCrossfade",
         ) { frame ->
-            val moving = frame.motion
-            if (moving != null) {
-                MovingCoverImage(moving, animate = isPlaying, modifier = Modifier.fillMaxSize(), outline = outline)
-            } else if (frame.image != null) {
+            if (frame.image != null) {
                 Image(
                     bitmap = frame.image,
                     contentDescription = null,
@@ -136,5 +126,3 @@ fun ArtworkPlaceholder(modifier: Modifier = Modifier) {
         )
     }
 }
-
-private fun TrackKey.trackId(): String = PhoneCoverMotion.trackIdOf(packageName, title, artist, album)

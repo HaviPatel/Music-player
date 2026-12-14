@@ -321,34 +321,15 @@ Keep `SongArt.Renderer` swappable (a free image AI may replace `PixelScenes`). U
 
 - Song art v2 (Dec 12): Havi said song art only showed "premade" scenes (Neptune and shooting stars = STARRY_SPACE). Now the AI picks things from `PixelThings` sprites per part and the phone composes them (`Scene.COMPOSED`); the parser is forgiving; the no-AI fallback builds pictures from lyric words + feeling and never uses the space scene. Preview: /mnt/project-files/picture-mode/song-art-v2-preview.png.
 
-**Moving covers without a copy (Dec 13, 1.9.2):** on Havi's C3 the paused-cover copy is given back at start (`low RAM: no cover copy`, free heap < 2 x maxArtBytes + 100 KB), and 1.9.0/1.9.1 tied INFO features2 bit4 to that copy, so the app hid Moving Covers. Now bit4 is always set; with no copy, `motionTick` gives the UI a block of its own (`giveMotionBlock`, up to the copy's size, never leaving under 48 KB free, at least 12 KB), freed on `motionOff()`; it doesn't count in `coverCopyOk()`. Host check: `render_c3 ... motion` runs both paths.
-
 **Eyes on the C3 (Dec 12):** 1.8.0 (Picture mode) dropped `app.enableEyes()` from NowPlayingC3.ino and 1.8.1 and 1.9.0 shipped without it, so Eyes vanished (Havi was angry). 1.9.1 / picture-c3 1.1.1 put it back; `firmware/test/run_tests.sh` now fails if either sketch stops calling it. Album, Lyrics and Eyes must always stay.
 
-**Living covers (Dec 12, branch `claude/living-covers`, display 1.9.0, published Dec 12 on Havi's yes):** Havi's idea: no
-generated video; the phone "traces" the cover and an AI (NVIDIA Nemotron 3.5 Super VL, free on OpenRouter,
-his own key from Settings ▸ AI Lyrics, never hardcoded or logged) says which parts move and how (wheels
-spin, fire flickers, windows twinkle). Frame 0x15 COVER_MOTION, `features2` bit4, protocol v1.10
-(PROTOCOL §18). The device does the moving: `ui/CoverMotion.h` (integer only, the C3 has no FPU) keeps
-just the moving parts' pixels in the borrowed paused-cover copy (`startMotion`/`motionOff`; the copy still
-counts in `coverCopyOk` so the 1.6.0 low-RAM bug can't come back) and redraws them every 40 ms. It stops
-and puts the cover back exactly on a pause, new cover, view change, lyrics, eyes or a show.
-`tools/cover_motion.py` = reference encoder; host check: `render_c3 240 320 out cover.jpg motion frame.bin`.
-It must sit alongside Album, Lyrics and Eyes, never replace them. Real Apple motion covers: later.
-App side: `core/art/CoverMotionAi` (asks the model for `move|x0,y0,x1,y1|what` lines in 0–1000 boxes,
-reasoning off, forgiving parser), `core/art/CoverMotion` (tightens each box to the real pixels: circle for
-spin, warm bright pixels for flicker, small bright spots for twinkle, box less lettering for drift/sway;
-no-key fallback = twinkle on a dark cover with many small lights only), `core/protocol/CoverMotionWire`
-(patch runs + fitting to 2048 B / 160 patches), `core/art/CoverMotionService` (cache by cover CRC, AI
-paused after failures). `LinkEngine.startMotion` runs once the device answers ART_STATUS OK; the scheduler's
-MOTION slot goes after the cover and is paced like other bulk. Setting: Settings ▸ Artwork ▸ Moving Covers.
-Dec 12 (after Havi showed a Gemini plan): backup Gemini 3.8 Flash (own "AIza" key, Settings ▸ Moving Covers,
-Google's OpenAI-style endpoint, asked for boxes in its own ymin,xmin,ymax,xmax order), `CoverMotionBudget`
-(per-service daily share: OpenRouter free 25/day since lyrics share its 50, Gemini 100/day reset midnight
-Pacific, gaps between requests, pauses after refusals), AI answers saved for good in files/cover-motion/<crc>.txt
-(phone guesses are not saved). AI keys are locked with Android Keystore (`settings/KeyLock`). Left out of
-Gemini's plan on purpose: particles and a tinted default glow (new pixels), artist+album cache keys (wrong
-art for singles/deluxe), box-only maps (smear lettering), a decoded cover copy on the C3, background scans.
+**Moving covers were scrapped (Dec 14):** Havi tried them on the C3 (display 1.9.0 to 1.9.2) and on the
+phone (app 1.2.153 to 1.2.166) and said to remove them everywhere. All of it is gone: the app side
+(CoverMotion*, PhoneCoverMotion, MovingCover, Settings ▸ Moving Covers, the Google/Gemini key), the
+display side (`ui/CoverMotion.h`, `motionTick`) and the vectors. Frame 0x15 and INFO features2 bit4
+stay reserved (PROTOCOL §18); the app clears the old saved answers and Google key once
+(`settings/RetiredData`). Don't bring moving covers back unless Havi asks. AI keys stay locked with
+Android Keystore (`settings/KeyLock`).
 
 **Lyrics sync (Dec 12, app only):** lyrics timed for another version are kept and fitted (scaled for
 sped-up/slowed titles or when a shorter song would cut off the last lines), never dropped; plain lyrics

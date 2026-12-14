@@ -110,7 +110,6 @@ private fun failureText(status: AiLyricsStatus.Failed): String {
         when (status.reason) {
             AiLyricsFailure.NO_KEY -> R.string.ai_lyrics_fail_no_key
             AiLyricsFailure.NOT_A_KEY -> R.string.ai_lyrics_fail_not_a_key
-            AiLyricsFailure.GOOGLE_KEY -> R.string.ai_lyrics_fail_google_key
             AiLyricsFailure.BAD_KEY -> R.string.ai_lyrics_fail_bad_key
             AiLyricsFailure.NO_CREDIT -> R.string.ai_lyrics_fail_no_credit
             AiLyricsFailure.RATE_LIMITED -> R.string.ai_lyrics_fail_rate_limited

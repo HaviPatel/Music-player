@@ -93,14 +93,6 @@ fun SettingsScreen(
                     onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendArtwork = enabled) } },
                     icon = tileIcon(Symbols.Photo, colors.systemOrange),
                 )
-                // Always shown: covers move on the phone's Now Playing screen even with no display,
-                // or with a display program that can't move them.
-                SwitchRow(
-                    title = stringResource(R.string.settings_moving_covers),
-                    checked = settings.movingCovers,
-                    onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(movingCovers = enabled) } },
-                    icon = tileIcon(Symbols.PlayCircleFill, colors.systemPink),
-                )
                 SwitchRow(
                     title = stringResource(R.string.settings_lyrics),
                     checked = settings.sendLyrics,
@@ -109,9 +101,6 @@ fun SettingsScreen(
                     value = if (settings.sendLyrics) lyricsStatusText(lyrics) else null,
                 )
             }
-        }
-        if (settings.movingCovers) {
-            item(key = "moving-covers") { MovingCoversSection(musicLink, deviceInfo) }
         }
         if (settings.sendLyrics) {
             item(key = "ai-lyrics") { AiLyricsSection(settings, aiLyrics, musicLink) }

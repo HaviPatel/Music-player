@@ -15,10 +15,6 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
-import com.havi.musiclink.core.art.CoverMotionAi
-import com.havi.musiclink.core.art.CoverMotionService
-import com.havi.musiclink.core.art.PhoneCoverMotion
-import com.havi.musiclink.core.art.PhoneCoverMotionSource
 import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
@@ -42,8 +38,6 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
-import com.havi.musiclink.core.model.CoverMotionStatus
-import com.havi.musiclink.core.model.GeminiPaste
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayMode
@@ -113,15 +107,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     private val eyesConnected = MutableStateFlow(false)
     private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
     private val audioRoute = AudioRoute(app)
-    private val coverMotionService = CoverMotionService(
-        app,
-        log,
-        aiKey = aiKeys.key,
-        geminiKey = aiKeys.gemini,
-        aiFree = { settingsStore.settings.value.aiFree },
-        geminiFirst = { settingsStore.settings.value.geminiFirst },
-    )
-    private val phoneMotion = PhoneCoverMotionSource(mainScope, log, media.nowPlaying, settingsStore.settings, coverMotionService)
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -132,7 +117,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
         pacing = BulkPacing(), // (leaves the headphones room while music plays)
-        coverMotion = coverMotionService::frameFor,
         bluetoothAudio = { audioRoute.bluetooth },
         musicActive = audioRoute::musicActive,
         onCommand = ::onDeviceCommand,
@@ -198,13 +182,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val appUpdate: StateFlow<AppUpdateState> = appUpdater.state
     override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
-
-    override val coverMotion: StateFlow<CoverMotionStatus> = coverMotionService.status
-    override val phoneCoverMotion: StateFlow<PhoneCoverMotion?> = phoneMotion.current
-
-    override val geminiKey: StateFlow<String?> = aiKeys.gemini
-        .map { key -> key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey) }
-        .stateIn(mainScope, SharingStarted.Eagerly, aiKeys.gemini.value.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey))
 
     private fun aiLyricsState(key: String, status: AiLyricsStatus) = AiLyricsState(
         maskedKey = key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey),
@@ -303,6 +280,8 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         )
         bluetooth.register()
         watchBridge.start()
+        // Moving covers were taken out: drop what they left on the phone (saved answers, counts, the Google key).
+        mainScope.launch(Dispatchers.IO) { RetiredData.clear(app) }
         // AI lyrics switched on, or free / paid changed: ask again right away (no pause from before)
         mainScope.launch {
             settingsStore.settings.map { it.aiLyrics to it.aiFree }.distinctUntilChanged().drop(1).collect { lyricsAi.reset() }
@@ -476,14 +455,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun installAppUpdate() = appUpdater.install()
 
     override fun setAiKey(key: String?): Boolean {
-        val google = key?.takeUnless(LyricsAi::looksLikeKey)?.let(CoverMotionAi::findGeminiKey)
-        if (google != null) {
-            // A Google key pasted in AI Lyrics: it's the Moving Covers key, so it's kept there.
-            aiKeys.setGemini(google)
-            log.i(TAG, "Gemini key saved (pasted in AI Lyrics)")
-            lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.GOOGLE_KEY, null))
-            return false
-        }
         if (key != null && !LyricsAi.looksLikeKey(key)) {
             lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.NOT_A_KEY, null))
             return false
@@ -491,31 +462,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         aiKeys.set(key)
         lyricsAi.reset()
         log.i(TAG, if (key == null) "AI key removed" else "AI key saved (${LyricsAi.providerFor(key)?.label})")
-        return true
-    }
-
-    override fun pasteGeminiKey(clipboard: String): GeminiPaste {
-        val found = CoverMotionAi.findGeminiKey(clipboard)
-        return when {
-            found != null -> {
-                aiKeys.setGemini(found)
-                log.i(TAG, "Gemini key saved")
-                GeminiPaste.SAVED
-            }
-            clipboard.isBlank() -> GeminiPaste.EMPTY
-            LyricsAi.looksLikeKey(clipboard.trim()) -> GeminiPaste.LYRICS_KEY
-            else -> GeminiPaste.NOT_A_GOOGLE_KEY
-        }
-    }
-
-    override fun askCoverAgain() {
-        mainScope.launch { phoneMotion.askAgain() }
-    }
-
-    override fun setGeminiKey(key: String?): Boolean {
-        if (key != null && !CoverMotionAi.looksLikeGeminiKey(key)) return false
-        aiKeys.setGemini(key)
-        log.i(TAG, if (key == null) "Gemini key removed" else "Gemini key saved")
         return true
     }
 
