@@ -23,7 +23,7 @@ import java.util.Base64
  */
 object CoverMotionAi {
     /** Bump when the prompt or the parsing changes, so saved answers are asked again. */
-    const val PROMPT_VERSION = 1
+    const val PROMPT_VERSION = 3
 
     /** OpenRouter's name (":free" = the free copy, which NVIDIA logs); NVIDIA's own API names it differently. */
     const val OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl"
@@ -144,11 +144,13 @@ object CoverMotionAi {
         drift = clouds, smoke, fog
         sway = trees, grass, flags, hair in the wind
         pulse = a glow (neon, the sun, a moon's halo)
-        Never pick text, logos, faces or people's bodies.
+        still = a person, statue or bust that stands in or in front of a moving part (it is kept still)
+        Never make text, logos, faces, heads, statues, busts or people's bodies move.
+        When a person or statue is inside a moving part's box (legs standing on a shiny floor), add a still line for them.
         Answer one part per line, nothing else:
         move|x0,y0,x1,y1|what
         The box is the part's corners, from 0,0 at the top left to 1000,1000 at the bottom right. Keep boxes tight.
-        Give each wheel its own line. At most 8 lines. If nothing should move, answer NONE.
+        Give each wheel its own line. At most 8 moving lines, plus still lines. If nothing should move, answer NONE.
     """.trimIndent()
 
     /** Gemini is trained on boxes as [ymin, xmin, ymax, xmax]: asking in its own order avoids mix-ups. */
@@ -223,25 +225,27 @@ object CoverMotionAi {
         if (Regex("^\\W*none\\W*$", RegexOption.IGNORE_CASE).matches(t)) return emptyList()
         fromJson(t, n, yFirst)?.let { return it }
         val parts = ArrayList<CoverMotion.Part>()
-        for (line in t.lines()) {
-            partOf(line, n, yFirst)?.let { parts.add(it) }
-            if (parts.size >= MAX_PARTS) break
-        }
-        return parts.takeIf { it.isNotEmpty() }
+        for (line in t.lines()) partOf(line, n, yFirst)?.let { parts.add(it) }
+        return capMoving(parts).takeIf { it.isNotEmpty() }
     }
 
     private val WORD = Regex("[A-Za-z]+")
     private val NUMBER = Regex("-?\\d+(?:\\.\\d+)?")
 
     private fun partOf(line: String, n: Int, yFirst: Boolean): CoverMotion.Part? {
-        val hit = WORD.findAll(line).firstOrNull { MotionRule.ofWord(synonym(it.value)) != null } ?: return null
-        val rule = MotionRule.ofWord(synonym(hit.value)) ?: return null
+        val hit = WORD.findAll(line).firstOrNull { isStill(it.value) || MotionRule.ofWord(synonym(it.value)) != null } ?: return null
+        val still = isStill(hit.value)
+        val rule = if (still) MotionRule.PULSE else MotionRule.ofWord(synonym(hit.value)) ?: return null
         val afterRule = line.substring(hit.range.last + 1)
         val nums = NUMBER.findAll(afterRule).map { it.value.toDouble() }.take(4).toList()
         if (nums.size < 4) return null
         val what = afterRule.substringAfterLast('|', "").trim().take(40)
-        return box(rule, if (yFirst) xFirst(nums) else nums, n, what)
+        return box(rule, if (yFirst) xFirst(nums) else nums, n, what, still)
     }
+
+    /** "still" lines: what must stay still (a person in the water). */
+    private fun isStill(word: String): Boolean = word.lowercase() in STILL_WORDS
+    private val STILL_WORDS = setOf("still", "keep", "static", "freeze", "frozen")
 
     private fun fromJson(t: String, n: Int, yFirst: Boolean): List<CoverMotion.Part>? {
         val start = t.indexOfFirst { it == '[' || it == '{' }
@@ -259,20 +263,28 @@ object CoverMotionAi {
         return list.mapNotNull { item ->
             val m = item as? Map<*, *> ?: return@mapNotNull null
             val word = (m["move"] ?: m["rule"] ?: m["motion"]) as? String ?: return@mapNotNull null
-            val rule = MotionRule.ofWord(synonym(word)) ?: return@mapNotNull null
+            val still = isStill(word)
+            val rule = if (still) MotionRule.PULSE else MotionRule.ofWord(synonym(word)) ?: return@mapNotNull null
             val box2d = m["box_2d"] as? List<*>
             val raw = (box2d ?: m["box"] ?: m["bbox"]) as? List<*> ?: return@mapNotNull null
             val nums = raw.mapNotNull { (it as? Number)?.toDouble() }
             if (nums.size < 4) return@mapNotNull null
             val xy = if (box2d != null || yFirst) xFirst(nums) else nums
-            box(rule, xy, n, ((m["what"] ?: m["label"]) as? String).orEmpty().take(40))
-        }.take(MAX_PARTS)
+            box(rule, xy, n, ((m["what"] ?: m["label"]) as? String).orEmpty().take(40), still)
+        }.let(::capMoving)
     }
 
     /** [ymin, xmin, ymax, xmax] → [xmin, ymin, xmax, ymax]. */
     fun xFirst(nums: List<Double>): List<Double> = listOf(nums[1], nums[0], nums[3], nums[2])
 
-    private fun box(rule: MotionRule, nums: List<Double>, n: Int, what: String): CoverMotion.Part? {
+    /** At most [MAX_PARTS] moving parts, and as many still boxes (only kept with something moving). */
+    private fun capMoving(parts: List<CoverMotion.Part>): List<CoverMotion.Part> {
+        val moving = parts.filter { !it.still }.take(MAX_PARTS)
+        if (moving.isEmpty()) return emptyList()
+        return moving + parts.filter { it.still }.take(MAX_PARTS)
+    }
+
+    private fun box(rule: MotionRule, nums: List<Double>, n: Int, what: String, still: Boolean = false): CoverMotion.Part? {
         // 0..1 boxes (some models answer fractions) count as 0..1000
         val scale = if (nums.all { it in 0.0..1.0 }) 1000.0 else 1.0
         val v = nums.map { (it * scale).toInt() }
@@ -281,8 +293,8 @@ object CoverMotionAi {
         val y0 = CoverMotion.scaleBox(minOf(v[1], v[3]), n)
         val y1 = CoverMotion.scaleBox(maxOf(v[1], v[3]), n)
         if (x1 - x0 < 2 || y1 - y0 < 2) return null
-        if ((x1 - x0) * (y1 - y0) > n * n * 9 / 10 && rule !in WHOLE_OK) return null // "everything moves": no
-        return CoverMotion.Part(rule, x0, y0, x1, y1, what = what)
+        if (!still && (x1 - x0) * (y1 - y0) > n * n * 9 / 10 && rule !in WHOLE_OK) return null // "everything moves": no
+        return CoverMotion.Part(rule, x0, y0, x1, y1, what = what, still = still)
     }
 
     /** Rules whose parts may cover nearly the whole cover (the finder still picks just the lights). */

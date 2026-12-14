@@ -57,7 +57,7 @@ class CoverMotionBudgetTest {
     fun savedAnswerRoundTrip() {
         val saved = CoverMotionFile.Saved(
             220, "Super VL 3.5",
-            listOf(CoverMotion.Part(MotionRule.SPIN, 22, 132, 62, 176, what = "front wheel"), CoverMotion.Part(MotionRule.FLICKER, 1, 2, 30, 40, 0, 25)),
+            listOf(CoverMotion.Part(MotionRule.SPIN, 22, 132, 62, 176, what = "front wheel"), CoverMotion.Part(MotionRule.FLICKER, 1, 2, 30, 40, 0, 25), CoverMotion.Part(MotionRule.PULSE, 50, 60, 90, 210, what = "made-up dancer", still = true)),
         )
         val back = CoverMotionFile.decode(CoverMotionFile.encode(saved))!!
         assertEquals(220, back.n)

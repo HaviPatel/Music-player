@@ -125,7 +125,7 @@ internal class CoverMotionService(
             when (val outcome = CoverMotionAi.ask(transport, service, key, free, art.bytes, n)) {
                 is CoverMotionAi.Outcome.Done -> {
                     // Where each part is (its box on the $n px cover), so a part that lands in the wrong place shows in the log.
-                    val what = outcome.parts.joinToString { "${it.rule.word} ${it.what} at ${it.x0},${it.y0}-${it.x1},${it.y1}".trim() }.ifEmpty { "nothing" }
+                    val what = outcome.parts.joinToString { "${if (it.still) "still" else it.rule.word} ${it.what} at ${it.x0},${it.y0}-${it.x1},${it.y1}".trim() }.ifEmpty { "nothing" }
                     log.i(TAG, "${outcome.model} in ${outcome.millis} ms: $what")
                     return CoverMotionFile.Saved(n, service.label, outcome.parts)
                 }

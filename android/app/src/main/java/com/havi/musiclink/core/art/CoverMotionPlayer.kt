@@ -144,6 +144,7 @@ class CoverMotionPlayer(private val base: IntArray, val n: Int, regions: List<Mo
                     }
                     MotionRule.RIPPLE -> {
                         sx = x + rowDx
+                        if (!inMask(p, sx, sy)) sx = x // (never pull in what stands in the water)
                         val l = (px shr 16 and 0xFF) * 2 + (px shr 8 and 0xFF) + (px and 0xFF) * 2 // 0..1275
                         if (l > 816) pf = 205 + (sinU(x * 28 + y * 53 + q.a * 2) + 16384) * 90 / 32768
                     }

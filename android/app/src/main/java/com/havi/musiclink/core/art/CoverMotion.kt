@@ -33,6 +33,11 @@ object CoverMotion {
         val amount: Int = 0,
         /** What it is, for the log ("front wheel"). */
         val what: String = "",
+        /**
+         * A box that must stay still (a person standing in rippling water, a statue): every moving
+         * part leaves it, plus [STILL_MARGIN] px round it. [rule] means nothing then.
+         */
+        val still: Boolean = false,
     )
 
     /** Usual speed / amount per rule, in §18 units, when the model gives none. */
@@ -62,7 +67,13 @@ object CoverMotion {
         val luma = IntArray(n * n) { lumaOf(argb[it]) }
         val byRule = LinkedHashMap<MotionRule, MutableList<Pair<Part, BooleanArray>>>()
         val taken = BooleanArray(n * n)
+        for (raw in parts) { // still boxes first: no moving part may take their pixels
+            if (!raw.still) continue
+            val p = clip(raw.copy(x0 = raw.x0 - STILL_MARGIN, y0 = raw.y0 - STILL_MARGIN, x1 = raw.x1 + STILL_MARGIN, y1 = raw.y1 + STILL_MARGIN), n) ?: continue
+            for (y in p.y0 until p.y1) for (x in p.x0 until p.x1) taken[y * n + x] = true
+        }
         for (raw in parts) {
+            if (raw.still) continue
             val p = clip(raw, n) ?: continue
             val mask = maskFor(p, argb, luma, n)
             for (i in mask.indices) { // a pixel moves one way only: the first part wins
@@ -108,6 +119,10 @@ object CoverMotion {
     }
 
     private val PER_SPOT = setOf(MotionRule.TWINKLE, MotionRule.BLINK, MotionRule.DRIFT, MotionRule.PULSE)
+    /** Ripple keeps this far (px) from anything standing in the water, so its wobble never reaches it. */
+    private const val RIPPLE_MARGIN = 4
+    /** Px kept still round a still box, so a wobble next to it never pulls its edge. */
+    const val STILL_MARGIN = 4
     private const val SMALL_SPOT = 64 // px of a spot's box: windows, stars
     private const val MAX_SPOT = 900 // bigger bright areas aren't lights
 
@@ -163,7 +178,10 @@ object CoverMotion {
                 inBox { _, _, i -> luma[i] > med + 30 }
                 grow(m, n, p, 1)
             }
-            MotionRule.RIPPLE -> inBox { _, _, _ -> true }
+            MotionRule.RIPPLE -> { // the water, less what stands in it (a person, a post) and a margin round it
+                inBox { _, _, _ -> true }
+                dropLettering(m, luma, n, p, ring = RIPPLE_MARGIN)
+            }
             MotionRule.DRIFT, MotionRule.SWAY -> { // the box, less lettering on top of it
                 inBox { _, _, _ -> true }
                 dropLettering(m, luma, n, p)
@@ -173,7 +191,7 @@ object CoverMotion {
     }
 
     /** Pixels far brighter or darker than the box (text on a cloud) and a 1 px ring round them. */
-    private fun dropLettering(m: BooleanArray, luma: IntArray, n: Int, p: Part) {
+    private fun dropLettering(m: BooleanArray, luma: IntArray, n: Int, p: Part, ring: Int = 1) {
         val vals = ArrayList<Int>()
         for (y in p.y0 until p.y1) for (x in p.x0 until p.x1) if (m[y * n + x]) vals.add(luma[y * n + x])
         if (vals.size < 16) return
@@ -186,7 +204,7 @@ object CoverMotion {
         for (i in odd) {
             val ox = i % n
             val oy = i / n
-            for (yy in max(0, oy - 1)..min(n - 1, oy + 1)) for (xx in max(0, ox - 1)..min(n - 1, ox + 1)) m[yy * n + xx] = false
+            for (yy in max(0, oy - ring)..min(n - 1, oy + ring)) for (xx in max(0, ox - ring)..min(n - 1, ox + ring)) m[yy * n + xx] = false
         }
     }
 

@@ -40,6 +40,28 @@ class CoverMotionPlayerTest {
     }
 
     @Test
+    fun aStillBoxStaysStillInsideRipplingWater() {
+        val base = cover()
+        val parts = listOf(
+            CoverMotion.Part(MotionRule.RIPPLE, 0, 50, n, n, what = "made-up shiny floor"),
+            CoverMotion.Part(MotionRule.PULSE, 40, 30, 60, n, what = "made-up figure", still = true),
+        )
+        val player = CoverMotionPlayer(base, n, CoverMotion.regions(base, n, parts))
+        val out = IntArray(n * n)
+        var outside = 0
+        for (t in 0L until 2000L step 100) {
+            player.render(t, out)
+            for (i in out.indices) {
+                if (out[i] == base[i]) continue
+                val x = i % n
+                assertTrue("the figure and a margin round it stay still", x < 40 - CoverMotion.STILL_MARGIN || x >= 60 + CoverMotion.STILL_MARGIN)
+                outside++
+            }
+        }
+        assertTrue("the rest of the floor ripples", outside > 0)
+    }
+
+    @Test
     fun twinkleChangesBrightnessOverTime() {
         val base = IntArray(n * n) { 0xFF101010.toInt() }
         for (k in 0 until 12) {

@@ -85,6 +85,7 @@ class CoverMotionBudget(
  */
 object CoverMotionFile {
     private const val HEADER = "cover-motion"
+    private const val STILL_WORD = "still"
 
     /** [source]: which service answered ("Super VL 3.5", "Gemini"), for Settings. */
     class Saved(val n: Int, val source: String, val parts: List<CoverMotion.Part>)
@@ -92,7 +93,7 @@ object CoverMotionFile {
     fun encode(saved: Saved): List<String> = buildList {
         add("$HEADER ${CoverMotionAi.PROMPT_VERSION} ${saved.n} ${saved.source.replace('\n', ' ')}")
         for (p in saved.parts) {
-            add("${p.rule.word} ${p.x0} ${p.y0} ${p.x1} ${p.y1} ${p.speed} ${p.amount} ${p.what.replace('\n', ' ')}")
+            add("${if (p.still) STILL_WORD else p.rule.word} ${p.x0} ${p.y0} ${p.x1} ${p.y1} ${p.speed} ${p.amount} ${p.what.replace('\n', ' ')}")
         }
     }
 
@@ -104,9 +105,10 @@ object CoverMotionFile {
         val parts = lines.drop(1).filter { it.isNotBlank() }.map { line ->
             val f = line.split(' ', limit = 8)
             if (f.size < 7) return null
-            val rule = MotionRule.ofWord(f[0]) ?: return null
+            val still = f[0] == STILL_WORD
+            val rule = if (still) MotionRule.PULSE else MotionRule.ofWord(f[0]) ?: return null
             val v = f.subList(1, 7).map { it.toIntOrNull() ?: return null }
-            CoverMotion.Part(rule, v[0], v[1], v[2], v[3], v[4], v[5], f.getOrElse(7) { "" })
+            CoverMotion.Part(rule, v[0], v[1], v[2], v[3], v[4], v[5], f.getOrElse(7) { "" }, still)
         }
         return Saved(n, head.getOrElse(3) { "" }, parts)
     }

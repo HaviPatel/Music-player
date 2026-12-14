@@ -158,6 +158,21 @@ class CoverMotionAiTest {
         assertNull(CoverMotionAi.findGeminiKey("AQ.short"))
     }
 
+    @Test
+    fun stillLinesKeepPeopleOutOfMovingParts() {
+        val parts = CoverMotionAi.parse(
+            "ripple|0,700,1000,1000|made-up shiny floor\nstill|600,400,800,1000|made-up dancer",
+            1000,
+        )!!
+        assertEquals(2, parts.size)
+        assertFalse(parts[0].still)
+        assertEquals(MotionRule.RIPPLE, parts[0].rule)
+        assertTrue(parts[1].still)
+        assertEquals(600, parts[1].x0)
+        // still boxes alone move nothing
+        assertNull(CoverMotionAi.parse("still|600,400,800,1000|made-up dancer", 1000))
+    }
+
     private companion object {
         // Made up, shaped like an OpenRouter key.
         const val KEY = "sk-or-v1-made-up-test-key"

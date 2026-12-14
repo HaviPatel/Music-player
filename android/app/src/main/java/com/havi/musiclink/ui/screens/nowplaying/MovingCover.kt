@@ -63,11 +63,10 @@ fun MovingCoverImage(motion: PhoneCoverMotion, animate: Boolean, modifier: Modif
             return@LaunchedEffect
         }
         val start = withFrameMillis { it }
-        var last = Long.MIN_VALUE
+        val gate = FrameGate(FrameMillis)
         while (true) {
             withFrameMillis { now ->
-                if (now - last >= FrameMillis) {
-                    last = now
+                if (gate.due(now)) {
                     motion.player.render(now - start, buffer)
                     val next = 1 - shown
                     bitmaps[next].setPixels(buffer, 0, n, 0, 0, n, n)
@@ -93,10 +92,10 @@ fun MovingCoverImage(motion: PhoneCoverMotion, animate: Boolean, modifier: Modif
             val k = size.width / n
             val stroke = 2.dp.toPx()
             for (part in motion.parts) {
-                val color = outlineColor(part.rule)
+                val color = if (part.still) Color.LightGray else outlineColor(part.rule)
                 val topLeft = Offset(part.x0 * k, part.y0 * k)
                 drawRect(color, topLeft, Size((part.x1 - part.x0) * k, (part.y1 - part.y0) * k), style = Stroke(stroke))
-                val label = "${part.rule.word} ${part.what}".trim()
+                val label = "${if (part.still) "still" else part.rule.word} ${part.what}".trim()
                 drawText(
                     measurer,
                     label,
@@ -107,6 +106,22 @@ fun MovingCoverImage(motion: PhoneCoverMotion, animate: Boolean, modifier: Modif
                 )
             }
         }
+    }
+}
+
+/**
+ * About one frame every [everyMs]: the first frame is always due. (The first version started from
+ * Long.MIN_VALUE, and "now - Long.MIN_VALUE" overflows to a negative number, so no frame was ever
+ * due and the cover never moved.)
+ */
+internal class FrameGate(private val everyMs: Long) {
+    private var last: Long? = null
+
+    fun due(now: Long): Boolean {
+        val l = last
+        if (l != null && now - l < everyMs) return false
+        last = now
+        return true
     }
 }
 
