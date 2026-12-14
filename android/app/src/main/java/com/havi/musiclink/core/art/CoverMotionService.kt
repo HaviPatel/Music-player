@@ -34,6 +34,8 @@ internal class CoverMotionService(
     private val aiKey: StateFlow<String>,
     private val geminiKey: StateFlow<String>,
     private val aiFree: () -> Boolean,
+    /** Ask Gemini before the AI lyrics key's service (when a Google key is saved). */
+    private val geminiFirst: () -> Boolean = { false },
     private val transport: LyricsAiClient.Transport = LyricsAiClient.UrlTransport(),
 ) {
     private val dir = File(context.applicationContext.filesDir, "cover-motion")
@@ -46,7 +48,13 @@ internal class CoverMotionService(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Worked>?): Boolean = size > MEMORY_ENTRIES
     }
 
-    private class Worked(val regions: List<MotionRegion>, val status: CoverMotionStatus)
+    private class Worked(val parts: List<CoverMotion.Part>, val regions: List<MotionRegion>, val status: CoverMotionStatus)
+
+    /** What the AI (or the phone) picked on a cover: its [parts] (the boxes) and the moving pixels. */
+    class Picked(val parts: List<CoverMotion.Part>, val regions: List<MotionRegion>)
+
+    /** The covers last worked out for the display and for the phone (Ask Again forgets them). */
+    @Volatile private var lastDisplayCrc: Long? = null
 
     private val _status = MutableStateFlow(CoverMotionStatus())
     val status: StateFlow<CoverMotionStatus> = _status.asStateFlow()
@@ -55,19 +63,34 @@ internal class CoverMotionService(
     suspend fun frameFor(trackId: Long, art: EncodedArt): ByteArray? = withContext(Dispatchers.IO) {
         val worked = oneAtATime.withLock { synchronized(memory) { memory[art.crc32] } ?: work(art) }
         _status.value = worked.status
+        lastDisplayCrc = art.crc32
         if (worked.regions.isEmpty()) null else CoverMotionFrames.encode(trackId, art.crc32, art.width, worked.regions)
     }
 
     /** The moving parts of [art] for the phone's own cover (no display needed); empty: it stays still. */
-    suspend fun regionsFor(art: EncodedArt): List<MotionRegion> = withContext(Dispatchers.IO) {
+    suspend fun pickedFor(art: EncodedArt): Picked = withContext(Dispatchers.IO) {
         val worked = oneAtATime.withLock { synchronized(memory) { memory[art.crc32] } ?: work(art) }
         _status.value = worked.status
-        worked.regions
+        Picked(worked.parts, worked.regions)
+    }
+
+    /**
+     * Ask Again: drops the saved answers for the phone's cover [phoneCrc] and the display's last
+     * cover, so the next look asks the AI afresh (in the order the user picked).
+     */
+    suspend fun forget(phoneCrc: Long?) = withContext(Dispatchers.IO) {
+        oneAtATime.withLock {
+            for (crc in listOfNotNull(phoneCrc, lastDisplayCrc)) {
+                synchronized(memory) { memory.remove(crc) }
+                fileFor(crc).delete()
+            }
+        }
+        log.i(TAG, "Moving parts forgotten for the cover now playing: asking again")
     }
 
     private fun work(art: EncodedArt): Worked {
         val n = art.width
-        if (n != art.height || n <= 0) return Worked(emptyList(), CoverMotionStatus(CoverMotionStatus.Source.PHONE))
+        if (n != art.height || n <= 0) return Worked(emptyList(), emptyList(), CoverMotionStatus(CoverMotionStatus.Source.PHONE))
         val pixels = IntArray(n * n)
         art.preview.getPixels(pixels, 0, n, 0, 0, n, n)
 
@@ -80,19 +103,18 @@ internal class CoverMotionService(
             } ?: (CoverMotion.fallback(pixels, n) to CoverMotionStatus(CoverMotionStatus.Source.PHONE))
         }
         val regions = CoverMotion.regions(pixels, n, parts)
-        val worked = Worked(regions, status.copy(parts = regions.size))
+        val worked = Worked(parts, regions, status.copy(parts = regions.size))
         // A phone guess is kept for this run only, so an AI can be asked about the cover another day.
         synchronized(memory) { memory[art.crc32] = worked }
         return worked
     }
 
-    /** The first AI answer, trying the AI lyrics key's service then Gemini; null to let the phone guess. */
+    /** The first AI answer (the AI lyrics key's service and Gemini, in the order the user picked); null to let the phone guess. */
     private fun askAi(art: EncodedArt, n: Int): CoverMotionFile.Saved? {
         val free = aiFree()
-        val tries = listOfNotNull(
-            Service.forLyricsKey(aiKey.value)?.let { it to aiKey.value },
-            geminiKey.value.takeIf(CoverMotionAi::looksLikeGeminiKey)?.let { Service.GEMINI to it },
-        )
+        val lyricsTry = Service.forLyricsKey(aiKey.value)?.let { it to aiKey.value }
+        val geminiTry = geminiKey.value.takeIf(CoverMotionAi::looksLikeGeminiKey)?.let { Service.GEMINI to it }
+        val tries = if (geminiFirst()) listOfNotNull(geminiTry, lyricsTry) else listOfNotNull(lyricsTry, geminiTry)
         for ((service, key) in tries) {
             val limits = CoverMotionBudget.limitsFor(service, free)
             if (!budget.canAsk(service, limits)) {
@@ -102,7 +124,8 @@ internal class CoverMotionService(
             budget.spend(service, limits)
             when (val outcome = CoverMotionAi.ask(transport, service, key, free, art.bytes, n)) {
                 is CoverMotionAi.Outcome.Done -> {
-                    val what = outcome.parts.joinToString { "${it.rule.word} ${it.what}".trim() }.ifEmpty { "nothing" }
+                    // Where each part is (its box on the $n px cover), so a part that lands in the wrong place shows in the log.
+                    val what = outcome.parts.joinToString { "${it.rule.word} ${it.what} at ${it.x0},${it.y0}-${it.x1},${it.y1}".trim() }.ifEmpty { "nothing" }
                     log.i(TAG, "${outcome.model} in ${outcome.millis} ms: $what")
                     return CoverMotionFile.Saved(n, service.label, outcome.parts)
                 }

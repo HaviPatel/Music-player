@@ -2,6 +2,7 @@ package com.havi.musiclink.core
 
 import com.havi.musiclink.core.model.AiLyricsState
 import com.havi.musiclink.core.model.CoverMotionStatus
+import com.havi.musiclink.core.model.GeminiPaste
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
@@ -197,4 +198,10 @@ interface MusicLinkFacade {
 
     /** Saves the Google AI Studio key ([key] null: removes it); false (and nothing saved) if it isn't one. */
     fun setGeminiKey(key: String?): Boolean
+
+    /** Settings ▸ Moving Covers ▸ Paste: finds the Google AI Studio key in [clipboard] and saves it. */
+    fun pasteGeminiKey(clipboard: String): GeminiPaste
+
+    /** Settings ▸ Moving Covers ▸ Ask Again: the cover now playing is looked at afresh by the AI. */
+    fun askCoverAgain()
 }

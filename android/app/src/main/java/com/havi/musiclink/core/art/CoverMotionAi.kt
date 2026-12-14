@@ -58,6 +58,15 @@ object CoverMotionAi {
         return k.startsWith("AIza") && k.length in 30..80 && k.all { it.isLetterOrDigit() || it == '-' || it == '_' }
     }
 
+    /**
+     * The Google AI Studio key in [text], wherever it sits: copied with quotes, a label
+     * ("GEMINI_API_KEY=…"), spaces or a line break round it. Null when there's none.
+     */
+    fun findGeminiKey(text: String): String? =
+        GEMINI_KEY_IN_TEXT.find(text)?.value?.takeIf(::looksLikeGeminiKey)
+
+    private val GEMINI_KEY_IN_TEXT = Regex("AIza[0-9A-Za-z_-]{26,76}")
+
     fun model(service: Service, free: Boolean): String = when (service) {
         Service.OPENROUTER -> if (free) "$OPENROUTER_MODEL:free" else OPENROUTER_MODEL
         Service.NVIDIA -> NVIDIA_MODEL

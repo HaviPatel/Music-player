@@ -102,7 +102,10 @@ fun NowPlayingScreen(onShowDevices: () -> Unit, modifier: Modifier = Modifier) {
     val systemActions = rememberSystemActions()
 
     DarkAppearance {
-        CompositionLocalProvider(LocalPhoneCoverMotion provides coverMotion) {
+        CompositionLocalProvider(
+            LocalPhoneCoverMotion provides coverMotion,
+            LocalShowMovingParts provides settings.showMovingParts,
+        ) {
             NowPlayingContent(
                 nowPlaying = nowPlaying,
                 connection = connection,

@@ -130,6 +130,17 @@ class CoverMotionAiTest {
         assertTrue((CoverMotionAi.ask(busy, CoverMotionAi.Service.GEMINI, GEMINI_KEY, true, byteArrayOf(1), n) as CoverMotionAi.Outcome.Failed).busy)
     }
 
+    @Test
+    fun googleKeyIsFoundWhereverItSitsOnTheClipboard() {
+        assertEquals(GEMINI_KEY, CoverMotionAi.findGeminiKey(GEMINI_KEY))
+        assertEquals(GEMINI_KEY, CoverMotionAi.findGeminiKey("  \"$GEMINI_KEY\"\n"))
+        assertEquals(GEMINI_KEY, CoverMotionAi.findGeminiKey("GEMINI_API_KEY=$GEMINI_KEY"))
+        assertEquals(GEMINI_KEY, CoverMotionAi.findGeminiKey("Your API key: $GEMINI_KEY (keep it secret)"))
+        assertNull(CoverMotionAi.findGeminiKey(""))
+        assertNull(CoverMotionAi.findGeminiKey(KEY))
+        assertNull(CoverMotionAi.findGeminiKey("AIza-too-short"))
+    }
+
     private companion object {
         // Made up, shaped like an OpenRouter key.
         const val KEY = "sk-or-v1-made-up-test-key"

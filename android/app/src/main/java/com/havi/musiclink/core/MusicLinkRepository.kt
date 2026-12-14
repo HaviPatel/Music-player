@@ -43,6 +43,7 @@ import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
 import com.havi.musiclink.core.model.CoverMotionStatus
+import com.havi.musiclink.core.model.GeminiPaste
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayMode
@@ -116,6 +117,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         aiKey = aiKeys.key,
         geminiKey = aiKeys.gemini,
         aiFree = { settingsStore.settings.value.aiFree },
+        geminiFirst = { settingsStore.settings.value.geminiFirst },
     )
     private val phoneMotion = PhoneCoverMotionSource(mainScope, log, media.nowPlaying, settingsStore.settings, coverMotionService)
     private val engine = LinkEngine(
@@ -408,6 +410,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override fun installAppUpdate() = appUpdater.install()
 
     override fun setAiKey(key: String?): Boolean {
+        val google = key?.takeUnless(LyricsAi::looksLikeKey)?.let(CoverMotionAi::findGeminiKey)
+        if (google != null) {
+            // A Google key pasted in AI Lyrics: it's the Moving Covers key, so it's kept there.
+            aiKeys.setGemini(google)
+            log.i(TAG, "Gemini key saved (pasted in AI Lyrics)")
+            lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.GOOGLE_KEY, null))
+            return false
+        }
         if (key != null && !LyricsAi.looksLikeKey(key)) {
             lyricsAi.reset(AiLyricsStatus.Failed(AiLyricsFailure.NOT_A_KEY, null))
             return false
@@ -416,6 +426,24 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         lyricsAi.reset()
         log.i(TAG, if (key == null) "AI key removed" else "AI key saved (${LyricsAi.providerFor(key)?.label})")
         return true
+    }
+
+    override fun pasteGeminiKey(clipboard: String): GeminiPaste {
+        val found = CoverMotionAi.findGeminiKey(clipboard)
+        return when {
+            found != null -> {
+                aiKeys.setGemini(found)
+                log.i(TAG, "Gemini key saved")
+                GeminiPaste.SAVED
+            }
+            clipboard.isBlank() -> GeminiPaste.EMPTY
+            LyricsAi.looksLikeKey(clipboard.trim()) -> GeminiPaste.LYRICS_KEY
+            else -> GeminiPaste.NOT_A_GOOGLE_KEY
+        }
+    }
+
+    override fun askCoverAgain() {
+        mainScope.launch { phoneMotion.askAgain() }
     }
 
     override fun setGeminiKey(key: String?): Boolean {

@@ -74,4 +74,42 @@ class CoverMotionPlayerTest {
         assertEquals(-16384, CoverMotionPlayer.sinU(192))
         assertEquals(CoverMotionPlayer.sinU(10), CoverMotionPlayer.sinU(266))
     }
+
+    @Test
+    fun aMadeUpSpaceCoverMovesEnoughToSee() {
+        // A dark sky with stars, a pale figure and a planet with lights (all made up).
+        val m = 360
+        val rnd = java.util.Random(4)
+        fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        val px = IntArray(m * m) { i -> rgb(10, 40 + i / m / 12, 50 + i / m / 10) }
+        repeat(140) {
+            val v = 150 + rnd.nextInt(100)
+            px[rnd.nextInt(m) + rnd.nextInt(m) * m] = rgb(v, v, v)
+        }
+        for (y in 90 until 200) for (x in 60 until 130) {
+            if ((x - 95) * (x - 95) / 1225.0 + (y - 145) * (y - 145) / 3025.0 < 1) {
+                val v = 170 + (x * 7 + y * 3) % 60
+                px[y * m + x] = rgb(v, v, v + 10)
+            }
+        }
+        for (y in 200 until 350) for (x in 190 until 340) {
+            val dx = x - 265
+            val dy = y - 275
+            if (dx * dx + dy * dy < 70 * 70) {
+                px[y * m + x] = if ((x / 9 + y / 7) % 3 == 0) rgb(40, 90, 60) else rgb(20, 50, 110)
+                if ((x * 31 + y * 17) % 23 == 0) px[y * m + x] = rgb(255, 220, 140)
+            }
+        }
+        val parts = listOf(
+            CoverMotion.Part(MotionRule.TWINKLE, 0, 0, m, m, what = "stars"),
+            CoverMotion.Part(MotionRule.DRIFT, 55, 85, 135, 205, what = "figure"),
+            CoverMotion.Part(MotionRule.SPIN, 195, 205, 335, 345, what = "planet"),
+        )
+        val player = CoverMotionPlayer(px, m, CoverMotion.regions(px, m, parts))
+        val out = IntArray(m * m)
+        player.render(1000, out)
+        fun luma(c: Int) = ((c shr 16 and 255) * 2 + (c shr 8 and 255) * 5 + (c and 255)) / 8
+        val clearlyChanged = out.indices.count { kotlin.math.abs(luma(out[it]) - luma(px[it])) > 25 }
+        assertTrue("$clearlyChanged pixels clearly changed", clearlyChanged > m * m / 50)
+    }
 }

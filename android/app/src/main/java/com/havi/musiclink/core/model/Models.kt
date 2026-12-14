@@ -188,6 +188,10 @@ data class AppSettings(
      * user's AI key, the phone guesses without one. The cover itself is never redrawn.
      */
     val movingCovers: Boolean = true,
+    /** Moving Covers: ask Gemini (the user's Google key) before Nemotron Super VL, when that key is saved. */
+    val geminiFirst: Boolean = true,
+    /** Moving Covers: outline where the AI said each part is, on the phone's Now Playing cover. */
+    val showMovingParts: Boolean = false,
     val startOnBoot: Boolean = true,
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,
@@ -231,7 +235,7 @@ sealed interface AiLyricsStatus {
     data class Failed(val reason: AiLyricsFailure, val detail: String?) : AiLyricsStatus
 }
 
-enum class AiLyricsFailure { NO_KEY, NOT_A_KEY, BAD_KEY, NO_CREDIT, RATE_LIMITED, UNREACHABLE, BAD_ANSWER }
+enum class AiLyricsFailure { NO_KEY, NOT_A_KEY, GOOGLE_KEY, BAD_KEY, NO_CREDIT, RATE_LIMITED, UNREACHABLE, BAD_ANSWER }
 
 /**
  * PROTOCOL.md §16: the display's memory, as its last MEMORY frame said (bytes). [largestBlock] is the
@@ -281,4 +285,15 @@ data class CoverMotionStatus(
         /** No AI could be asked (no key, busy, or today's allowance used): the phone's own guess. */
         PHONE,
     }
+}
+
+/** What Settings ▸ Moving Covers ▸ Paste found on the clipboard. */
+enum class GeminiPaste {
+    SAVED,
+    /** Nothing on the clipboard (or Android didn't let the app read it). */
+    EMPTY,
+    /** The AI Lyrics key (OpenRouter or NVIDIA): that one goes in AI Lyrics. */
+    LYRICS_KEY,
+    /** Text, but no "AIza…" key in it. */
+    NOT_A_GOOGLE_KEY,
 }
