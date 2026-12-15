@@ -53,22 +53,31 @@ jobs:
         run: bash ../tools/depth-covers/fetch_model.sh
 
       - name: Unit tests
-        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :wear:testDebugUnitTest
 
       - name: Build APKs
-        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease :wear:assembleRelease
 
       - name: Name APKs
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/MusicLink.apk
           cp app/build/outputs/apk/debug/app-debug.apk dist/MusicLink-debug.apk
+          cp wear/build/outputs/apk/release/wear-release.apk dist/MusicLink-Watch.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: MusicLink-apk
           path: android/dist/*.apk
+          if-no-files-found: error
+
+      # The Pixel Watch app (docs/WATCH-APP.md); also published in the release "app".
+      - name: Upload the watch APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MusicLink-Watch
+          path: android/dist/MusicLink-Watch.apk
           if-no-files-found: error
 
       # In-app updates (Settings > App Update) read app.json next to the APK in the release "app".
@@ -102,6 +111,7 @@ jobs:
           name: app
           path: |
             android/dist/MusicLink.apk
+            android/dist/MusicLink-Watch.apk
             android/dist/app.json
           if-no-files-found: error
 
@@ -110,7 +120,9 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-test-reports
-          path: android/app/build/reports/
+          path: |
+            android/app/build/reports/
+            android/wear/build/reports/
 
   interop:
     name: Protocol interop (Kotlin ⇄ C++)

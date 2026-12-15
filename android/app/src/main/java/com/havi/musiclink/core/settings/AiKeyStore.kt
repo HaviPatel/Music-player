@@ -6,29 +6,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The user's own AI keys: the OpenRouter "sk-or-..." or NVIDIA "nvapi-..." key for AI lyrics and
- * moving covers, and a Google AI Studio "AIza..." key as the moving covers' backup. Kept apart from
- * the other settings in their own app-private file, which backups skip (res/xml/backup_rules.xml,
+ * The user's own AI key: the OpenRouter "sk-or-..." or NVIDIA "nvapi-..." key for AI lyrics and
+ * song art. Kept apart from the other settings in their own app-private file, which backups skip (res/xml/backup_rules.xml,
  * res/xml/data_extraction_rules.xml), locked with the phone's Keystore ([KeyLock]), never logged.
  * A key saved before the lock is locked the first time it's read.
  */
 internal class AiKeyStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private val _key = MutableStateFlow(read(KEY))
-    private val _gemini = MutableStateFlow(read(GEMINI))
 
     /** The AI lyrics key, or "" without one. */
     val key: StateFlow<String> = _key.asStateFlow()
 
-    /** The Google AI Studio key, or "" without one. */
-    val gemini: StateFlow<String> = _gemini.asStateFlow()
-
     fun set(value: String?) {
         _key.value = write(KEY, value)
-    }
-
-    fun setGemini(value: String?) {
-        _gemini.value = write(GEMINI, value)
     }
 
     private fun read(name: String): String {
@@ -50,10 +41,9 @@ internal class AiKeyStore(context: Context) {
         return v
     }
 
-    private companion object {
+    companion object {
         /** shared_prefs/ai_lyrics.xml: the name the backup rules exclude. */
         const val FILE = "ai_lyrics"
-        const val KEY = "key"
-        const val GEMINI = "gemini"
+        private const val KEY = "key"
     }
 }

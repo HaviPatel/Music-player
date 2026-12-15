@@ -114,6 +114,10 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
 
+    // Pixel Watch app link (core/watch, docs/WATCH-APP.md)
+    implementation(libs.play.services.wearable)
+    implementation(libs.kotlinx.coroutines.play.services)
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.compose)

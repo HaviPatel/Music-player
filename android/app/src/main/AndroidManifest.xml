@@ -100,6 +100,19 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Button presses from the Music Link app on a Pixel Watch (docs/WATCH-APP.md). -->
+        <service
+            android:name=".core.service.WatchListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/musiclink/cmd"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <!-- Home-screen widgets (ui/widget): "Now Playing" 4x2, "Mini Player" 4x1 and "Display Mode" 2x1. -->
         <receiver
             android:name=".ui.widget.PrismWidgetProvider"

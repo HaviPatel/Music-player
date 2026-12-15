@@ -184,11 +184,6 @@ data class AppSettings(
     val sourceFilter: SourceFilter = SourceFilter.APPLE_MUSIC,
     val sendArtwork: Boolean = true,
     /**
-     * Parts of the cover move on displays that can (§18): Nemotron's vision model picks them with the
-     * user's AI key, the phone guesses without one. The cover itself is never redrawn.
-     */
-    val movingCovers: Boolean = true,
-    /**
      * The phone's own Now Playing cover drifts in 3D (Android 13+): a depth model on the phone works
      * out what's near and far once per cover (core/art/LiveCoverService). Phone only.
      */
@@ -275,28 +270,5 @@ data class DisplayMemory(
         const val FLAG_LYRICS_STRIP = 1
         const val FLAG_COVER_COPY = 2
         const val FLAG_RECOVERED = 4
-    }
-}
-
-/** Moving covers (PROTOCOL §18): how the last cover's moving parts were picked, for Settings. */
-data class CoverMotionStatus(
-    val source: Source = Source.NONE,
-    /** Parts that move (0: the cover stays still). */
-    val parts: Int = 0,
-    /** Which service answered ("Super VL 3.5", "Gemini"), when one did. */
-    val service: String? = null,
-) {
-    enum class Source {
-        /** No cover asked about yet. */
-        NONE,
-
-        /** An AI service answered just now. */
-        AI,
-
-        /** An AI answer saved earlier for this cover. */
-        SAVED,
-
-        /** No AI could be asked (no key, busy, or today's allowance used): the phone's own guess. */
-        PHONE,
     }
 }

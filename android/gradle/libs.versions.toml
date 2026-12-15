@@ -5,6 +5,7 @@ kotlin = "2.4.20"
 compileSdk = "37"
 targetSdk = "36"
 minSdk = "26"
+wearMinSdk = "30"
 androidx-compose-bom = "2026.09.00"
 androidx-activity-compose = "1.13.0"
 androidx-corektx = "1.19.0"
@@ -15,6 +16,10 @@ androidx-palette = "1.0.0"
 coroutines = "1.11.0"
 onnxruntime = "1.32.0"
 junit = "4.13.2"
+play-services-wearable = "19.0.0"
+wear-tiles = "1.4.1"
+wear-protolayout = "1.2.1"
+concurrent-futures = "1.2.0"
 
 [libraries]
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "androidx-compose-bom" }
@@ -35,6 +40,11 @@ androidx-palette = { module = "androidx.palette:palette", version.ref = "android
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { module = "junit:junit", version.ref = "junit" }
+play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version.ref = "play-services-wearable" }
+kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
+wear-tiles = { module = "androidx.wear.tiles:tiles", version.ref = "wear-tiles" }
+wear-protolayout = { module = "androidx.wear.protolayout:protolayout", version.ref = "wear-protolayout" }
+androidx-concurrent-futures = { module = "androidx.concurrent:concurrent-futures", version.ref = "concurrent-futures" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 
 [plugins]

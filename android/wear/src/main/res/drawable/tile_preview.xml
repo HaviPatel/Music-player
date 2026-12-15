@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picker preview for the tile: a dark round with the three glass buttons. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#FF101014" />
+            <size android:width="192dp" android:height="192dp" />
+        </shape>
+    </item>
+    <item android:width="56dp" android:height="56dp" android:gravity="center">
+        <shape android:shape="oval">
+            <solid android:color="#FFFA2D48" />
+        </shape>
+    </item>
+    <item android:width="28dp" android:height="28dp" android:gravity="center" android:drawable="@drawable/ic_play" />
+    <item android:width="22dp" android:height="22dp" android:gravity="center_vertical|start" android:left="34dp" android:drawable="@drawable/ic_previous" />
+    <item android:width="22dp" android:height="22dp" android:gravity="center_vertical|end" android:right="34dp" android:drawable="@drawable/ic_next" />
+</layer-list>

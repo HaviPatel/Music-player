@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "MusicLink"
 include(":app")
+include(":wear")

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget previous-track glyph: the next glyph mirrored. Tinted in layouts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="24dp"
+    android:viewportWidth="28"
+    android:viewportHeight="24">
+    <group
+        android:pivotX="14"
+        android:scaleX="-1">
+        <path
+            android:fillColor="@android:color/white"
+            android:pathData="M2,6.3c0,-1 1.1,-1.6 1.9,-1l7.7,5.6c0.7,0.5 0.7,1.6 0,2.1l-7.7,5.6c-0.8,0.6 -1.9,0 -1.9,-1z" />
+        <path
+            android:fillColor="@android:color/white"
+            android:pathData="M13.5,6.3c0,-1 1.1,-1.6 1.9,-1l7.7,5.6c0.7,0.5 0.7,1.6 0,2.1l-7.7,5.6c-0.8,0.6 -1.9,0 -1.9,-1z" />
+        <path
+            android:fillColor="@android:color/white"
+            android:pathData="M24.8,5.2a1.2,1.2 0,0 1,1.2 1.2v11.2a1.2,1.2 0,0 1,-2.4 0v-11.2a1.2,1.2 0,0 1,1.2 -1.2z" />
+    </group>
+</vector>

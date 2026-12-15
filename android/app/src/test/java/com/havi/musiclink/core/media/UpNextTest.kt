@@ -39,4 +39,13 @@ class UpNextTest {
         assertNull(UpNext.pick(q, 1, "One", "Artist"))
         assertNull(UpNext.pick(listOf(entry(1, "One"), entry(2, "One")), 1, "One", "Artist"))
     }
+
+    @Test
+    fun upcomingListsTheSongsAfterThePlayingOne() {
+        assertEquals(listOf("Two", "Three"), UpNext.upcoming(queue, 10, "One", "Artist", 5).map { it.track.title })
+        assertEquals(listOf("Two"), UpNext.upcoming(queue, 10, "One", "Artist", 1).map { it.track.title })
+        assertEquals(emptyList<String>(), UpNext.upcoming(queue, 12, "Three", "Artist", 5).map { it.track.title })
+        // the playing song isn't in the queue: the queue from its start
+        assertEquals(listOf("One", "Two"), UpNext.upcoming(queue, UpNext.NO_ID, "Elsewhere", "Artist", 2).map { it.track.title })
+    }
 }

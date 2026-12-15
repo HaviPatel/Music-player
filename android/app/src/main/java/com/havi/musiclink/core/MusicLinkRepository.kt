@@ -15,8 +15,6 @@ import androidx.core.content.ContextCompat
 import com.havi.musiclink.BuildConfig
 import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
-import com.havi.musiclink.core.art.CoverMotionAi
-import com.havi.musiclink.core.art.CoverMotionService
 import com.havi.musiclink.core.art.LiveCoverService
 import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
@@ -41,7 +39,6 @@ import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.AppUpdateState
 import com.havi.musiclink.core.model.BleDevice
 import com.havi.musiclink.core.model.ConnectionState
-import com.havi.musiclink.core.model.CoverMotionStatus
 import com.havi.musiclink.core.model.DeviceShows
 import com.havi.musiclink.core.model.DisplayMemory
 import com.havi.musiclink.core.model.DisplayMode
@@ -63,9 +60,12 @@ import com.havi.musiclink.core.protocol.DeviceCommand
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.service.MusicLinkService
 import com.havi.musiclink.core.settings.AiKeyStore
+import com.havi.musiclink.core.settings.RetiredData
 import com.havi.musiclink.core.settings.SettingsStore
 import com.havi.musiclink.core.tempo.TempoService
 import com.havi.musiclink.core.update.AppUpdater
+import com.havi.musiclink.core.watch.WatchBridge
+import com.havi.musiclink.core.watch.WatchDisplay
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,13 +125,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         tempoService.current,
     )
     private val audioRoute = AudioRoute(app)
-    private val coverMotionService = CoverMotionService(
-        app,
-        log,
-        aiKey = aiKeys.key,
-        geminiKey = aiKeys.gemini,
-        aiFree = { settingsStore.settings.value.aiFree },
-    )
     private val engine = LinkEngine(
         log = log,
         nowPlaying = media.nowPlaying,
@@ -142,7 +135,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         coverColors = ::coverColorsOf,
         lineArtPainter = LyricLinePainter.create(app),
         pacing = BulkPacing(), // (leaves the headphones room while music plays)
-        coverMotion = coverMotionService::frameFor,
         bluetoothAudio = { audioRoute.bluetooth },
         musicActive = audioRoute::musicActive,
         onCommand = ::onDeviceCommand,
@@ -209,17 +201,11 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     override val aiLyrics: StateFlow<AiLyricsState> = combine(aiKeys.key, lyricsAi.status, ::aiLyricsState)
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
 
-    override val coverMotion: StateFlow<CoverMotionStatus> = coverMotionService.status
-
     override val liveCover: StateFlow<LiveCoverState> = liveCovers.state
 
     override fun setLiveCoverVisible(visible: Boolean) {
         liveCoverOnScreen.value = visible
     }
-
-    override val geminiKey: StateFlow<String?> = aiKeys.gemini
-        .map { key -> key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey) }
-        .stateIn(mainScope, SharingStarted.Eagerly, aiKeys.gemini.value.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey))
 
     private fun aiLyricsState(key: String, status: AiLyricsStatus) = AiLyricsState(
         maskedKey = key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey),
@@ -241,6 +227,69 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             }
         }.stateIn(mainScope, SharingStarted.Eagerly, null)
 
+    /** The Pixel Watch app (docs/WATCH-APP.md): what's playing goes out, the watch's buttons come in. */
+    private val watchBridge = WatchBridge(
+        app = app,
+        scope = mainScope,
+        log = log,
+        nowPlaying = media.nowPlaying,
+        lyrics = lyricsService.current,
+        nudge = lyricsService.nudge,
+        tempo = tempoService.current,
+        queue = media.queue,
+        playerActions = media.playerActions,
+        display = combine(connection, display) { state, settings ->
+            val info = (state as? ConnectionState.Connected)?.info
+            if (info == null) {
+                WatchDisplay.NONE
+            } else {
+                WatchDisplay(
+                    connected = true,
+                    mode = settings?.mode,
+                    modes = if (info.supportsDisplaySettings) info.displayModes else emptyList(),
+                    canTurnOff = info.supportsPowerOff,
+                )
+            }
+        }.stateIn(mainScope, SharingStarted.Eagerly, WatchDisplay.NONE),
+        bluetoothAudio = { audioRoute.bluetooth },
+        controls = object : WatchBridge.Controls {
+            override fun media(command: MediaCommand) {
+                sendMediaCommand(command)
+            }
+
+            override fun seekTo(positionMs: Long) {
+                this@MusicLinkRepository.seekTo(positionMs)
+            }
+
+            override fun playQueueItem(id: Long) {
+                this@MusicLinkRepository.media.skipToQueueItem(id)
+            }
+
+            override fun runPlayerAction(action: String) {
+                this@MusicLinkRepository.media.runPlayerAction(action)
+            }
+
+            override fun selectDisplayMode(mode: DisplayMode) {
+                this@MusicLinkRepository.selectDisplayMode(mode)
+            }
+
+            override fun nudgeLyrics(deltaMs: Int) {
+                this@MusicLinkRepository.nudgeLyrics(deltaMs)
+            }
+
+            override fun resetLyricsNudge() {
+                this@MusicLinkRepository.resetLyricsNudge()
+            }
+
+            override fun turnOffDisplay() {
+                this@MusicLinkRepository.turnOffDisplay()
+            }
+        },
+    )
+
+    /** A button press from the Pixel Watch app (WatchListenerService). */
+    internal fun onWatchMessage(path: String, payload: ByteArray) = watchBridge.onMessage(path, payload)
+
     /** True while the link is wanted (connected or reconnecting); the foreground service follows it. */
     internal val linkActive: StateFlow<Boolean> = connectionManager.active
 
@@ -254,6 +303,9 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
             "Music Link ${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
         )
         bluetooth.register()
+        watchBridge.start()
+        // Moving covers were taken out: drop what they left on the phone (saved answers, counts, the Google key).
+        mainScope.launch(Dispatchers.IO) { RetiredData.clear(app) }
         // AI lyrics switched on, or free / paid changed: ask again right away (no pause from before)
         mainScope.launch {
             settingsStore.settings.map { it.aiLyrics to it.aiFree }.distinctUntilChanged().drop(1).collect { lyricsAi.reset() }
@@ -434,13 +486,6 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         aiKeys.set(key)
         lyricsAi.reset()
         log.i(TAG, if (key == null) "AI key removed" else "AI key saved (${LyricsAi.providerFor(key)?.label})")
-        return true
-    }
-
-    override fun setGeminiKey(key: String?): Boolean {
-        if (key != null && !CoverMotionAi.looksLikeGeminiKey(key)) return false
-        aiKeys.setGemini(key)
-        log.i(TAG, if (key == null) "Gemini key removed" else "Gemini key saved")
         return true
     }
 

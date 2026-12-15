@@ -35,10 +35,10 @@
 
 #include "config.h"
 
-#define NOWPLAYING_C3_VERSION "1.9.1"
+#define NOWPLAYING_C3_VERSION "1.9.3"
 // The Library's "Music player + Picture" (id picture-c3) is this same sketch built with
 // LIBRARY_PICTURE_MODE: everything above plus Picture mode (PROTOCOL.md §17). It has its own version.
-#define PICTURE_C3_VERSION "1.1.1"
+#define PICTURE_C3_VERSION "1.1.3"
 #ifdef LIBRARY_PICTURE_MODE
 #define SKETCH_ID "picture-c3"
 #define SKETCH_VERSION PICTURE_C3_VERSION

@@ -92,32 +92,11 @@
     <string name="settings_source_footer">Choose which app’s playback is sent to your ESP32.</string>
     <string name="settings_artwork_header">Artwork</string>
     <string name="settings_send_artwork">Send Artwork</string>
-    <string name="settings_moving_covers">Moving Covers</string>
     <!-- Settings ▸ This Phone (3D covers on the Now Playing screen) -->
     <string name="live_covers_header">This Phone</string>
     <string name="live_covers_switch">3D Covers</string>
     <string name="live_covers_footer">The cover on Now Playing drifts slowly in 3D, nearer parts moving more, and pulses with the beat. A depth model on your phone works out what’s near and far once per cover; nothing is sent anywhere. Only while Now Playing is open and music plays.</string>
     <string name="live_covers_needs_android13">3D covers need Android 13 or newer.</string>
-    <string name="moving_covers_header">Moving Covers</string>
-    <string name="moving_covers_needs_update">Needs Update</string>
-    <string name="moving_covers_old_program">Your display is on program %1$s, which can\'t move covers. Install the newest Music player from the Library (1.9.1 or later keeps Album, Lyrics and Eyes too).</string>
-    <string name="moving_covers_old_program_unknown">The program on your display can\'t move covers. Install the newest Music player from the Library (1.9.1 or later keeps Album, Lyrics and Eyes too).</string>
-    <string name="moving_covers_footer">Parts of the cover move on the display, like fire, wheels or city lights. Only the cover\'s own pixels move. Each cover is shown once to Nemotron 3.5 Super VL with your AI Lyrics key, or to Gemini when that one is busy or has used today\'s free requests, and the answer is saved. On the free models, NVIDIA and Google keep what is sent. With no key, the phone only makes lights twinkle on night covers.</string>
-    <string name="moving_covers_last">Last Cover</string>
-    <string name="moving_covers_none_yet">None yet</string>
-    <string name="moving_covers_still">Stays still</string>
-    <plurals name="moving_covers_parts">
-        <item quantity="one">%1$d part moves</item>
-        <item quantity="other">%1$d parts move</item>
-    </plurals>
-    <string name="moving_covers_by_ai">Picked by %1$s</string>
-    <string name="moving_covers_by_saved">Saved answer from %1$s</string>
-    <string name="moving_covers_by_phone">Phone\'s guess (no AI available)</string>
-    <string name="moving_covers_gemini">Gemini Backup Key</string>
-    <string name="moving_covers_gemini_none">None</string>
-    <string name="moving_covers_gemini_paste">Paste Google AI Studio Key</string>
-    <string name="moving_covers_gemini_replace">Replace Gemini Key</string>
-    <string name="moving_covers_gemini_remove">Remove Gemini Key</string>
     <string name="settings_artwork_footer_requested">Your ESP32 requested %1$d × %2$d %3$s.</string>
     <string name="settings_artwork_footer_no_display">Your ESP32 doesn’t ask for artwork, so none is sent.</string>
     <string name="settings_artwork_footer_disconnected">Artwork is resized to whatever your ESP32 asks for when it connects.</string>
