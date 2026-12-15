@@ -50,6 +50,10 @@ pause, next, previous and seek.
   NVIDIA's Nemotron 3 Ultra reads each new song once, finds every line's feeling by its meaning and
   romanizes Hindi, Urdu, Punjabi and other scripts the way fans type them; answers are saved per
   song. `tools/lyrics-ai` measures it (97% of feelings right vs 52% for the word lists).
+* **3D covers on the phone** (Settings ▸ This Phone, Android 13+): the cover on the app's Now Playing
+  screen drifts slowly in 3D, nearer parts moving more, and pulses with the beat. A depth model
+  (Depth Anything V2 Small) runs on the phone once per cover; nothing is sent anywhere.
+  `tools/depth-covers` checks the model and the shader.
 
 ---
 

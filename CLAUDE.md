@@ -51,7 +51,9 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - `bash firmware/test/run_tests.sh` — firmware protocol tests
 - `bash firmware/scripts/ci-build.sh` — compile all firmware examples (needs arduino-cli)
 - `bash tools/interop/run.sh --fetch` — cross-language interop
-- `cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease` — app (CI)
+- `cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease` — app (CI; run
+  `bash tools/depth-covers/fetch_model.sh` first for 3D covers' model)
+- `bash tools/depth-covers/run.sh` — 3D covers: the real depth model and shader on test covers
 - **Standing rule from Havi (Dec 11 2026): build only for the ESP32-C3 and the NodeMCU-32S.**
   His words: "from now stop pushing to S3 only c3 and 32s". No ESP32-S3 or ESP32-C6 jobs in
   `build.yml` and no T-Display-S3 preset build; don't add them back unless he asks. The C3 job
@@ -349,6 +351,22 @@ always kept. Per-song "Lyrics Timing" nudge (±0.5 s steps) in Display and in th
 rows tall, applied to line times before sending (sweep follows). Player position re-read every second
 (`PositionDrift`), PLAYBACK resent past 300 ms (was 750), playing position sent 60 ms ahead
 (`PlaybackSync.LINK_LEAD_MS`; interop expects it). Details: docs/LYRICS-SYNC.md. Not tried on the board yet.
+
+**3D covers (Dec 15, phone only, app only):** Havi wanted a "universal live album cover" on the phone
+(not the display), chose a 3D depth drift (over living parts), no scraping of Apple's motion covers,
+and the song tempo for the pulse (no microphone). On-device Depth Anything V2 Small (int8 ONNX,
+Apache-2.0, pinned + SHA-256 by `tools/depth-covers/fetch_model.sh`, which CI runs; not in git) on
+onnxruntime-android 1.32.0 (CPU, 2 threads), `core/art/DepthMap` (266 px in, 256 px map out,
+percentile stretch, grow + blur), `DepthMapCache` (cacheDir/depth_maps, 50 MB LRU), `DepthEstimator`
+(model copied to noBackupFilesDir once, opened on use, closed 60 s after Now Playing goes away),
+`LiveCoverService` (only while the artwork is on screen: `setLiveCoverVisible`; one map held),
+`LiveCoverBeat` (eyes-style beat lock; TempoService now also runs while a 3D cover shows). AGSL shader
+`res/raw/live_cover.agsl` + `ui/screens/nowplaying/LiveCover.kt` in ArtworkView (Android 13+, else the
+plain cover). Settings ▸ This Phone ▸ 3D Covers. APK ~38 MB (arm64-v8a only, compressed jniLibs).
+ONNX Runtime's telemetry start-up provider is removed in the manifest and ORT_DISABLE_TELEMETRY set.
+No album-art "memory leaks" were found (art is already capped at 1024 px; the notification tracker
+keeps one icon per player app). Check: `bash tools/depth-covers/run.sh` (real model + the real shader
+via skia-python). Not tried on a phone yet.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

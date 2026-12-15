@@ -49,6 +49,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Depth model for 3D covers (pinned, SHA-256 checked)
+        run: bash ../tools/depth-covers/fetch_model.sh
+
       - name: Unit tests
         run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 

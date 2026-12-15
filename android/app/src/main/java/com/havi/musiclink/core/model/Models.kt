@@ -188,6 +188,11 @@ data class AppSettings(
      * user's AI key, the phone guesses without one. The cover itself is never redrawn.
      */
     val movingCovers: Boolean = true,
+    /**
+     * The phone's own Now Playing cover drifts in 3D (Android 13+): a depth model on the phone works
+     * out what's near and far once per cover (core/art/LiveCoverService). Phone only.
+     */
+    val liveCovers: Boolean = true,
     val startOnBoot: Boolean = true,
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,
@@ -208,6 +213,19 @@ data class AppSettings(
      * with lyrics brings Lyrics back. Saved, so this still holds after the app restarts.
      */
     val autoAlbum: Boolean = false,
+)
+
+/**
+ * 3D covers on the phone (core/art/LiveCoverService): [depth] is [artwork]'s depth map once worked
+ * out (a grey [DepthMap.SIZE]² bitmap, lighter = nearer; null until then, so the cover drifts flat),
+ * [bpm] the song's tempo for the pulse (0 = unknown). Only the current cover's map is kept.
+ */
+data class LiveCoverState(
+    /** Android 13+ (the shader) and the setting on. */
+    val enabled: Boolean = false,
+    val artwork: Bitmap? = null,
+    val depth: Bitmap? = null,
+    val bpm: Double = 0.0,
 )
 
 /** AI lyrics (core/lyrics/LyricsAi): which key is saved (masked) and how the last song went. */

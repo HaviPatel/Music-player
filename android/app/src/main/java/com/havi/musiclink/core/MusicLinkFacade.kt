@@ -14,6 +14,7 @@ import com.havi.musiclink.core.model.DisplayProgram
 import com.havi.musiclink.core.model.InstallState
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
+import com.havi.musiclink.core.model.LiveCoverState
 import com.havi.musiclink.core.model.LogEntry
 import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaCommand
@@ -87,6 +88,12 @@ interface MusicLinkFacade {
 
     /** Moving covers (Settings ▸ Moving Covers): how the last cover's moving parts were picked. */
     val coverMotion: StateFlow<CoverMotionStatus>
+
+    /** 3D covers on the phone's Now Playing screen: the current cover's depth map once worked out, and the tempo. */
+    val liveCover: StateFlow<LiveCoverState>
+
+    /** The Now Playing artwork is on screen with the app in front: depth maps are only worked out then. */
+    fun setLiveCoverVisible(visible: Boolean)
 
     /** The Google AI Studio key moving covers fall back to, masked ("AIzaSyD…x9Q2"), or null. */
     val geminiKey: StateFlow<String?>

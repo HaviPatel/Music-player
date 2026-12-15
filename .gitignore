@@ -20,3 +20,6 @@ firmware/test/bin/
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# 3D covers: the depth model is downloaded by tools/depth-covers/fetch_model.sh (CI does it)
+android/app/src/main/assets/depth/

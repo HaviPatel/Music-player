@@ -17,6 +17,7 @@ import com.havi.musiclink.MusicLinkApp
 import com.havi.musiclink.core.art.ArtEncoder
 import com.havi.musiclink.core.art.CoverMotionAi
 import com.havi.musiclink.core.art.CoverMotionService
+import com.havi.musiclink.core.art.LiveCoverService
 import com.havi.musiclink.core.art.LyricLinePainter
 import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.ble.BleScanner
@@ -51,6 +52,7 @@ import com.havi.musiclink.core.model.PictureState
 import com.havi.musiclink.core.pictures.PictureManager
 import com.havi.musiclink.core.model.LibraryState
 import com.havi.musiclink.core.model.LinkStats
+import com.havi.musiclink.core.model.LiveCoverState
 import com.havi.musiclink.core.model.LogEntry
 import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaCommand
@@ -104,9 +106,24 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
     private val lyricsAi = LyricsAiService(app, log)
     private val lyricsService = LyricsService(app, mainScope, log, media.nowPlaying, settingsStore.settings, lyricsAi, aiKeys.key, upNext = media.upNext)
 
-    /** A display with eyes (INFO bit6) is connected: only then are song tempos looked up. */
+    /** A display with eyes (INFO bit6) is connected: song tempos are looked up then... */
     private val eyesConnected = MutableStateFlow(false)
-    private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, eyesConnected)
+
+    /** ...and while the phone's 3D cover is on screen (its beat pulse): set by the Now Playing screen. */
+    private val liveCoverOnScreen = MutableStateFlow(false)
+    private val tempoWanted = combine(eyesConnected, liveCoverOnScreen, settingsStore.settings) { eyes, shown, s ->
+        eyes || (shown && s.liveCovers && LiveCoverService.SUPPORTED)
+    }.stateIn(mainScope, SharingStarted.Eagerly, false)
+    private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, tempoWanted)
+    private val liveCovers = LiveCoverService(
+        app,
+        mainScope,
+        log,
+        media.nowPlaying,
+        settingsStore.settings,
+        liveCoverOnScreen,
+        tempoService.current,
+    )
     private val audioRoute = AudioRoute(app)
     private val coverMotionService = CoverMotionService(
         app,
@@ -193,6 +210,12 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         .stateIn(mainScope, SharingStarted.Eagerly, aiLyricsState(aiKeys.key.value, lyricsAi.status.value))
 
     override val coverMotion: StateFlow<CoverMotionStatus> = coverMotionService.status
+
+    override val liveCover: StateFlow<LiveCoverState> = liveCovers.state
+
+    override fun setLiveCoverVisible(visible: Boolean) {
+        liveCoverOnScreen.value = visible
+    }
 
     override val geminiKey: StateFlow<String?> = aiKeys.gemini
         .map { key -> key.takeIf { it.isNotEmpty() }?.let(LyricsAi::maskKey) }

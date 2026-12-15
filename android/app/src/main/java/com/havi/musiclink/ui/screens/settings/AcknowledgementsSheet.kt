@@ -30,18 +30,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-private const val InterLicenseAsset = "licenses/Inter-OFL.txt"
+/** The licence texts shown, in order: (header, asset). The full ONNX Runtime third-party notices
+ *  ship as assets/licenses/onnxruntime-ThirdPartyNotices.txt (too long to show here). */
+private val LicenseAssets = listOf(
+    R.string.acknowledgements_license_header to "licenses/Inter-OFL.txt",
+    R.string.acknowledgements_mit_header to "licenses/onnxruntime-MIT.txt",
+    R.string.acknowledgements_apache_header to "licenses/Apache-2.0.txt",
+)
 
 /** Settings ▸ Acknowledgements: third-party notices, presented as a card-style sheet. */
 @Composable
 fun AcknowledgementsSheet(visible: Boolean, onDismissRequest: () -> Unit) {
     val context = LocalContext.current
-    val licenseText by produceState<String?>(initialValue = null, context) {
+    val licenseTexts by produceState(initialValue = emptyList<Pair<Int, String>>(), context) {
         value = withContext(Dispatchers.IO) {
-            try {
-                context.assets.open(InterLicenseAsset).bufferedReader().use { it.readText() }
-            } catch (e: IOException) {
-                null
+            LicenseAssets.mapNotNull { (header, asset) ->
+                try {
+                    header to context.assets.open(asset).bufferedReader().use { it.readText() }
+                } catch (e: IOException) {
+                    null
+                }
             }
         }
     }
@@ -66,10 +74,19 @@ fun AcknowledgementsSheet(visible: Boolean, onDismissRequest: () -> Unit) {
                     subtitle = stringResource(R.string.acknowledgements_inter_detail),
                 )
             }
-            val text = licenseText
-            if (text != null) {
+            GroupedSection(header = stringResource(R.string.acknowledgements_live_covers_header)) {
+                GroupedRow(
+                    title = stringResource(R.string.acknowledgements_onnxruntime),
+                    subtitle = stringResource(R.string.acknowledgements_onnxruntime_detail),
+                )
+                GroupedRow(
+                    title = stringResource(R.string.acknowledgements_depth_anything),
+                    subtitle = stringResource(R.string.acknowledgements_depth_anything_detail),
+                )
+            }
+            for ((header, text) in licenseTexts) {
                 Column(Modifier.padding(horizontal = groupedHorizontalMargin()).padding(top = 17.dp)) {
-                    SectionHeader(text = stringResource(R.string.acknowledgements_license_header))
+                    SectionHeader(text = stringResource(header))
                     AppleText(
                         text = text.trim(),
                         style = AppleTheme.typography.monoCaption,

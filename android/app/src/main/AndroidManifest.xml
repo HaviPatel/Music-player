@@ -155,5 +155,13 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- ONNX Runtime (3D covers) brings a start-up hook that loads its 36 MB engine on every
+             app start and sends usage telemetry (with a device id). Removed: the engine loads only
+             when a cover's depth is worked out, and DepthEstimator also sets ORT_DISABLE_TELEMETRY. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
     </application>
 </manifest>

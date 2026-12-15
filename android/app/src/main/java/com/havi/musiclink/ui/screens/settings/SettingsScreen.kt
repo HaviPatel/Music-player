@@ -1,5 +1,6 @@
 package com.havi.musiclink.ui.screens.settings
 
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,22 @@ fun SettingsScreen(
                     onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(sendLyrics = enabled) } },
                     icon = tileIcon(Symbols.LyricsBubble, colors.systemPurple),
                     value = if (settings.sendLyrics) lyricsStatusText(lyrics) else null,
+                )
+            }
+        }
+        item(key = "live-covers") {
+            // The phone's own Now Playing screen (the display isn't involved); the shader needs Android 13.
+            val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            GroupedSection(
+                header = stringResource(R.string.live_covers_header),
+                footer = stringResource(if (supported) R.string.live_covers_footer else R.string.live_covers_needs_android13),
+            ) {
+                SwitchRow(
+                    title = stringResource(R.string.live_covers_switch),
+                    checked = settings.liveCovers && supported,
+                    enabled = supported,
+                    onCheckedChange = { enabled -> musicLink.updateSettings { it.copy(liveCovers = enabled) } },
+                    icon = tileIcon(Symbols.Photo, colors.systemIndigo),
                 )
             }
         }

@@ -93,6 +93,11 @@
     <string name="settings_artwork_header">Artwork</string>
     <string name="settings_send_artwork">Send Artwork</string>
     <string name="settings_moving_covers">Moving Covers</string>
+    <!-- Settings ▸ This Phone (3D covers on the Now Playing screen) -->
+    <string name="live_covers_header">This Phone</string>
+    <string name="live_covers_switch">3D Covers</string>
+    <string name="live_covers_footer">The cover on Now Playing drifts slowly in 3D, nearer parts moving more, and pulses with the beat. A depth model on your phone works out what’s near and far once per cover; nothing is sent anywhere. Only while Now Playing is open and music plays.</string>
+    <string name="live_covers_needs_android13">3D covers need Android 13 or newer.</string>
     <string name="moving_covers_header">Moving Covers</string>
     <string name="moving_covers_needs_update">Needs Update</string>
     <string name="moving_covers_old_program">Your display is on program %1$s, which can\'t move covers. Install the newest Music player from the Library (1.9.1 or later keeps Album, Lyrics and Eyes too).</string>
@@ -220,6 +225,13 @@
     <string name="acknowledgements_inter" translatable="false">Inter</string>
     <string name="acknowledgements_inter_detail">Typeface by Rasmus Andersson and the Inter Project Authors, used under the SIL Open Font License 1.1.</string>
     <string name="acknowledgements_license_header">SIL Open Font License 1.1</string>
+    <string name="acknowledgements_live_covers_header">3D Covers</string>
+    <string name="acknowledgements_onnxruntime" translatable="false">ONNX Runtime</string>
+    <string name="acknowledgements_onnxruntime_detail">© Microsoft Corporation, used under the MIT License. Its third-party notices are in the app (licenses/onnxruntime-ThirdPartyNotices.txt).</string>
+    <string name="acknowledgements_depth_anything" translatable="false">Depth Anything V2 Small</string>
+    <string name="acknowledgements_depth_anything_detail">Depth model by Lihe Yang and the Depth Anything authors (ONNX version by onnx-community), used under the Apache License 2.0.</string>
+    <string name="acknowledgements_mit_header">MIT License (ONNX Runtime)</string>
+    <string name="acknowledgements_apache_header">Apache License 2.0 (Depth Anything V2 Small)</string>
 
     <!-- Display (ESP32 screen settings, v1.1) -->
     <string name="display_title">Display</string>

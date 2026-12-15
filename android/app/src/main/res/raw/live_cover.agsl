@@ -1,0 +1,29 @@
+// 3D covers on the phone (Now Playing, Android 13+): the cover drifts slowly as if seen through a
+// moving camera, nearer parts (a brighter depth map) shifting further than far ones, with a small
+// zoom and sheen on the beat. Read by ui/screens/nowplaying/LiveCover.kt and by
+// tools/depth-covers/preview.py (which renders this same file with Skia to check it).
+uniform shader uCover;    // the cover, in its own pixels
+uniform shader uDepth;    // its depth map (grey, 255 = nearest), in its own pixels
+uniform float2 uSize;     // the drawn size
+uniform float2 uCoverSize;
+uniform float2 uDepthSize;
+uniform float4 uCrop;     // the part of the cover shown (x, y, w, h in 0..1): a centred square
+uniform float uTime;      // seconds; stands still while the music is paused
+uniform float uBeat;      // 0..1, a pulse on each beat
+uniform float uDepthMix;  // 0 = flat (no depth yet), 1 = full depth: fades in when the map arrives
+
+half4 main(float2 xy) {
+    float2 uv = xy / uSize;
+    // a slow Lissajous drift (17 s and 22 s periods)
+    float2 drift = float2(sin(uTime * 0.37), sin(uTime * 0.29 + 1.7)) * 0.022;
+    // zoomed in a little, so the drift never shows an edge
+    float zoom = 1.04 + uBeat * 0.025;
+    float2 c = (uv - 0.5) / zoom + 0.5;
+    float2 dc = uCrop.xy + clamp(c, 0.0, 1.0) * uCrop.zw;
+    float d = mix(0.5, float(uDepth.eval(dc * uDepthSize).r), uDepthMix);
+    float2 p = clamp(c + drift * (d - 0.35), 0.002, 0.998);
+    half4 col = uCover.eval((uCrop.xy + p * uCrop.zw) * uCoverSize);
+    // the nearest parts catch a little light on the beat
+    half sheen = half(uBeat * smoothstep(0.6, 1.0, d) * 0.07);
+    return half4(min(col.rgb + sheen * col.a, col.a), col.a);
+}

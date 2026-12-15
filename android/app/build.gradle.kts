@@ -19,6 +19,11 @@ android {
         val versionBase = providers.gradleProperty("musiclink.versionBase").get()
         versionCode = ciRun ?: 1
         versionName = if (ciRun != null) "$versionBase.$ciRun" else "$versionBase-dev"
+        // 3D covers run a depth model with ONNX Runtime, whose engine is ~36 MB per CPU type: only
+        // 64-bit ARM (every phone the app is used on; 32-bit-only and x86 devices can't install it).
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         // The Library's list (PROTOCOL.md §10): published by GitHub Actions as the release "library".
         buildConfigField(
             "String",
@@ -91,6 +96,10 @@ android {
         includeInBundle = false
     }
 
+    // The engine compressed in the APK (13.7 MB instead of 36 MB): a smaller download for every
+    // in-app update; Android unpacks it once at install.
+    packaging.jniLibs.useLegacyPackaging = true
+
     packaging.resources {
         excludes += "/META-INF/AL2.0"
         excludes += "/META-INF/LGPL2.1"
@@ -111,6 +120,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.palette)
+    implementation(libs.onnxruntime.android)
 
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.compose.foundation)
