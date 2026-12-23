@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.system.ErrnoException
 import android.system.Os
 import com.havi.musiclink.core.CoreLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,11 +32,10 @@ internal class DepthEstimator(private val context: Context, private val log: Cor
     @Volatile
     private var broken = false
 
-    /** The model came with this build. */
+    /** The model came with this build (a directory listing: the 27 MB file isn't opened). Not on the main thread. */
     val hasModel: Boolean by lazy {
         try {
-            context.assets.open(ASSET).close()
-            true
+            context.assets.list(ASSET.substringBeforeLast('/'))?.contains(ASSET.substringAfterLast('/')) == true
         } catch (e: IOException) {
             false
         }
@@ -76,6 +76,12 @@ internal class DepthEstimator(private val context: Context, private val log: Cor
                 null
             } catch (e: IOException) {
                 log.w(TAG, "Depth model unreadable: ${e.message}")
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                // (an answer of an unexpected shape, a cover that can't be read: this cover stays flat)
+                log.w(TAG, "Depth map failed: ${e.javaClass.simpleName}: ${e.message}")
                 null
             }
         }

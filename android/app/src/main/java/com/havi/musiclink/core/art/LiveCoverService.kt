@@ -9,8 +9,10 @@ import com.havi.musiclink.core.model.LiveCoverState
 import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackTempo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,10 +64,7 @@ internal class LiveCoverService(
                 }
                 if (depth.value?.first === art) return@collectLatest
                 depth.value = null // (the last cover's map goes now: one at a time)
-                val map = withContext(Dispatchers.IO) {
-                    val key = DepthEstimator.pixelsOf(art, DepthMap.KEY_SIDE)?.let(DepthMap::key) ?: return@withContext null
-                    cache.read(key) ?: if (shown) estimator.estimate(art)?.also { cache.write(key, it) } else null
-                } ?: return@collectLatest
+                val map = withContext(Dispatchers.IO) { mapFor(art, shown) } ?: return@collectLatest
                 depth.value = art to bitmapOf(map)
             }
         }
@@ -78,7 +77,6 @@ internal class LiveCoverService(
                 }
             }
         }
-        if (SUPPORTED && !estimator.hasModel) log.w(TAG, "3D covers: no depth model in this build, covers drift flat")
         state = combine(on, depth, tempo, nowPlaying) { enabled, d, t, np ->
             val trackId = np?.let { TrackIds.of(it.title, it.artist, it.album) }
             LiveCoverState(
@@ -88,6 +86,34 @@ internal class LiveCoverService(
                 bpm = t?.takeIf { it.trackId == trackId }?.bpm ?: 0.0,
             )
         }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, LiveCoverState(enabled = SUPPORTED && settings.value.liveCovers))
+    }
+
+    private var warnedNoModel = false
+
+    /**
+     * [art]'s saved map, or (while it's on screen) a new one, saved for next time; null if neither.
+     * Working one out finishes and is saved even when Now Playing goes away meanwhile (it's ~0.5 s
+     * of work that would otherwise be thrown away and redone).
+     */
+    private suspend fun mapFor(art: Bitmap, shown: Boolean): ByteArray? = try {
+        val key = DepthEstimator.pixelsOf(art, DepthMap.KEY_SIDE)?.let(DepthMap::key)
+        when {
+            key == null -> null
+            else -> cache.read(key) ?: if (!shown) {
+                null
+            } else if (!estimator.hasModel) {
+                if (!warnedNoModel) log.w(TAG, "3D covers: no depth model in this build, covers drift flat")
+                warnedNoModel = true
+                null
+            } else {
+                withContext(NonCancellable) { estimator.estimate(art)?.also { cache.write(key, it) } }
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: RuntimeException) {
+        log.w(TAG, "3D cover: ${e.javaClass.simpleName}: ${e.message}") // (this cover stays flat)
+        null
     }
 
     private fun bitmapOf(map: ByteArray): Bitmap {

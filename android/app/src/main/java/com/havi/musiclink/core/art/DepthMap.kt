@@ -40,15 +40,18 @@ object DepthMap {
     /**
      * The model's answer ([w] x [h], larger = nearer, any scale) as a [SIZE] x [SIZE] map, 0..255:
      * stretched between its 2nd and 98th percentile (a few odd spots don't flatten the rest), the
-     * foreground grown by [GROW] px and softened over [BLUR] px. All one value (no depth found) → 128s.
+     * foreground grown by [GROW] px and softened over [BLUR] px. All one value (no depth found), or
+     * mostly broken numbers → 128s; a few broken numbers (NaN, infinite) count as far.
      */
     fun finish(raw: FloatArray, w: Int, h: Int): ByteArray {
         require(raw.size == w * h && w > 1 && h > 1) { "bad depth size" }
-        val sorted = raw.copyOf().also { it.sort() }
+        val flat = ByteArray(SIZE * SIZE) { 128.toByte() }
+        val sorted = raw.filter { it.isFinite() }.toFloatArray().also { it.sort() }
+        if (sorted.size * 2 < raw.size) return flat
         val lo = sorted[(sorted.size * 2) / 100]
         val hi = sorted[(sorted.size * 98) / 100]
-        val flat = ByteArray(SIZE * SIZE) { 128.toByte() }
-        if (!(hi - lo > 1e-6f) || lo.isNaN() || hi.isNaN()) return flat
+        if (!(hi - lo > 1e-6f)) return flat
+        fun at(i: Int): Float = raw[i].let { if (it.isFinite()) it else lo }
         // resample to SIZE x SIZE (bilinear), 0..1
         val map = FloatArray(SIZE * SIZE)
         for (y in 0 until SIZE) {
@@ -61,8 +64,8 @@ object DepthMap {
                 val x0 = fx.toInt().coerceIn(0, w - 1)
                 val x1 = (x0 + 1).coerceAtMost(w - 1)
                 val tx = (fx - x0).coerceIn(0f, 1f)
-                val top = raw[y0 * w + x0] * (1 - tx) + raw[y0 * w + x1] * tx
-                val bottom = raw[y1 * w + x0] * (1 - tx) + raw[y1 * w + x1] * tx
+                val top = at(y0 * w + x0) * (1 - tx) + at(y0 * w + x1) * tx
+                val bottom = at(y1 * w + x0) * (1 - tx) + at(y1 * w + x1) * tx
                 map[y * SIZE + x] = (((top * (1 - ty) + bottom * ty) - lo) / (hi - lo)).coerceIn(0f, 1f)
             }
         }
