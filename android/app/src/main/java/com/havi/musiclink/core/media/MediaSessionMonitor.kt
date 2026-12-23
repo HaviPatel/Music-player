@@ -472,6 +472,9 @@ internal class MediaSessionMonitor(
         art = ArtState(trackKey = null, startedAt = 0L)
         _nowPlaying.value = null
         _upNext.value = null
+        // (as rebuild() does without a session: the watch must not keep the last player's queue and buttons)
+        _queue.value = PlayerQueue.EMPTY
+        _playerActions.value = emptyList()
     }
 
     private fun appLabel(packageName: String): String = labels.getOrPut(packageName) {

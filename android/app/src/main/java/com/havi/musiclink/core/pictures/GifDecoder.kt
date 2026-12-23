@@ -15,19 +15,24 @@ object GifDecoder {
         val durationMs: Int get() = frames.sumOf { it.delayMs }
     }
 
+    /**
+     * Makes each finished frame [width] x [height] as it's read ([apply] gets the full canvas and its
+     * size). The canvas itself stays full size; only what's kept shrinks, so a long GIF doesn't hold
+     * every frame at its own size in memory (250 frames of 480 x 480 were ~230 MB).
+     */
+    class Shrink(val width: Int, val height: Int, val apply: (IntArray, Int, Int) -> IntArray)
+
     /** Null if it isn't a GIF we can read. [maxFrames] stops early (the rest is dropped). */
-    fun decode(data: ByteArray, maxFrames: Int = 1000, maxPixels: Int = 4_000_000): Gif? = try {
-        Reader(data, maxFrames, maxPixels).read()
-    } catch (e: IndexOutOfBoundsException) {
-        null
-    } catch (e: IllegalStateException) {
-        null
+    fun decode(data: ByteArray, maxFrames: Int = 1000, maxPixels: Int = 4_000_000, shrink: Shrink? = null): Gif? = try {
+        Reader(data, maxFrames, maxPixels, shrink).read()
+    } catch (e: RuntimeException) {
+        null // (a damaged or hostile file: not a GIF we can read; never an exception to the caller)
     }
 
     /** GIF delays under 20 ms mean "as fast as possible"; browsers show them at 100 ms. */
     fun delayOf(hundredths: Int): Int = if (hundredths <= 1) 100 else hundredths * 10
 
-    private class Reader(val d: ByteArray, val maxFrames: Int, val maxPixels: Int) {
+    private class Reader(val d: ByteArray, val maxFrames: Int, val maxPixels: Int, val shrink: Shrink?) {
         var p = 0
 
         fun u8(): Int = d[p++].toInt() and 0xFF
@@ -86,6 +91,8 @@ object GifDecoder {
                         val interlaced = f and 0x40 != 0
                         val colors = local ?: global ?: grey()
                         val minCode = u8()
+                        // (sizes come from the file: up to 65535 x 65535, which overflows an Int)
+                        if (iw.toLong() * ih > maxPixels) break@loop
                         val indices = lzw(minCode, iw * ih)
                         val before = if (disposal == 3) canvas.copyOf() else null
                         // draw
@@ -101,7 +108,7 @@ object GifDecoder {
                                 canvas[y * w + x] = colors[idx]
                             }
                         }
-                        frames += Frame(canvas.copyOf(), delay)
+                        frames += Frame(shrink?.apply?.invoke(canvas, w, h) ?: canvas.copyOf(), delay)
                         // dispose for the next frame
                         when (disposal) {
                             2 -> {
@@ -126,7 +133,7 @@ object GifDecoder {
                 }
             }
             if (frames.isEmpty()) return null
-            return Gif(w, h, frames, loops || frames.size > 1)
+            return Gif(shrink?.width ?: w, shrink?.height ?: h, frames, loops || frames.size > 1)
         }
 
         fun palette(n: Int): IntArray = IntArray(n) {

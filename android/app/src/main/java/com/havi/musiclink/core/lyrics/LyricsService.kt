@@ -285,7 +285,11 @@ internal class LyricsService(
                 // (fetched ahead and answered while this song waited: no second request)
                 reuse = { aheadFor(request)?.let { entry -> entry.improved?.let { fitAhead(entry, request, it) } } },
             ) { currentRequest == request } ?: return@launch
-            if (currentRequest == request && improved.found) publish(request, improved)
+            // Published on the main thread, where songs change: checked and shown in one step, so an
+            // answer for the song just skipped can't land on top of the next song's lyrics.
+            withContext(Dispatchers.Main) {
+                if (currentRequest == request && improved.found) publish(request, improved)
+            }
         }
     }
 

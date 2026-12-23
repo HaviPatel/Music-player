@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import com.havi.musiclink.core.CoreLog
 import com.havi.musiclink.core.link.LinkEngine
@@ -27,6 +28,7 @@ import com.havi.musiclink.core.protocol.TrackIds
 import com.havi.musiclink.core.protocol.TrackLyrics
 import com.havi.musiclink.core.protocol.TrackTempo
 import java.io.ByteArrayInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -89,14 +91,23 @@ internal class PictureManager(
         scope.launch {
             val name = displayName(uri)
             _state.update { it.copy(adding = PictureAdding(name, sending = false, progress = 0f), lastAdd = null) }
-            val result = try {
-                add(uri)
-            } catch (e: OutOfMemoryError) {
-                log.w(TAG, "Picture too big to open", e)
-                PictureAddResult.TooBig
+            var result: PictureAddResult = PictureAddResult.CantRead
+            try {
+                result = try {
+                    add(uri)
+                } catch (e: OutOfMemoryError) {
+                    log.w(TAG, "Picture too big to open", e)
+                    PictureAddResult.TooBig
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    log.w(TAG, "Picture couldn't be read", e) // (Add Picture must keep working after any file)
+                    PictureAddResult.CantRead
+                }
+            } finally {
+                log.i(TAG, "Add $name: $result")
+                _state.update { it.copy(adding = null, lastAdd = result) }
             }
-            log.i(TAG, "Add $name: $result")
-            _state.update { it.copy(adding = null, lastAdd = result) }
         }
     }
 
@@ -164,7 +175,9 @@ internal class PictureManager(
     /** A GIF keeps its frames and timing; anything else is a still, turned the way the camera saw it. */
     private fun sourceOf(bytes: ByteArray, w: Int, h: Int): PictureShowMaker.Source? {
         if (bytes.size >= 4 && bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte()) {
-            val gif = GifDecoder.decode(bytes) ?: return null
+            // frames made the screen's size as they're read (not all kept at the GIF's own size)
+            val shrink = GifDecoder.Shrink(w, h) { px, sw, sh -> PixelScale.resize(px, sw, sh, w, h, PixelScale.Fit.FILL) }
+            val gif = GifDecoder.decode(bytes, shrink = shrink) ?: return null
             return if (gif.frames.size > 1) {
                 PictureShowMaker.Source.of(gif)
             } else {
@@ -280,6 +293,7 @@ internal class PictureManager(
 
         var showing = -1
         var prepared: Prepared? = null
+        var earlyRetryAt = 0L // (a failed early send waits RETRY_MS too: not the whole show again every tick)
         while (true) {
             val np = nowPlaying.value ?: return
             val pos = np.livePositionMs()
@@ -306,10 +320,14 @@ internal class PictureManager(
             // Send the next part's scene into the other slot well before it starts.
             val next = showing + 1
             if (next < plan.parts.size && prepared == null && plan.parts[next].look != plan.parts[showing].look &&
-                plan.parts[next].startMs - pos in 0..PREPARE_AHEAD_MS
+                plan.parts[next].startMs - pos in 0..PREPARE_AHEAD_MS && SystemClock.elapsedRealtime() >= earlyRetryAt
             ) {
                 val slot = freeSlot()
-                if (send(slot, plan.parts[next].look, key)) prepared = Prepared(next, slot)
+                if (send(slot, plan.parts[next].look, key)) {
+                    prepared = Prepared(next, slot)
+                } else {
+                    earlyRetryAt = SystemClock.elapsedRealtime() + RETRY_MS
+                }
             }
             delay(TICK_MS)
         }

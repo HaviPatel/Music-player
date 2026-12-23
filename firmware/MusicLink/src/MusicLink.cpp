@@ -766,16 +766,21 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   }
   void onCoverColors(const CoverColorsFrame& c) override {
     if (!cfg.colors) return;
-    Lock l(stateMutex);
-    rxColors = c;
-    ++rxColorsVersion;
+    {
+      Lock l(stateMutex);
+      rxColors = c;
+      ++rxColorsVersion;
+    }
+    // (logged after the lock: hostLog takes stateMutex itself, and that mutex isn't recursive)
     hostLog("%sCOVER_COLORS for track #%08lx: %06lx", c.hasColors() ? "" : "(no colour) ", c.trackId,
             (static_cast<uint32_t>(c.main[0]) << 16) | (static_cast<uint32_t>(c.main[1]) << 8) | c.main[2]);
   }
   void onPowerOff() override {
     if (!cfg.powerOff) return;
-    Lock l(stateMutex);
-    powerOffRequested = true;
+    {
+      Lock l(stateMutex);
+      powerOffRequested = true;
+    }
     hostLog("POWER_OFF");
   }
   void onLineArtBegin(const LineArtBeginFrame& b) override {
@@ -803,9 +808,11 @@ struct MusicLink::Impl : public NimBLEServerCallbacks, public NimBLECharacterist
   }
   void onTempo(uint32_t trackId, uint16_t bpmX100) override {
     if (!cfg.eyes) return;
-    Lock l(stateMutex);
-    rxTempoTrack = trackId;
-    rxTempoBpm = bpmX100;
+    {
+      Lock l(stateMutex);
+      rxTempoTrack = trackId;
+      rxTempoBpm = bpmX100;
+    }
     hostLog("%sTEMPO %lu (x100) for track #%08lx", "", bpmX100, trackId);
   }
   void onLyricsNone(uint32_t trackId) override {
@@ -1123,6 +1130,13 @@ void MusicLink::dispatchEvents() {
       Lock l(d->stateMutex);
       if (d->pendingIdx < 0) return false;  // superseded before we got here
       if (checkId && d->pendingMeta.artId != artId) return false;  // a newer image: its own event
+      // A cover for an earlier song that finished after the next song began: dropped here, so the
+      // buffer with the current song's cover stays the loop's (handing it over would free that
+      // buffer for the next transfer while the sketch still relies on it).
+      if (d->hasTrack && d->pendingMeta.trackId != d->track.id) {
+        d->pendingIdx = -1;
+        return false;
+      }
       d->loopOwnedIdx = d->pendingIdx;
       d->pendingIdx = -1;
       const ArtBeginFrame& m = d->pendingMeta;

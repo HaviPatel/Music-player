@@ -209,7 +209,9 @@ internal class WatchBridge(
     private suspend fun putCover(item: CoverItem?) {
         if (item == null) return
         val art = item.art ?: return
-        val id = "${item.key}|${art.width}x${art.height}|${item.sync}"
+        // (the picture itself is part of it: the player's own art that replaces a same-sized
+        // notification icon for the same song must still go out)
+        val id = "${item.key}|${art.width}x${art.height}|${System.identityHashCode(art)}.${art.generationId}|${item.sync}"
         if (id == lastCover) return
         waitForBluetooth()
         val bytes = withContext(Dispatchers.Default) { jpeg(art) } ?: return

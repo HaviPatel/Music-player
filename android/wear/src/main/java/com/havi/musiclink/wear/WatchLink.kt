@@ -55,9 +55,18 @@ class WatchLink private constructor(context: Context) {
     /** Optimistic play/pause: the phone's answer replaces it. */
     private var pendingPlaying: Boolean? = null
 
+    /** Paths the listener has brought news for: the startup snapshot must not put older items back over them. */
+    private val liveSeen: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** The newest cover asked for: a slower, older decode that finishes later is dropped. */
+    private val coverRequest = java.util.concurrent.atomic.AtomicInteger()
+
     private val listener = DataClient.OnDataChangedListener { events ->
         // (The buffer is released once this returns: keep frozen copies.)
-        events.filter { it.type == DataEvent.TYPE_CHANGED }.map { it.dataItem.freeze() }.forEach(::apply)
+        events.filter { it.type == DataEvent.TYPE_CHANGED }.map { it.dataItem.freeze() }.forEach { item ->
+            item.uri.path?.let(liveSeen::add)
+            apply(item)
+        }
     }
 
     init {
@@ -67,7 +76,7 @@ class WatchLink private constructor(context: Context) {
                 val buffer = dataClient.dataItems.await()
                 val items = buffer.map { it.freeze() }
                 buffer.release()
-                items.forEach(::apply)
+                items.filter { (it.uri.path ?: "") !in liveSeen }.forEach(::apply)
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't read what the phone sent", e)
             }
@@ -132,6 +141,7 @@ class WatchLink private constructor(context: Context) {
     private fun applyCover(map: DataMap) {
         val key = map.getString("key") ?: return
         val asset: Asset = map.getAsset("art") ?: return
+        val request = coverRequest.incrementAndGet()
         scope.launch {
             val bitmap = try {
                 val fd = dataClient.getFdForAsset(asset).await()
@@ -140,6 +150,7 @@ class WatchLink private constructor(context: Context) {
                 Log.w(TAG, "Couldn't read the cover", e)
                 null
             } ?: return@launch
+            if (request != coverRequest.get()) return@launch // (a newer cover came while this one loaded)
             _state.update { it.copy(phoneSeen = true, coverKey = key, cover = bitmap) }
         }
     }

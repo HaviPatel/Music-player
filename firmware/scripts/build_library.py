@@ -219,6 +219,8 @@ def build_show(item, short, out_dir, work):
         with Image.open(os.path.join(frames_dir, n)) as im:
             if im.size != (width, height):
                 die(f"item {item['id']}: {n} is {im.size}, the first frame {width}x{height}")
+            if im.mode != "RGB":  # JPEGDEC's RGB8888 output turns 1-channel JPEGs into stripes
+                die(f"item {item['id']}: {n} is a {im.mode} JPEG; save frames as RGB (the device draws grey ones wrong)")
     blob = showfile.pack(width, height, item["frameMs"], frames)
     showfile.parse(blob)  # the device's own checks
     if len(blob) > SHOW_STORE_BYTES:

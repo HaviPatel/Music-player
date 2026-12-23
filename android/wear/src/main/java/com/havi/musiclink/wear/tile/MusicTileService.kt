@@ -38,7 +38,7 @@ class MusicTileService : TileService() {
             val job = scope.launch {
                 val link = WatchLink.get(this@MusicTileService)
                 withTimeoutOrNull(LOAD_WAIT_MS) { link.loaded.first { it } }
-                when (requestParams.currentState.lastClickableId) {
+                when (takeClick(requestParams.currentState.lastClickableId)) {
                     ID_TOGGLE -> {
                         link.flipPlaying()
                         link.sendNow("toggle")
@@ -51,6 +51,21 @@ class MusicTileService : TileService() {
             completer.addCancellationListener({ job.cancel() }, Runnable::run)
             "MusicLinkTile"
         }
+
+    // A tap comes back as the next request's lastClickableId, and a refresh may carry the same id
+    // again: each built tile's buttons carry a new number, and a number is acted on only once
+    // (kept across restarts), so a refresh can't press play/pause or Next a second time.
+    private val clicks by lazy { getSharedPreferences("tile_clicks", MODE_PRIVATE) }
+
+    private fun clickId(name: String): String = "$name:${clicks.getLong(KEY_HANDLED, 0) + 1}"
+
+    /** The button [id] stands for, if it's a tap not handled yet; else null. */
+    private fun takeClick(id: String): String? {
+        val n = id.substringAfter(':', "").toLongOrNull() ?: return null
+        if (n <= clicks.getLong(KEY_HANDLED, 0)) return null
+        clicks.edit().putLong(KEY_HANDLED, n).apply()
+        return id.substringBefore(':')
+    }
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> =
         CallbackToFutureAdapter.getFuture { completer ->
@@ -114,11 +129,11 @@ class MusicTileService : TileService() {
         val playing = song?.playing == true
         val controls = LayoutElementBuilders.Row.Builder()
             .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-            .addContent(button(ID_PREVIOUS, IMG_PREVIOUS, 44f, GLASS))
+            .addContent(button(clickId(ID_PREVIOUS), IMG_PREVIOUS, 44f, GLASS))
             .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(dp(8f)).build())
-            .addContent(button(ID_TOGGLE, if (playing) IMG_PAUSE else IMG_PLAY, 58f, RED))
+            .addContent(button(clickId(ID_TOGGLE), if (playing) IMG_PAUSE else IMG_PLAY, 58f, RED))
             .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(dp(8f)).build())
-            .addContent(button(ID_NEXT, IMG_NEXT, 44f, GLASS))
+            .addContent(button(clickId(ID_NEXT), IMG_NEXT, 44f, GLASS))
             .build()
         return LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
@@ -188,6 +203,7 @@ class MusicTileService : TileService() {
         const val RESOURCES_VERSION = "1"
         const val LOAD_WAIT_MS = 1500L
 
+        const val KEY_HANDLED = "handled"
         const val ID_OPEN = "open"
         const val ID_TOGGLE = "toggle"
         const val ID_NEXT = "next"

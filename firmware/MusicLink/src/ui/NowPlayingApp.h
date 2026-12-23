@@ -377,6 +377,7 @@ class NowPlayingApp {
       const bool dip = coverDipWanted(a);
       if (dip) fadeOutNow(kCoverOutMs);
       ui_.setArtwork(a);
+      if (link_.artBufferCount() < 2) ui_.artBufferShared();  // (low memory: one buffer, reused)
       if (dip) {
         dip_ = Dip::Hold;  // tickDip brings the light back up
         dipAt_ = millis();
@@ -656,7 +657,10 @@ class NowPlayingApp {
     if (pictureUp_) {  // v1.9: another picture chosen (or this one deleted): fade through dark to it
       char id[musiclink::kMaxShowIdBytes + 1];
       link_.picture(id);
-      if (strcmp(id, picId_) == 0) return;  // (another show came or went; a replaced one reopens after it)
+      // (another show came or went; a replaced one reopens after it). But a picture that didn't open
+      // and was sent again is tried again: updatePicture() doesn't look while the note is up.
+      const bool retry = pictureNote_ && id[0] != '\0';
+      if (strcmp(id, picId_) == 0 && !retry) return;
       pictureSwap_ = true;
       if (!startDip(false)) {
         pictureSwap_ = false;

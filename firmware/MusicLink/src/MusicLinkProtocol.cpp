@@ -828,6 +828,15 @@ bool isValidShowId(const char* id) {
 }
 
 namespace {
+// The longest UTF-8 prefix of the [n] bytes at [s] that fits [maxBytes] without splitting a code
+// point. Bounded: frame fields have no NUL after them, so strlen() (utf8TruncatedLength) would
+// read past the field.
+size_t utf8CutLength(const uint8_t* s, size_t n, size_t maxBytes) {
+  if (n <= maxBytes) return n;
+  size_t k = maxBytes;  // (k < n: s[k] is inside the field)
+  while (k > 0 && (s[k] & 0xC0u) == 0x80u) --k;
+  return k;
+}
 // A `str` at pos into dst (capacity cap + 1), cut to `cap` bytes; advances pos. Caller checked it.
 void copyStrCut(const uint8_t* f, size_t& pos, char* dst, size_t cap) {
   const size_t n = f[pos];
@@ -857,7 +866,7 @@ bool parseShowBegin(const uint8_t* f, size_t len, ShowBeginFrame& out) {
   copyStrCut(f, p, out.id, kMaxShowIdBytes);
   p = buildPos;
   const size_t bn = f[p];
-  const size_t keep = utf8TruncatedLength(reinterpret_cast<const char*>(f + p + 1), bn < kMaxShowBuildBytes ? bn : kMaxShowBuildBytes);
+  const size_t keep = utf8CutLength(f + p + 1, bn, kMaxShowBuildBytes);
   memcpy(out.build, f + p + 1, keep);
   out.build[keep] = '\0';
   out.size = rd32(f + pos);

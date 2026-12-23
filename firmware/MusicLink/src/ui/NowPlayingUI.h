@@ -394,6 +394,17 @@ class NowPlayingUI {
     if (screen_ == Screen::NowPlaying && !lyricsFull()) drawAll();
   }
 
+  // MusicLink's single-buffer fallback (artBufferCount() < 2): art_.data is safe only during the
+  // artwork callback; the next transfer is received into the same buffer. With a paused-size copy,
+  // the cover is drawn from the copy from now on and art_ is never decoded again (no reading a
+  // buffer that Bluetooth may be writing). Without one, art_ stays: a decode that met a new
+  // transfer only fails (placeholder) until that cover arrives.
+  void artBufferShared() {
+    if (!artValid_ || copy_ == nullptr) return;
+    if (!copyValid_) decodeArt(nullptr, true);
+    if (copyValid_) forgetArt();  // (cover_ stays Art: sourceFor() uses the copy)
+  }
+
   void clearArtwork(uint32_t trackId) {
     forgetArt();  // MusicLink released our buffer; the pixels in the copy stay valid
     if (hasTrack_ && trackId != trackId_) return;
@@ -1124,7 +1135,13 @@ class NowPlayingUI {
 
   static int jpegBandCb(JPEGDRAW* d) { return static_cast<NowPlayingUI*>(d->pUser)->onJpegBlock(d); }
 
-  // Show frames: each decoded block straight to the screen, a row at a time through rowBuf_.
+  // Show frames: each decoded block toned in place and sent to the screen in one go. JPEGDEC
+  // hands out small blocks (about 64x16 pixels in RGB8888), and sending them a row at a time
+  // set up a screen window for every 64 pixels; one window per block is the same picture with
+  // far less overhead. In place: the RGB565 result (2 bytes a pixel, packed to the visible
+  // width) goes over the RGB8888 input (4 bytes a pixel) front to back, so it never lands on a
+  // pixel that hasn't been read yet; the input is read as bytes (R, G, B, A in memory), which
+  // may alias the 16-bit writes.
   static int jpegShowCb(JPEGDRAW* d) { return static_cast<NowPlayingUI*>(d->pUser)->onShowBlock(d); }
   int onShowBlock(JPEGDRAW* d) {
     if (showScale_ > 1) return onShowBlockScaled(d);
@@ -1132,22 +1149,21 @@ class NowPlayingUI {
     if (d->x + used > showW_) used = showW_ - d->x;
     int rows = d->iHeight;
     if (d->y + rows > showH_) rows = showH_ - d->y;
-    const uint32_t* px = reinterpret_cast<const uint32_t*>(d->pPixels);
-    const int x0 = showX_ + d->x;
-    for (int r = 0; r < rows; ++r) {
-      const int y = showY_ + d->y + r;
-      if (y < 0 || y >= H_) continue;
-      // clip to the screen (a frame wider than it after the halving steps)
-      const int c0 = x0 < 0 ? -x0 : 0;
-      const int c1 = x0 + used > W_ ? W_ - x0 : used;
-      if (c1 <= c0) continue;
-      const uint32_t* src = px + r * d->iWidth;
-      for (int c = c0; c < c1; ++c) {
-        const uint32_t p = src[c];  // 0xAABBGGRR
-        rowBuf_[c - c0] = tonePx(p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF, x0 + c, y);
-      }
-      tft_.pushImage(x0 + c0, y, c1 - c0, 1, rowBuf_);
+    // clip to the screen (a frame bigger than it after the halving steps)
+    const int x0 = showX_ + d->x, y0 = showY_ + d->y;
+    const int c0 = x0 < 0 ? -x0 : 0;
+    const int c1 = x0 + used > W_ ? W_ - x0 : used;
+    const int r0 = y0 < 0 ? -y0 : 0;
+    const int r1 = y0 + rows > H_ ? H_ - y0 : rows;
+    if (c1 <= c0 || r1 <= r0) return 1;
+    const uint8_t* in = reinterpret_cast<const uint8_t*>(d->pPixels);
+    uint16_t* out = d->pPixels;
+    for (int r = r0; r < r1; ++r) {
+      const int y = y0 + r;
+      const uint8_t* p = in + 4 * (r * d->iWidth + c0);
+      for (int c = c0; c < c1; ++c, p += 4) *out++ = tonePx(p[0], p[1], p[2], x0 + c, y);
     }
+    tft_.pushImage(x0 + c0, y0 + r0, c1 - c0, r1 - r0, d->pPixels);
     return 1;
   }
 

@@ -127,6 +127,24 @@ class PicturesTest {
     }
 
     @Test
+    fun gifFramesShrinkAsTheyAreRead() {
+        val frames = listOf(solid(20, 10, 0xff0000), solid(20, 10, 0x00ff00))
+        val shrink = GifDecoder.Shrink(5, 4) { px, w, h -> PixelScale.resize(px, w, h, 5, 4, PixelScale.Fit.FILL) }
+        val g = GifDecoder.decode(gif(frames, 20, 10, 7), shrink = shrink)!!
+        assertEquals(5, g.width); assertEquals(4, g.height)
+        assertEquals(listOf(20, 20), g.frames.map { it.argb.size })
+        assertEquals(0x00ff00, g.frames[1].argb[7] and 0xFFFFFF)
+    }
+
+    @Test
+    fun gifWithAGiantFrameIsRefusedNotCrashed() {
+        // a 4 x 4 canvas whose image claims 65535 x 65535 (65535 * 65535 overflows an Int)
+        val bytes = "GIF89a".toByteArray() + byteArrayOf(4, 0, 4, 0, 0, 0, 0) +
+            byteArrayOf(0x2C, 0, 0, 0, 0, -1, -1, -1, -1, 0, 2, 1, 0, 0, 0x3B)
+        assertNull(GifDecoder.decode(bytes))
+    }
+
+    @Test
     fun gifRejectsJunk() {
         assertNull(GifDecoder.decode(ByteArray(40)))
         assertNull(GifDecoder.decode("GIF89a".toByteArray()))

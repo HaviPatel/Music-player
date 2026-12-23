@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1528,6 +1529,20 @@ TEST(v13_show_frames_parse) {
   CHECK(parseShowBegin(longer.data(), longer.size(), t));
   CHECK_STR(t.id, "");
   CHECK_EQ(std::strlen(t.build), kMaxShowBuildBytes);
+  {
+    // A frame with no zero byte anywhere, in a buffer of exactly its size: the build must be read
+    // within its field (strlen() used to run off the end; ASan catches that here).
+    const Bytes nz = mkShowBegin("xm5", std::string(20, 'b'), 0x01010101u, 0x01010101u);
+    std::unique_ptr<uint8_t[]> exact(new uint8_t[nz.size()]);
+    std::memcpy(exact.get(), nz.data(), nz.size());
+    ShowBeginFrame e;
+    CHECK(parseShowBegin(exact.get(), nz.size(), e));
+    CHECK_STR(e.build, std::string(20, 'b').c_str());
+    // cut at 63 bytes without splitting a character: 62 'a' + "é" (2 bytes) -> the 62 'a'
+    const Bytes cut = mkShowBegin("xm5", std::string(62, 'a') + "\xC3\xA9" + "zz", 1, 1);
+    CHECK(parseShowBegin(cut.data(), cut.size(), e));
+    CHECK_STR(e.build, std::string(62, 'a').c_str());
+  }
 
   uint32_t off = 0;
   const uint8_t* data = nullptr;

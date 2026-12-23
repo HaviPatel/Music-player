@@ -229,8 +229,11 @@ object PictureShowMaker {
     ): Result? {
         val room = minOf(budget, MAX_SHOW_BYTES)
         val resized = HashMap<Int, IntArray>()
-        fun frame(i: Int) = resized.getOrPut(i) {
-            PixelScale.resize(source.frames[i], source.width, source.height, screenW, screenH, fit, centerX, centerY)
+        val atScreenSize = source.width == screenW && source.height == screenH
+        fun frame(i: Int) = if (atScreenSize) {
+            source.frames[i] // (already made to fit as they were read: no second copy of every frame)
+        } else {
+            resized.getOrPut(i) { PixelScale.resize(source.frames[i], source.width, source.height, screenW, screenH, fit, centerX, centerY) }
         }
         val total = source.delaysMs.sum().coerceAtLeast(1)
         val shortest = source.delaysMs.minOrNull() ?: 100

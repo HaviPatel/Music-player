@@ -356,6 +356,20 @@ No album-art "memory leaks" were found (art is already capped at 1024 px; the no
 keeps one icon per player app). Check: `bash tools/depth-covers/run.sh` (real model + the real shader
 via skia-python). Not tried on a phone yet.
 
+**Whole-repo review (Dec 23, display 1.9.4 / picture-c3 1.1.4):** fixed a debug-log deadlock
+(`hostLog` takes the non-recursive stateMutex, so it's called after the lock), a SHOW_BEGIN build
+string read past the frame (`utf8CutLength`, ASan test), a late cover for the previous song taking
+the current cover's buffer, the picture note not retrying, the single art buffer case (C3 low RAM:
+`artBufferShared()` keeps the cover copy), GIF decode crashes and memory blow-ups on the phone
+(frames shrunk as read, giant frames refused), stale queue/actions after a player goes away, AI lyrics
+published off the main thread, a song-art retry storm, watch cover races and repeated tile taps.
+Speed: show/picture frames (XM5, photos, GIFs) are toned in place inside JPEGDEC's block and sent
+one window per block (JPEGDEC hands out ~64x16 blocks; per-row windows were a big share of a frame),
+pixel-identical in the host renders. JPEGDEC draws 1-channel (grey) JPEGs as stripes in RGB8888, so
+build_library.py rejects non-RGB show frames (the phone's JPEGs are always colour). Open ideas:
+DMA ping-pong for show frames (`JPEG_USES_DMA` + swapped RGB565 + `pushImageDMA`, needs the board),
+SPI 40 MHz, BulkPacing tuning. Not tried on the board yet.
+
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 
 ## Working with the user
