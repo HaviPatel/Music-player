@@ -89,7 +89,9 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   SDA 3, DC 1, RES 2, CS 0, BLK 21), BOOT is the only button (the extra buttons are set to -1), and
   their config.h carries their Wi-Fi for C3Updater (never commit it). **`PANEL_INVERT true`,
   `PANEL_RGB_ORDER false`** (the defaults;
-  confirmed correct on hardware), SPI **27 MHz** (40 MHz possible; 10 MHz is noticeably laggy).
+  confirmed correct on hardware), SPI **27 MHz** in their IDE config.h; the Library builds run **40 MHz** since display 1.9.5 / picture-c3 1.1.5
+  (`boards/pocket-c3.h` `TFT_SPI_FREQ`, Dec 24, the user's choice; not yet seen on the board; if it
+  shows specks or shifted rows, Roll Back to 1.9.4). 10 MHz is noticeably laggy.
   An earlier red/blue swap on album covers only was a code bug (JPEGDEC RGB8888 is 0xAABBGGRR),
   fixed in cbc023f — not a panel setting; don't "fix" covers by flipping panel flags.
   Chip: ESP32-C3 (QFN32) rev v0.4, single core 160 MHz, 4 MB embedded flash (XMC), 40 MHz
@@ -368,7 +370,7 @@ one window per block (JPEGDEC hands out ~64x16 blocks; per-row windows were a bi
 pixel-identical in the host renders. JPEGDEC draws 1-channel (grey) JPEGs as stripes in RGB8888, so
 build_library.py rejects non-RGB show frames (the phone's JPEGs are always colour). Open ideas:
 DMA ping-pong for show frames (`JPEG_USES_DMA` + swapped RGB565 + `pushImageDMA`, needs the board),
-SPI 40 MHz, BulkPacing tuning. Not tried on the board yet.
+BulkPacing tuning. (SPI 40 MHz: done in 1.9.5, see the C3 notes.) Not tried on the board yet.
 
 Next: Canvas mode (live BLE streaming) later. An AI bot inside the app was parked in favour of this.
 

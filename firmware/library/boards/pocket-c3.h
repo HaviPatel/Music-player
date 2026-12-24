@@ -15,3 +15,9 @@
 #define BUTTON_PREV_PIN -1
 #define BUTTON_PLAY_PIN -1
 #define BUTTON_NEXT_PIN -1
+
+// Screen link at 40 MHz (the sketch's default is 27 MHz): every full redraw, cover, lyric frame and
+// screensaver frame goes out about a third faster. The ST7789V takes writes far faster than that;
+// the limit is the wiring, which is short in the pocket stack. If the picture shows specks, shifted
+// rows or wrong colours, Roll Back in the app's Library goes to the 27 MHz version.
+#define TFT_SPI_FREQ 40000000
