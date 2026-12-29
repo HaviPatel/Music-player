@@ -19,6 +19,13 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
 - `firmware/MusicLink/` — Arduino library (NimBLE-Arduino 2.x) + examples; `src/ui/` = the shared
   now-playing screen (header-only, used by NowPlayingTFT and NowPlayingC3).
 - `tools/protocol_vectors.py` — reference encoder; regenerates `docs/protocol-vectors.json`.
+- `web/` — the web player (Dec 29, the user's ask: "the same as the app but no ESP32"): one
+  `index.html` (no build step) with the Now Playing look, three original demo songs synthesized with
+  Web Audio (made-up lyrics, one Hindi with a Romanized toggle), the user's own files (jsmediatags from
+  cdnjs for tags/cover, .lrc incl. word tags, plain text), word-by-word fill, gap dots, Earlier/Later
+  timing, queue, manifest + icons for Add to Home screen. Published by `.github/workflows/pages.yml`
+  (GitHub Pages, Source: GitHub Actions, default branch only) at https://havipatel.github.io/Music-player/.
+  Also a claude.ai artifact (claude.ai/artifact/GkWKq4oF3NmjVgRNsTxA3S, artifact-wrapped copy).
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 - `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
   Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.
