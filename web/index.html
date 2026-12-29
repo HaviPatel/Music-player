@@ -239,7 +239,7 @@ body.phone #bSh,body.phone #bRep,body.phone #vol{visibility:hidden}
       <p id="cMsg" role="alert"></p>
       <div class="row"><button type="button" class="pill" id="cCancel">Cancel</button><button type="submit" class="pill red" id="cGo">Connect</button></div>
     </form>
-    <p class="fine" id="cNote">On a computer, open the address the app shows (it looks like 192.168.1.23:8765) instead of this page: a website can’t reach other devices on your Wi-Fi, but the app serves this player itself.</p>
+    <p class="fine" id="cNote">Your browser may ask to let this site reach apps on this phone: allow it. On another device (tablet, computer, another phone), switch on Other Devices on This Wi-Fi in the app and type the address it shows into that device’s browser instead of this page.</p>
   </div>
 </div>
 <div id="drop" hidden>Drop songs or lyrics (.lrc) here</div>
@@ -921,8 +921,8 @@ async function recheck() {
   }
 }
 function openConnect(msg) {
-  $('#cAddrRow').hidden = SERVED; $('#cNote').hidden = SERVED;
-  $('#cStep2').innerHTML = SERVED ? 'Enter the code the app shows under <b>Web Player</b>.' : 'On this phone, tap <b>Open on This Phone</b> in the app. Or enter the code the app shows here.';
+  $('#cAddrRow').hidden = true; $('#cNote').hidden = SERVED;
+  $('#cStep2').innerHTML = SERVED ? 'Enter the code the app shows under <b>Web Player</b>.' : 'Tap <b>Open on This Phone</b> there: this page opens and connects by itself. Or enter the code the app shows here.';
   $('#cAddr').value = store.get('phoneBase', DEFAULT_PHONE).replace(/^http:\/\//, '');
   $('#cMsg').textContent = msg || ''; $('#cCode').value = '';
   cEl.hidden = false; setTimeout(() => $('#cCode').focus(), 30);
@@ -940,9 +940,7 @@ cEl.addEventListener('click', e => { if (e.target === cEl) closeConnect(); });
 $('#cForm').addEventListener('submit', async e => {
   e.preventDefault();
   const msg = $('#cMsg'); msg.textContent = '';
-  let base = SERVED ? location.origin : 'http://' + $('#cAddr').value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-  if (!SERVED && !/^http:\/\/[\w.\-:\[\]]+$/.test(base)) { msg.textContent = 'Type the address the app shows, like 127.0.0.1:8765.'; return; }
-  if (!SERVED && !/:\d+$/.test(base)) base += ':8765';
+  const base = SERVED ? location.origin : store.get('phoneBase', DEFAULT_PHONE);
   const loopback = /^http:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?$/.test(base);
   if (!SERVED && location.protocol === 'https:' && !loopback) {
     msg.append('A website can’t reach other devices on your Wi-Fi. ');
@@ -963,7 +961,7 @@ $('#cForm').addEventListener('submit', async e => {
   } finally { $('#cGo').disabled = false; }
 });
 async function phoneBoot() {
-  const link = new URLSearchParams(location.hash.slice(1)).get('link');
+  const hash = new URLSearchParams(location.hash.slice(1)), link = hash.get('link'), port = (hash.get('port') || '').replace(/\D/g, '');
   if (link) history.replaceState(null, '', location.pathname + location.search);
   if (location.protocol === 'http:') { try { const r = await api('', '/api/hello'); SERVED = !!(r.json && r.json.app === 'Music Link'); } catch (e) {} }
   if (SERVED) {
@@ -972,6 +970,17 @@ async function phoneBoot() {
     const k = phoneKeys[base];
     if (k) { try { const r = await api(base, '/api/hello?k=' + encodeURIComponent(k)); if (r.json && r.json.paired) { phoneOn(base, k); return; } } catch (e) {} }
     openConnect(link ? 'That link has expired. Enter the code the app shows.' : '');
+  } else if (link) {
+    // From the app's "Open on This Phone": pair with the app on this phone, no code.
+    const base = port ? 'http://127.0.0.1:' + port : DEFAULT_PHONE;
+    try {
+      const r = await api(base, '/api/pair', post({ link }));
+      if (r.json && r.json.key) { store.set('phoneBase', base); phoneOn(base, r.json.key); toast('Connected to your phone'); return; }
+      openConnect('That link has expired. Tap Open on This Phone in the app again, or enter the code.');
+    } catch (e) {
+      // This browser won't let a website reach the app: open the app's own copy of the player instead.
+      location.replace(base + '/#link=' + encodeURIComponent(link));
+    }
   } else if (store.get('phoneAuto', false)) {
     const base = store.get('phoneBase', DEFAULT_PHONE), k = phoneKeys[base];
     if (k) { try { const r = await api(base, '/api/hello?k=' + encodeURIComponent(k)); if (r.json && r.json.paired) phoneOn(base, k); } catch (e) {} }

@@ -98,10 +98,10 @@
     <string name="live_covers_footer">The cover on Now Playing drifts slowly in 3D, nearer parts moving more, and pulses with the beat. A depth model on your phone works out what’s near and far once per cover; the cover never leaves your phone. The beat comes from the song’s tempo, looked up on Deezer by title and artist. Only while Now Playing is open and music plays.</string>
     <string name="live_covers_needs_android13">3D covers need Android 13 or newer.</string>
     <string name="web_player_switch">Web Player</string>
-    <string name="web_player_footer">A web page in your browser shows what this phone plays, with the cover and the lyrics as they’re sung, and its buttons play, pause and skip. The sound stays on the phone. Tap Open on This Phone, or open the Music Link website and connect.</string>
-    <string name="web_player_footer_lan">A web page in your browser shows what this phone plays, with the cover and the lyrics as they’re sung, and its buttons play, pause and skip. The sound stays on the phone. On a computer on the same Wi-Fi, type the address and then the code; nobody can connect without it.</string>
+    <string name="web_player_footer">The Music Link website shows what’s playing, with the cover and the lyrics as they’re sung, and its buttons play, pause and skip. The sound stays here. On this phone, tap Open on This Phone: the website opens and connects by itself (if your browser asks to let it reach apps on this phone, allow it). To watch on a tablet, computer or another phone, switch on Other Devices on This Wi-Fi.</string>
+    <string name="web_player_footer_lan">The Music Link website shows what’s playing, with the cover and the lyrics as they’re sung, and its buttons play, pause and skip. The sound stays here. On this phone, tap Open on This Phone. On another device on the same Wi-Fi (tablet, computer, another phone), type the address into its browser, then the code; nobody can connect without it.</string>
     <string name="web_player_open">Open on This Phone</string>
-    <string name="web_player_lan">Computers on This Wi-Fi</string>
+    <string name="web_player_lan">Other Devices on This Wi-Fi</string>
     <string name="web_player_address">Address</string>
     <string name="web_player_no_wifi">Not on Wi-Fi</string>
     <string name="web_player_code">Code</string>

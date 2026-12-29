@@ -19,9 +19,10 @@ import com.havi.musiclink.ui.theme.AppleTheme
 import com.havi.musiclink.ui.theme.LocalAppHaptics
 
 /**
- * Settings ▸ This Phone ▸ Web Player (docs/WEB-PLAYER.md): a browser on this phone or on the same
- * Wi-Fi shows what's playing, with the lyrics, and its buttons control the phone. "Open on This
- * Phone" opens it already paired; a computer types the address and the 6-digit code.
+ * Settings ▸ This Phone ▸ Web Player (docs/WEB-PLAYER.md): the Music Link website in this phone's
+ * browser shows what's playing, with the lyrics, and its buttons control the phone. "Open on This
+ * Phone" opens the website, which connects by itself; the code is for typing it in instead.
+ * Other devices on the same Wi-Fi only when switched on (they type the address and the code).
  */
 @Composable
 internal fun WebPlayerSection(settings: AppSettings, state: WebPlayerStatus, musicLink: MusicLinkFacade) {
@@ -52,6 +53,12 @@ internal fun WebPlayerSection(settings: AppSettings, state: WebPlayerStatus, mus
                 if (!opened) haptics.warning()
             },
         )
+        GroupedRow(
+            title = stringResource(R.string.web_player_code),
+            value = state.code.chunked(3).joinToString(" "),
+            valueColor = colors.label,
+        )
+        ActionRow(title = stringResource(R.string.web_player_new_code), onClick = musicLink::webPlayerNewCode)
         SwitchRow(
             title = stringResource(R.string.web_player_lan),
             checked = settings.webPlayerLan,
@@ -62,12 +69,6 @@ internal fun WebPlayerSection(settings: AppSettings, state: WebPlayerStatus, mus
                 title = stringResource(R.string.web_player_address),
                 value = state.wifiAddress?.removePrefix("http://") ?: stringResource(R.string.web_player_no_wifi),
             )
-            GroupedRow(
-                title = stringResource(R.string.web_player_code),
-                value = state.code.chunked(3).joinToString(" "),
-                valueColor = colors.label,
-            )
-            ActionRow(title = stringResource(R.string.web_player_new_code), onClick = musicLink::webPlayerNewCode)
         }
         GroupedRow(
             title = stringResource(R.string.web_player_paired),

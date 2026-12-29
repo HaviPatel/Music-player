@@ -36,7 +36,7 @@ data class WebPlayerStatus(
     val running: Boolean = false,
     val port: Int = 0,
     /** Other devices on the Wi-Fi may connect (with the code). */
-    val lan: Boolean = true,
+    val lan: Boolean = false,
     /** The address to type on a computer, e.g. "http://192.168.1.23:8765", or null without Wi-Fi. */
     val wifiAddress: String? = null,
     val code: String = "",
@@ -134,11 +134,15 @@ internal class WebBridge(
         scope.launch { combine(lyricsStatus, nudge) { s, n -> s to n }.collect { server.changed() } }
     }
 
-    /** A link that pairs a browser on this phone without the code (valid 2 minutes), or null when off. */
+    /**
+     * The website (the one on the home screen) with a one-time link: it pairs with this phone's app
+     * by itself, no code (valid 2 minutes). Null when off. If that browser won't let the website
+     * reach the app, the page opens the app's own copy of the player with the same link.
+     */
     fun phoneLink(): String? {
         val s = _status.value
         if (!s.running) return null
-        return "${s.phoneAddress}/#link=${auth.newLink()}"
+        return "$SITE_URL#link=${auth.newLink()}&port=${s.port}"
     }
 
     fun newCode() = auth.newCode()
@@ -295,6 +299,7 @@ internal class WebBridge(
 
     companion object {
         private const val TAG = "WebPlayer"
+        private const val SITE_URL = WebPlayerServer.PAGES_ORIGIN + "/Music-player/"
         private const val PREFS = "web_player"
         private const val KEY_KEYS = "keys"
         private const val COVER_PX = 640

@@ -9,16 +9,25 @@ Music's audio.
 
 ## Using it
 
+It's made for the phone (the user's choice: "has to be on phone").
+
 1. In the Music Link app: **Settings ▸ Web Player**, switch it on.
-2. **On the phone:** tap **Open on This Phone** (opens the player already paired), or open the
-   website and tap the phone button, then type the 6-digit code.
-3. **On a computer on the same Wi-Fi:** type the address the app shows (e.g. `192.168.1.23:8765`)
-   into the browser, then the code. A website can't reach devices on your Wi-Fi (an https page
-   isn't allowed to call a plain-http address), so on a computer you use the copy the app serves.
+2. Tap **Open on This Phone**. The website (https://havipatel.github.io/Music-player/, the one on
+   the home screen) opens with a one-time link (`#link=…&port=…`) and pairs with the app by itself,
+   no code. The browser may ask to let the site reach apps on this phone (Chrome's local network
+   access): allow it. If the browser won't let the website reach the app at all, the page opens the
+   app's own copy of the player (`http://127.0.0.1:8765/#link=…`) with the same link instead.
+3. After that, opening the website again reconnects by itself while Web Player is on. The phone
+   button at the top switches between the phone and the demo songs; the code the app shows is for
+   pairing by typing it in instead.
+
+**Other Devices on This Wi-Fi** (off by default): a tablet, computer or another phone on the same Wi-Fi types the address the app
+shows (e.g. `192.168.1.23:8765`) into its browser, then the code. (A website can't reach devices on
+the Wi-Fi: an https page isn't allowed to call a plain-http address, so another device uses the copy
+the app serves.) Off = the server listens on 127.0.0.1 only.
 
 A browser pairs once and keeps its key (in its own storage). **New Code** changes the code; **Forget
-All Browsers** makes every browser pair again. **Computers on This Wi-Fi** off = only this phone
-(the server listens on 127.0.0.1 only).
+All Browsers** makes every browser pair again.
 
 ## How it works
 

@@ -33,6 +33,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   `tools/web-player/sync_assets.sh`, run by CI) and an API on port 8765; the page follows the phone
   (SSE), its buttons control it, the sound stays on the phone. On a computer use the address the app
   shows (https github.io can't call LAN http). docs/WEB-PLAYER.md. Not tried on the phone yet.
+  **Phone first (Dec 29, the user: "Can't use on PC has to be on phone"):** "Open on This Phone" opens
+  the github.io site with `#link=…&port=…`, which pairs with http://127.0.0.1 by itself (falls back to
+  the app's own copy if the browser blocks it) and reconnects on later visits; Other Devices on This
+  Wi-Fi (was "Computers on This Wi-Fi") is off by default (`webPlayerLan = false`, loopback only); no address box on the page.
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 - `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
   Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.
