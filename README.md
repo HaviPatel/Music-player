@@ -21,7 +21,7 @@ pause, next, previous and seek.
 | Android app | [`android/`](android) | Kotlin + Jetpack Compose with an iOS / Apple Music look. Reads Apple Music's media session and keeps a BLE link to the ESP32 in the background. |
 | ESP32 firmware | [`firmware/`](firmware) | Arduino library **MusicLink** (NimBLE) plus two examples: `SerialMonitor` (no extra hardware) and `NowPlayingDisplay` (Apple Music style screen on an SPI TFT). |
 | Protocol | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | The BLE contract between the two, with golden test vectors. |
-| Web player | [`web/`](web) | The app's Now Playing screen as a website, no ESP32 needed: original demo songs synthesized in the browser, your own audio files, and lyrics that scroll and fill word by word (.lrc). Live at **https://havipatel.github.io/Music-player/** (GitHub Pages, `.github/workflows/pages.yml`). |
+| Web player | [`web/`](web) | The app's Now Playing screen as a website, no ESP32 needed: what your phone plays (with the app's Web Player, [`docs/WEB-PLAYER.md`](docs/WEB-PLAYER.md)), original demo songs synthesized in the browser, or your own audio files, with lyrics that scroll and fill word by word. Live at **https://havipatel.github.io/Music-player/** (GitHub Pages, `.github/workflows/pages.yml`). |
 
 ## How it fits together
 

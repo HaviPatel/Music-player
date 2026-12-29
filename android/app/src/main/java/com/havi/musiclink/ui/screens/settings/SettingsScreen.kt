@@ -49,6 +49,7 @@ fun SettingsScreen(
     val lyrics by musicLink.lyrics.collectAsStateWithLifecycle()
     val appUpdate by musicLink.appUpdate.collectAsStateWithLifecycle()
     val aiLyrics by musicLink.aiLyrics.collectAsStateWithLifecycle()
+    val webPlayer by musicLink.webPlayer.collectAsStateWithLifecycle()
     val systemActions = rememberSystemActions()
     val haptics = LocalAppHaptics.current
     val colors = AppleTheme.colors
@@ -119,6 +120,7 @@ fun SettingsScreen(
                 )
             }
         }
+        item(key = "web-player") { WebPlayerSection(settings, webPlayer, musicLink) }
         if (settings.sendLyrics) {
             item(key = "ai-lyrics") { AiLyricsSection(settings, aiLyrics, musicLink) }
         }

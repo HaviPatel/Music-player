@@ -188,6 +188,13 @@ data class AppSettings(
      * out what's near and far once per cover (core/art/LiveCoverService). Phone only.
      */
     val liveCovers: Boolean = true,
+    /**
+     * The Web Player (core/web, docs/WEB-PLAYER.md): a browser shows what the phone plays, with
+     * lyrics, and controls it. Off until switched on; [webPlayerLan] lets other devices on the
+     * Wi-Fi connect too (they pair with the code the app shows).
+     */
+    val webPlayer: Boolean = false,
+    val webPlayerLan: Boolean = true,
     val startOnBoot: Boolean = true,
     /** Debug: list every BLE device in the scanner, not only MusicLink ones. */
     val showAllDevices: Boolean = false,

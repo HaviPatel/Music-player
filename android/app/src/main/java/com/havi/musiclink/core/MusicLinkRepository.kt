@@ -66,6 +66,8 @@ import com.havi.musiclink.core.tempo.TempoService
 import com.havi.musiclink.core.update.AppUpdater
 import com.havi.musiclink.core.watch.WatchBridge
 import com.havi.musiclink.core.watch.WatchDisplay
+import com.havi.musiclink.core.web.WebBridge
+import com.havi.musiclink.core.web.WebPlayerStatus
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -287,6 +289,32 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         },
     )
 
+    /** The Web Player (docs/WEB-PLAYER.md): a browser shows what's playing, with lyrics, and controls it. */
+    private val webBridge = WebBridge(
+        app = app,
+        scope = mainScope,
+        log = log,
+        settings = settingsStore.settings,
+        nowPlaying = media.nowPlaying,
+        lyrics = lyricsService.current,
+        lyricsStatus = lyricsService.status,
+        nudge = lyricsService.nudge,
+        tempo = tempoService.current,
+        controls = object : WebBridge.Controls {
+            override fun media(command: MediaCommand) = sendMediaCommand(command)
+            override fun seekTo(positionMs: Long) = this@MusicLinkRepository.seekTo(positionMs)
+            override fun nudgeLyrics(deltaMs: Int) = this@MusicLinkRepository.nudgeLyrics(deltaMs)
+        },
+    )
+
+    override val webPlayer: StateFlow<WebPlayerStatus> = webBridge.status
+
+    override fun webPlayerPhoneLink(): String? = webBridge.phoneLink()
+
+    override fun webPlayerNewCode() = webBridge.newCode()
+
+    override fun webPlayerForgetBrowsers() = webBridge.forgetBrowsers()
+
     /** A button press from the Pixel Watch app (WatchListenerService). */
     internal fun onWatchMessage(path: String, payload: ByteArray) = watchBridge.onMessage(path, payload)
 
@@ -304,6 +332,7 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         )
         bluetooth.register()
         watchBridge.start()
+        webBridge.start()
         // Moving covers were taken out: drop what they left on the phone (saved answers, counts, the Google key).
         mainScope.launch(Dispatchers.IO) { RetiredData.clear(app) }
         // AI lyrics switched on, or free / paid changed: ask again right away (no pause from before)

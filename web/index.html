@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Music Link player</title>
-<meta name="description" content="A music player with lyrics that scroll and fill in word by word, in the style of the Music Link app. Plays three original demo songs made in your browser, or your own audio files with .lrc lyrics.">
+<meta name="description" content="A music player with lyrics that scroll and fill in word by word, in the style of the Music Link app. Shows what your phone is playing through the app's Web Player, or plays three original demo songs made in your browser and your own audio files with .lrc lyrics.">
 <meta name="theme-color" content="#141018">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -134,6 +134,20 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);background:rgba(34,28,40,.97);padding:12px 18px;border-radius:14px;font-size:15px;opacity:0;transition:opacity .3s,transform .3s;z-index:10;pointer-events:none;max-width:calc(100% - 32px);box-shadow:0 10px 30px rgba(0,0,0,.4)}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 
+body.phone #bSh,body.phone #bRep,body.phone #vol{visibility:hidden}
+.sheet{position:fixed;inset:0;z-index:8;background:rgba(8,6,12,.6);display:grid;place-items:center;padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px))}
+.card{width:min(440px,100%);background:#221b29;border-radius:22px;padding:24px;box-shadow:0 30px 80px rgba(0,0,0,.6);max-height:100%;overflow-y:auto}
+.card h2{margin:0 0 10px;font-size:24px;font-weight:800;letter-spacing:-.015em}
+.card ol{margin:0 0 16px;padding-left:20px;color:var(--dim)}
+.card li{margin-bottom:6px}
+.card b{color:#fff;font-weight:600}
+.card label{display:block;font-size:14px;color:var(--dim);margin-bottom:12px}
+.card input{display:block;width:100%;margin-top:6px;height:48px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);padding:0 14px;font-size:16px;color:#fff}
+#cCode{font-size:26px;letter-spacing:.3em;font-variant-numeric:tabular-nums;font-weight:700}
+#cMsg{min-height:1.4em;color:#ff8a96;font-size:14px;margin:0 0 12px}
+#cMsg a{color:#fff}
+.card .row{display:flex;gap:10px;justify-content:flex-end}
+.fine{font-size:13px;color:var(--dim);margin:16px 0 0}
 @media (max-width:860px){
   #stage{grid-template-columns:minmax(0,1fr);grid-template-areas:"np";justify-content:stretch}
   body.nolyr #stage{grid-template-columns:minmax(0,460px)}
@@ -167,6 +181,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="#fff"><path d="M9 17.5V6.2l10-2.2v11.3"/><path d="M9 17.5a2.6 2.6 0 1 1-2.6-2.6A2.6 2.6 0 0 1 9 17.5zm10-2.2a2.6 2.6 0 1 1-2.6-2.6 2.6 2.6 0 0 1 2.6 2.6z"/><path d="M9 6.2l10-2.2v2.6L9 8.8z"/><path d="M8 17.5V7h1.6v10.5zM18 15.3V4.5h1.6v10.8z"/></svg></span><span>Music Link</span></div>
     <nav>
       <button class="ib" id="bLy" aria-label="Lyrics" title="Lyrics (L)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7.5a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.8v-3.8A2.5 2.5 0 0 1 4 14z"/><path d="M9 8.6v2.6M9 8.6h1.6M13.4 8.6v2.6M13.4 8.6H15" stroke-linecap="round"/></svg></button>
+      <button class="ib" id="bPh" aria-label="Your phone" title="Play what’s on your phone" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6.8" y="2.6" width="10.4" height="18.8" rx="2.6"/><path d="M10.6 18.4h2.8"/></svg></button>
       <button class="ib" id="bQ" aria-label="Up next" title="Up next (Q)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.6" cy="6.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="17.5" r="1.1" fill="currentColor" stroke="none"/></svg></button>
       <label class="ib" for="fileIn" aria-label="Add music" title="Add music" role="button" tabindex="0" id="bAdd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></label>
     </nav>
@@ -211,6 +226,22 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
   <ul id="qList"></ul>
   <div class="qadd"><label class="pill red" for="fileIn">Add your music</label><div>MP3, M4A, WAV, OGG or FLAC. Add a .lrc file with the same name for timed lyrics. You can also drop files anywhere.</div></div>
 </aside>
+<div id="connect" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="cTitle">
+  <div class="card">
+    <h2 id="cTitle">Play what’s on your phone</h2>
+    <ol>
+      <li>In the Music Link app, open <b>Settings</b> and switch on <b>Web Player</b>.</li>
+      <li id="cStep2">On the phone, tap <b>Open on This Phone</b> there. Or enter the code the app shows here.</li>
+    </ol>
+    <form id="cForm" autocomplete="off">
+      <label id="cAddrRow">Phone address<input id="cAddr" inputmode="url" spellcheck="false" autocapitalize="off"></label>
+      <label>Code<input id="cCode" inputmode="numeric" maxlength="7" placeholder="123456" aria-describedby="cMsg"></label>
+      <p id="cMsg" role="alert"></p>
+      <div class="row"><button type="button" class="pill" id="cCancel">Cancel</button><button type="submit" class="pill red" id="cGo">Connect</button></div>
+    </form>
+    <p class="fine" id="cNote">On a computer, open the address the app shows (it looks like 192.168.1.23:8765) instead of this page: a website can’t reach other devices on your Wi-Fi, but the app serves this player itself.</p>
+  </div>
+</div>
 <div id="drop" hidden>Drop songs or lyrics (.lrc) here</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="fileIn" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.lrc,.txt" multiple hidden>
@@ -555,7 +586,9 @@ function attachLyrics(tr, text) {
 const tracks = DEMOS.map(def => Object.assign({ id: def.id, kind: 'synth', def, title: def.title, artist: def.artist, album: def.album, cover: drawCover(def.art) }, build(def)));
 let cur = 0, P = null, shuffle = store.get('shuffle', false), repeat = store.get('repeat', 'off'), order = [], rom = store.get('rom', false);
 let offsets = store.get('offsets', {}), dragging = false, active = -1, followPause = 0;
-const T = () => tracks[cur];
+/* The phone (docs/WEB-PLAYER.md): the Music Link app's Web Player hands out what the phone plays. */
+const PH = { on: false, base: '', key: '', es: null, st: null, at: 0, track: null, coverId: null, lyricsId: null, lyricsStatus: null, fails: 0 };
+const T = () => PH.on ? PH.track : tracks[cur];
 const lines = $('#lines'), cover = $('#cover'), artBox = $('#artBox'), seek = $('#seek');
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600); }
@@ -581,7 +614,7 @@ function showMeta() {
   cover.src = tr.cover; cover.alt = `Cover of ${tr.title}`;
   $('#ttl').textContent = tr.title;
   $('#who').textContent = tr.album ? `${tr.artist} — ${tr.album}` : tr.artist;
-  $('#badge').textContent = tr.kind === 'synth' ? 'Demo song · made in your browser' : `${tr.ext || 'Audio'} · your file`;
+  $('#badge').textContent = tr.kind === 'phone' ? `On your phone${tr.app ? ' · ' + tr.app : ''}` : tr.kind === 'synth' ? 'Demo song · made in your browser' : `${tr.ext || 'Audio'} · your file`;
   document.title = `${tr.title} · Music Link player`;
 }
 function media() {
@@ -604,9 +637,12 @@ function sync() {
   try { navigator.mediaSession && (navigator.mediaSession.playbackState = on ? 'playing' : 'paused'); } catch (e) {}
 }
 function renderQueue() {
-  $('#qList').innerHTML = tracks.map((tr, i) => `<li data-i="${i}" class="${i === cur ? 'cur' : ''}" tabindex="0" role="button" aria-label="Play ${esc(tr.title)}">
+  const ph = PH.on ? PH.track : null;
+  $('#qList').innerHTML = `<li data-phone="1" class="${ph ? 'cur' : ''}" tabindex="0" role="button" aria-label="${ph ? 'Playing on your phone' : 'Play what’s on your phone'}">
+    <img src="${esc(ph ? ph.cover : PHONE_ART)}" alt=""><div class="qt"><b>${esc(ph ? ph.title : 'Your phone')}</b><span>${esc(ph ? (ph.artist ? ph.artist + ' · on your phone' : 'On your phone') : 'Play what’s on your phone, with lyrics')}</span></div>
+    ${ph ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}</li>` + tracks.map((tr, i) => `<li data-i="${i}" class="${i === cur && !ph ? 'cur' : ''}" tabindex="0" role="button" aria-label="Play ${esc(tr.title)}">
     <img src="${esc(tr.cover)}" alt=""><div class="qt"><b>${esc(tr.title)}</b><span>${esc(tr.artist)}</span></div>
-    ${i === cur ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : `<span class="qd">${tr.dur ? fmt(tr.dur) : ''}</span>`}
+    ${i === cur && !ph ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' : `<span class="qd">${tr.dur ? fmt(tr.dur) : ''}</span>`}
     ${tr.kind === 'file' ? `<button class="qx" data-x="${i}" aria-label="Remove ${esc(tr.title)}">×</button>` : ''}</li>`).join('');
   $('#qList').classList.toggle('paused', !(P && P.playing));
 }
@@ -614,20 +650,23 @@ function renderQueue() {
 /* ---------- lyrics view ---------- */
 let entEls = [], wordEls = [];
 function wordsOf(e) { return rom && e.alt ? e.alt : e.orig; }
-function offOf() { return offsets[T().id] || 0; }
+function offOf() { return T().kind === 'phone' ? 0 : (offsets[T().id] || 0); }
+function timingText() { const v = T().kind === 'phone' ? -((PH.st && PH.st.nudge) || 0) / 1000 : offOf(); return `Timing ${v > 0 ? '+' : ''}${v.toFixed(1)} s`; }
 function renderLyrics() {
   const tr = T(); active = -1;
   const timed = !!(tr.ents && tr.ents.length);
   $('#nudge').hidden = !timed;
   $('#bRom').hidden = !(timed && tr.ents.some(e => e.alt));
   $('#bRom').setAttribute('aria-pressed', rom);
-  $('#nV').textContent = `Timing ${offOf() > 0 ? '+' : ''}${offOf().toFixed(1)} s`;
+  $('#nV').textContent = timingText();
   if (timed) {
     lines.innerHTML = tr.ents.map((e, i) => e.kind === 'gap'
       ? `<div class="gap" data-i="${i}" aria-hidden="true"><span class="dots"><i></i><i></i><i></i></span></div>`
       : `<div class="ln" data-i="${i}" role="button" tabindex="0">${wordsOf(e).map(w => `<span class="w">${esc(w.w)}</span>`).join(' ')}</div>`).join('');
   } else if (tr.plain) {
     lines.innerHTML = tr.plain.map(l => `<div class="ln plain">${esc(l)}</div>`).join('') + '<p style="color:var(--dim);font-size:14px">These lyrics aren’t timed. A .lrc file makes them follow the song.</p>';
+  } else if (tr.kind === 'phone') {
+    lines.innerHTML = `<div class="empty"><h2>${esc(tr.note || '')}</h2><p>Lyrics come from the Music Link app on your phone, as they do on the display.</p></div>`;
   } else {
     lines.innerHTML = `<div class="empty"><h2>No lyrics for this song</h2><p>Add a .lrc file (timed lyrics) or plain text, or paste them here. Lines like [00:12.50] make them follow the song.</p>
       <label class="pill red" for="lrcIn">Choose a lyrics file</label>
@@ -668,6 +707,7 @@ function makeOrder() { const rest = tracks.map((_, i) => i).filter(i => i !== cu
 function seq() { return shuffle ? order : tracks.map((_, i) => i); }
 function load(i, auto) {
   if (P) P.stop();
+  if (PH.on) phoneLeave();
   cur = clamp(i, 0, tracks.length - 1);
   const tr = T();
   P = tr.kind === 'synth' ? new Synth(tr) : new FilePlayer(tr);
@@ -676,6 +716,7 @@ function load(i, auto) {
   sync();
 }
 function step(d, auto) {
+  if (PH.on) { if (!auto) phoneCmd(d > 0 ? 'next' : 'previous'); return; }
   const s = seq(); let k = s.indexOf(cur) + d;
   if (k >= s.length) { if (auto && repeat === 'off') { P.pause(); P.seek(0); sync(); return; } k = 0; }
   if (k < 0) k = s.length - 1;
@@ -689,7 +730,7 @@ au.addEventListener('error', () => { if (T().kind === 'file' && au.getAttribute(
 
 $('#play').onclick = toggle;
 $('#bNext').onclick = () => step(1, false);
-$('#bPrev').onclick = () => { if (P && P.time() > 3) { P.seek(0); } else step(-1, false); };
+$('#bPrev').onclick = () => { if (PH.on) phoneCmd('previous'); else if (P && P.time() > 3) { P.seek(0); } else step(-1, false); };
 $('#bSh').onclick = () => { shuffle = !shuffle; if (shuffle) makeOrder(); store.set('shuffle', shuffle); sync(); toast(shuffle ? 'Shuffle on' : 'Shuffle off'); };
 $('#bRep').onclick = () => { repeat = repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off'; store.set('repeat', repeat); sync(); toast(repeat === 'one' ? 'Repeating this song' : repeat === 'all' ? 'Repeating all songs' : 'Repeat off'); };
 seek.addEventListener('input', () => { dragging = true; const d = P ? P.dur : 0, t = seek.value / 1000 * d; seek.style.setProperty('--p', seek.value / 10 + '%'); $('#tEl').textContent = fmt(t); $('#tRe').textContent = '-' + fmt(d - t); });
@@ -709,12 +750,13 @@ $('#scrim').onclick = () => setQueue(false);
 $('#qList').addEventListener('click', e => {
   const x = e.target.closest('[data-x]');
   if (x) { e.stopPropagation(); removeTrack(+x.dataset.x); return; }
+  if (e.target.closest('li[data-phone]')) { if (!PH.on) { setQueue(false); phoneStart(); } return; }
   const li = e.target.closest('li[data-i]'); if (li) load(+li.dataset.i, true);
 });
-$('#qList').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('li')) { e.preventDefault(); load(+e.target.dataset.i, true); } });
+$('#qList').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('li')) { e.preventDefault(); e.target.click(); } });
 function removeTrack(i) {
   const tr = tracks[i]; if (!tr || tr.kind !== 'file') return;
-  const wasCur = i === cur;
+  const wasCur = i === cur && !PH.on;
   if (wasCur && P) P.stop();
   tracks.splice(i, 1);
   try { URL.revokeObjectURL(tr.url); } catch (e) {}
@@ -734,7 +776,7 @@ lines.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.match
 ['wheel', 'touchmove'].forEach(ev => lines.addEventListener(ev, () => { followPause = performance.now() + 3500; tween = null; }, { passive: true }));
 $('#nE').onclick = () => nudge(.5);
 $('#nL').onclick = () => nudge(-.5);
-function nudge(d) { const id = T().id; offsets[id] = Math.round(((offsets[id] || 0) + d) * 10) / 10; if (!offsets[id]) delete offsets[id]; store.set('offsets', offsets); $('#nV').textContent = `Timing ${offOf() > 0 ? '+' : ''}${offOf().toFixed(1)} s`; active = -1; }
+function nudge(d) { if (PH.on) { phoneCmd('nudge', d > 0 ? -500 : 500); return; } const id = T().id; offsets[id] = Math.round(((offsets[id] || 0) + d) * 10) / 10; if (!offsets[id]) delete offsets[id]; store.set('offsets', offsets); $('#nV').textContent = timingText(); active = -1; }
 $('#bRom').onclick = () => { rom = !rom; store.set('rom', rom); renderLyrics(); };
 
 /* ---------- your own files ---------- */
@@ -782,10 +824,164 @@ window.addEventListener('dragleave', () => { dragN = Math.max(0, dragN - 1); if 
 window.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
 window.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dragN = 0; drop.hidden = true; addFiles(e.dataTransfer.files); });
 
+/* ---------- your phone (the Music Link app's Web Player, docs/WEB-PLAYER.md) ---------- */
+const DEFAULT_PHONE = 'http://127.0.0.1:8765';
+const PHONE_ART = drawCover('file', 'your phone');
+const cEl = $('#connect');
+let SERVED = false;
+let phoneKeys = store.get('phoneKeys', {});
+class PhonePlayer {
+  get playing() { return !!(PH.st && PH.st.track && PH.st.track.playing); }
+  set playing(v) {}
+  get dur() { return PH.st && PH.st.track ? PH.st.track.dur / 1000 : 0; }
+  time() {
+    const t = PH.st && PH.st.track; if (!t) return 0;
+    let s = t.pos / 1000; if (t.playing) s += (performance.now() - PH.at) / 1000 * (t.speed || 1);
+    return this.dur ? clamp(s, 0, this.dur) : Math.max(0, s);
+  }
+  rebase(playing) { const t = PH.st && PH.st.track; if (!t) return; t.pos = this.time() * 1000; PH.at = performance.now(); t.playing = playing; }
+  play() { this.rebase(true); phoneCmd('play'); }
+  pause() { this.rebase(false); phoneCmd('pause'); }
+  seek(s) { const t = PH.st && PH.st.track; if (!t || !t.canSeek) return; s = Math.max(0, s); t.pos = s * 1000; PH.at = performance.now(); phoneCmd('seek', Math.round(s * 1000)); }
+  stop() {}
+}
+const phoneUrl = path => `${PH.base}${path}${path.includes('?') ? '&' : '?'}k=${encodeURIComponent(PH.key)}`;
+async function api(base, path, opts) { const r = await fetch(base + path, opts); let json = null; try { json = await r.json(); } catch (e) {} return { status: r.status, json }; }
+const post = body => ({ method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
+function phoneCmd(cmd, ms) {
+  if (!PH.on) return;
+  fetch(phoneUrl('/api/cmd'), post(ms == null ? { cmd } : { cmd, ms })).then(r => { if (r.status === 401) recheck(); }).catch(() => toast('Couldn’t reach your phone'));
+}
+function openStream() {
+  if (PH.es) PH.es.close();
+  const es = new EventSource(phoneUrl('/api/events')); PH.es = es;
+  es.onmessage = ev => { PH.fails = 0; let st; try { st = JSON.parse(ev.data); } catch (e) { return; } if (PH.on && PH.es === es) applyState(st); };
+  es.onerror = () => { if (PH.es !== es) return; if (es.readyState === 2 || ++PH.fails >= 3) { es.close(); PH.es = null; recheck(); } };
+}
+function phoneOn(base, key) {
+  if (P) P.stop();
+  Object.assign(PH, { base, key, on: true, st: null, at: 0, coverId: null, lyricsId: null, lyricsStatus: null, fails: 0 });
+  phoneKeys[base] = key; store.set('phoneKeys', phoneKeys); store.set('phoneAuto', true);
+  PH.track = { id: 'phone', kind: 'phone', title: 'Connecting…', artist: '', album: '', app: '', cover: PHONE_ART, ents: null, plain: null, note: '', bpm: 0, dur: 0 };
+  P = new PhonePlayer();
+  document.body.classList.add('phone'); $('#bPh').setAttribute('aria-pressed', 'true');
+  showMeta(); renderLyrics(); renderQueue(); setAmbient(PHONE_ART); sync();
+  openStream();
+}
+function phoneLeave() {
+  if (PH.es) PH.es.close();
+  Object.assign(PH, { es: null, on: false, st: null });
+  document.body.classList.remove('phone'); $('#bPh').setAttribute('aria-pressed', 'false'); seek.disabled = false;
+}
+function phoneOff() { phoneLeave(); store.set('phoneAuto', false); load(cur, false); }
+function applyState(st) {
+  const tr = PH.track, t = st.track;
+  PH.st = st; PH.at = performance.now();
+  const title = t ? t.title || 'Unknown song' : 'Nothing playing', artist = t ? t.artist : 'Play a song on your phone', album = t ? t.album : '';
+  const changed = tr.title !== title || tr.artist !== artist || tr.album !== album;
+  Object.assign(tr, { title, artist, album, app: t ? t.app : '', bpm: st.bpm || 0, dur: t ? t.dur / 1000 : 0 });
+  const cid = (t && t.cover) || '';
+  if (cid !== PH.coverId) { PH.coverId = cid; tr.cover = cid ? phoneUrl('/api/cover?id=' + encodeURIComponent(cid)) : PHONE_ART; showMeta(); setAmbient(tr.cover); renderQueue(); media(); }
+  else if (changed) { showMeta(); renderQueue(); media(); }
+  seek.disabled = !(t && t.canSeek);
+  if (st.lyrics !== PH.lyricsId || st.lyricsStatus !== PH.lyricsStatus) { PH.lyricsId = st.lyrics; PH.lyricsStatus = st.lyricsStatus; loadPhoneLyrics(); }
+  $('#nV').textContent = timingText();
+  sync();
+}
+async function loadPhoneLyrics() {
+  const tr = PH.track, id = PH.lyricsId;
+  if (!id) {
+    tr.ents = null; tr.plain = null;
+    tr.note = !(PH.st && PH.st.track) ? 'Nothing playing on your phone' : ({ loading: 'Looking for lyrics…', none: 'No lyrics found for this song', off: 'Lyrics are switched off in the Music Link app' }[PH.lyricsStatus] || 'No lyrics yet');
+    renderLyrics(); return;
+  }
+  try {
+    const r = await api('', phoneUrl('/api/lyrics'));
+    if (!PH.on || PH.lyricsId !== id || !r.json || !Array.isArray(r.json.lines)) return;
+    const ls = r.json.lines.filter(l => Array.isArray(l.w));
+    if (r.json.synced) {
+      tr.ents = entsFromLRC(ls.map(l => ({ t: l.t / 1000, text: l.w.join(' '), words: Array.isArray(l.a) && l.a.length === l.w.length && l.w.length ? l.w.map((w, k) => ({ w: String(w), a: (l.t + l.a[k]) / 1000 })) : null })), tr.dur);
+      tr.plain = null;
+    } else { tr.plain = ls.map(l => l.w.join(' ')).filter(Boolean); tr.ents = null; }
+    renderLyrics();
+  } catch (e) {}
+}
+async function recheck() {
+  if (!PH.on) return;
+  const { base, key } = PH;
+  try {
+    const r = await api(base, '/api/hello?k=' + encodeURIComponent(key));
+    if (!PH.on || PH.key !== key) return;
+    if (r.json && r.json.paired === false) { delete phoneKeys[base]; store.set('phoneKeys', phoneKeys); phoneOff(); openConnect('The app forgot this browser. Enter the code again.'); return; }
+    openStream();
+  } catch (e) {
+    if (!PH.on || PH.key !== key) return;
+    $('#badge').textContent = 'Lost your phone · trying again';
+    setTimeout(recheck, 3000);
+  }
+}
+function openConnect(msg) {
+  $('#cAddrRow').hidden = SERVED; $('#cNote').hidden = SERVED;
+  $('#cStep2').innerHTML = SERVED ? 'Enter the code the app shows under <b>Web Player</b>.' : 'On this phone, tap <b>Open on This Phone</b> in the app. Or enter the code the app shows here.';
+  $('#cAddr').value = store.get('phoneBase', DEFAULT_PHONE).replace(/^http:\/\//, '');
+  $('#cMsg').textContent = msg || ''; $('#cCode').value = '';
+  cEl.hidden = false; setTimeout(() => $('#cCode').focus(), 30);
+}
+function closeConnect() { cEl.hidden = true; }
+async function phoneStart() {
+  if (PH.on) return;
+  const base = SERVED ? location.origin : store.get('phoneBase', DEFAULT_PHONE), k = phoneKeys[base];
+  if (k) { try { const r = await api(base, '/api/hello?k=' + encodeURIComponent(k)); if (r.json && r.json.paired) { phoneOn(base, k); return; } } catch (e) {} }
+  openConnect();
+}
+$('#bPh').onclick = () => PH.on ? phoneOff() : phoneStart();
+$('#cCancel').onclick = closeConnect;
+cEl.addEventListener('click', e => { if (e.target === cEl) closeConnect(); });
+$('#cForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('#cMsg'); msg.textContent = '';
+  let base = SERVED ? location.origin : 'http://' + $('#cAddr').value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  if (!SERVED && !/^http:\/\/[\w.\-:\[\]]+$/.test(base)) { msg.textContent = 'Type the address the app shows, like 127.0.0.1:8765.'; return; }
+  if (!SERVED && !/:\d+$/.test(base)) base += ':8765';
+  const loopback = /^http:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?$/.test(base);
+  if (!SERVED && location.protocol === 'https:' && !loopback) {
+    msg.append('A website can’t reach other devices on your Wi-Fi. ');
+    const a = document.createElement('a'); a.href = base + '/'; a.textContent = 'Open the player at ' + base.replace('http://', ''); msg.append(a);
+    return;
+  }
+  const code = $('#cCode').value.replace(/\D/g, '');
+  if (code.length !== 6) { msg.textContent = 'The code has 6 digits.'; return; }
+  $('#cGo').disabled = true;
+  try {
+    const r = await api(base, '/api/pair', post({ code }));
+    if (r.status === 200 && r.json && r.json.key) { if (!SERVED) store.set('phoneBase', base); closeConnect(); phoneOn(base, r.json.key); toast('Connected to your phone'); }
+    else if (r.status === 429) msg.textContent = 'Too many wrong codes. The app shows a new one; try again in a minute.';
+    else if (r.json && r.json.error === 'wrong-code') msg.textContent = 'That code isn’t right. Check Web Player in the app.';
+    else msg.textContent = `The phone said no (${r.status}).`;
+  } catch (err) {
+    msg.textContent = SERVED ? 'Lost the connection to the phone.' : `Can’t reach your phone at ${base.replace('http://', '')}. Is Web Player switched on in the app?`;
+  } finally { $('#cGo').disabled = false; }
+});
+async function phoneBoot() {
+  const link = new URLSearchParams(location.hash.slice(1)).get('link');
+  if (link) history.replaceState(null, '', location.pathname + location.search);
+  if (location.protocol === 'http:') { try { const r = await api('', '/api/hello'); SERVED = !!(r.json && r.json.app === 'Music Link'); } catch (e) {} }
+  if (SERVED) {
+    const base = location.origin;
+    if (link) { try { const r = await api(base, '/api/pair', post({ link })); if (r.json && r.json.key) { phoneOn(base, r.json.key); return; } } catch (e) {} }
+    const k = phoneKeys[base];
+    if (k) { try { const r = await api(base, '/api/hello?k=' + encodeURIComponent(k)); if (r.json && r.json.paired) { phoneOn(base, k); return; } } catch (e) {} }
+    openConnect(link ? 'That link has expired. Enter the code the app shows.' : '');
+  } else if (store.get('phoneAuto', false)) {
+    const base = store.get('phoneBase', DEFAULT_PHONE), k = phoneKeys[base];
+    if (k) { try { const r = await api(base, '/api/hello?k=' + encodeURIComponent(k)); if (r.json && r.json.paired) phoneOn(base, k); } catch (e) {} }
+  }
+}
+
 /* ---------- keys + media keys ---------- */
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input[type=text],textarea')) return;
-  if (e.key === 'Escape') { setQueue(false); return; }
+  if (e.target.matches('input:not([type=range]),textarea')) { if (e.key === 'Escape') closeConnect(); return; }
+  if (e.key === 'Escape') { setQueue(false); closeConnect(); return; }
   if (e.target.matches('input[type=range]') && e.key.startsWith('Arrow')) return;
   if (e.key === ' ' && !e.target.matches('button,label,li,.ln')) { e.preventDefault(); toggle(); }
   else if (e.key === 'ArrowRight' && P) { if (e.shiftKey) step(1, false); else { P.seek(P.time() + 5); active = -1; } }
@@ -827,6 +1023,7 @@ if (shuffle) makeOrder();
 setLyr(store.get('lyr', true));
 load(0, false);
 requestAnimationFrame(frame);
+phoneBoot();
 }
 </script>
 

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 6–11 backups: everything except the AI lyrics key (core/settings/AiKeyStore). -->
+<!-- Android 6–11 backups: everything except the AI lyrics key (core/settings/AiKeyStore) and the
+     Web Player's browser keys (core/web/WebBridge). -->
 <full-backup-content>
     <exclude domain="sharedpref" path="ai_lyrics.xml" />
+    <exclude domain="sharedpref" path="web_player.xml" />
 </full-backup-content>

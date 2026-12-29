@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12+ backups and phone-to-phone transfers: everything except the AI lyrics key
-     (core/settings/AiKeyStore). -->
+     (core/settings/AiKeyStore) and the Web Player's browser keys (core/web/WebBridge). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="ai_lyrics.xml" />
+        <exclude domain="sharedpref" path="web_player.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="ai_lyrics.xml" />
+        <exclude domain="sharedpref" path="web_player.xml" />
     </device-transfer>
 </data-extraction-rules>

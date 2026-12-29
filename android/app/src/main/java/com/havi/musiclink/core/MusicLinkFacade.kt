@@ -21,6 +21,7 @@ import com.havi.musiclink.core.model.NowPlaying
 import com.havi.musiclink.core.model.PermissionStatus
 import com.havi.musiclink.core.model.PictureState
 import com.havi.musiclink.core.model.ScanState
+import com.havi.musiclink.core.web.WebPlayerStatus
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -170,6 +171,18 @@ interface MusicLinkFacade {
 
     /** v1.9 picture mode: adding photos and GIFs, and song art (docs/PICTURE-MODE.md). */
     val pictures: StateFlow<PictureState>
+
+    /** Settings ▸ This Phone ▸ Web Player (docs/WEB-PLAYER.md): whether it runs, its addresses and pairing code. */
+    val webPlayer: StateFlow<WebPlayerStatus>
+
+    /** A link that opens the Web Player in this phone's browser, already paired; null while it's off. */
+    fun webPlayerPhoneLink(): String?
+
+    /** A new pairing code (browsers already paired keep working). */
+    fun webPlayerNewCode()
+
+    /** Every paired browser has to enter the code again. */
+    fun webPlayerForgetBrowsers()
 
     /** Makes a photo or GIF ([uri] from the system picker) fit the screen and sends it to the display. */
     fun addPicture(uri: android.net.Uri)

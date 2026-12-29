@@ -52,6 +52,9 @@ jobs:
       - name: Depth model for 3D covers (pinned, SHA-256 checked)
         run: bash ../tools/depth-covers/fetch_model.sh
 
+      - name: Web player page for the app's Web Player (web/ into assets)
+        run: bash ../tools/web-player/sync_assets.sh
+
       - name: Unit tests
         run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :wear:testDebugUnitTest
 

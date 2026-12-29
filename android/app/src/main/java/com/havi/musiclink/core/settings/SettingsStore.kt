@@ -48,6 +48,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         val SOURCE_FILTER = stringPreferencesKey("source_filter")
         val SEND_ARTWORK = booleanPreferencesKey("send_artwork")
         val LIVE_COVERS = booleanPreferencesKey("live_covers")
+        val WEB_PLAYER = booleanPreferencesKey("web_player")
+        val WEB_PLAYER_LAN = booleanPreferencesKey("web_player_lan")
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
         val SHOW_ALL_DEVICES = booleanPreferencesKey("show_all_devices")
         val HAPTICS = booleanPreferencesKey("haptics")
@@ -156,6 +158,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
             sourceFilter = enumOrDefault(this[Keys.SOURCE_FILTER], defaults.sourceFilter),
             sendArtwork = this[Keys.SEND_ARTWORK] ?: defaults.sendArtwork,
             liveCovers = this[Keys.LIVE_COVERS] ?: defaults.liveCovers,
+            webPlayer = this[Keys.WEB_PLAYER] ?: defaults.webPlayer,
+            webPlayerLan = this[Keys.WEB_PLAYER_LAN] ?: defaults.webPlayerLan,
             startOnBoot = this[Keys.START_ON_BOOT] ?: defaults.startOnBoot,
             showAllDevices = this[Keys.SHOW_ALL_DEVICES] ?: defaults.showAllDevices,
             haptics = this[Keys.HAPTICS] ?: defaults.haptics,
@@ -183,6 +187,8 @@ internal class SettingsStore(context: Context, scope: CoroutineScope, private va
         this[Keys.SOURCE_FILTER] = s.sourceFilter.name
         this[Keys.SEND_ARTWORK] = s.sendArtwork
         this[Keys.LIVE_COVERS] = s.liveCovers
+        this[Keys.WEB_PLAYER] = s.webPlayer
+        this[Keys.WEB_PLAYER_LAN] = s.webPlayerLan
         this[Keys.START_ON_BOOT] = s.startOnBoot
         this[Keys.SHOW_ALL_DEVICES] = s.showAllDevices
         this[Keys.HAPTICS] = s.haptics
