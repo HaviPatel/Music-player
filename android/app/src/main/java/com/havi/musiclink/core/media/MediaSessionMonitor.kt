@@ -59,6 +59,11 @@ internal class MediaSessionMonitor(
     /** The followed player's whole queue and the playing entry (the watch's Up Next). */
     val queue: StateFlow<PlayerQueue> = _queue.asStateFlow()
 
+    private val _queueArt = MutableStateFlow<Map<Long, QueueArt>>(emptyMap())
+
+    /** The queue entries' pictures, by queue id, when the player puts them in the queue (the Web Player's Up Next). */
+    val queueArt: StateFlow<Map<Long, QueueArt>> = _queueArt.asStateFlow()
+
     private val _playerActions = MutableStateFlow<List<PlayerAction>>(emptyList())
 
     /** The player's own extra buttons (love, shuffle, repeat…), as it names them in its PlaybackState. */
@@ -93,6 +98,7 @@ internal class MediaSessionMonitor(
         var metadata: MediaMetadata? = controller.metadata
         var playbackState: PlaybackState? = controller.playbackState
         var queue: List<QueueEntry> = readQueue(controller.queue)
+        var queueArt: Map<Long, QueueArt> = readQueueArt(controller.queue)
 
         var lastStatus: PlaybackStatus? = null
         var sampledState: PlaybackState? = null
@@ -112,6 +118,7 @@ internal class MediaSessionMonitor(
 
         override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) {
             this.queue = readQueue(queue)
+            this.queueArt = readQueueArt(queue)
             if (this === selected) rebuild()
         }
 
@@ -298,6 +305,7 @@ internal class MediaSessionMonitor(
             _nowPlaying.value = null
             _upNext.value = null
             _queue.value = PlayerQueue.EMPTY
+            _queueArt.value = emptyMap()
             _playerActions.value = emptyList()
             return
         }
@@ -312,6 +320,7 @@ internal class MediaSessionMonitor(
             _nowPlaying.value = null
             _upNext.value = null
             _queue.value = PlayerQueue.EMPTY
+            _queueArt.value = emptyMap()
             _playerActions.value = emptyList()
             return
         }
@@ -319,6 +328,7 @@ internal class MediaSessionMonitor(
         val state = session.playbackState
         _upNext.value = UpNext.pick(session.queue, state?.activeQueueItemId ?: UpNext.NO_ID, title, artist)
         _queue.value = PlayerQueue(session.queue, state?.activeQueueItemId ?: UpNext.NO_ID)
+        _queueArt.value = session.queueArt
         _playerActions.value = state?.customActions.orEmpty().map { PlayerAction(it.action, it.name?.toString().orEmpty()) }
         val status = mapStatus(state?.state ?: PlaybackState.STATE_NONE, session.lastStatus)
         session.lastStatus = status
@@ -474,6 +484,7 @@ internal class MediaSessionMonitor(
         _upNext.value = null
         // (as rebuild() does without a session: the watch must not keep the last player's queue and buttons)
         _queue.value = PlayerQueue.EMPTY
+        _queueArt.value = emptyMap()
         _playerActions.value = emptyList()
     }
 
@@ -510,6 +521,14 @@ internal class MediaSessionMonitor(
                 ),
             )
         }
+
+        /** Each queue entry's picture, when the player gives one: a bitmap, or a web address. */
+        fun readQueueArt(items: List<MediaSession.QueueItem>?): Map<Long, QueueArt> = items.orEmpty().mapNotNull { item ->
+            val d = item.description
+            val bitmap = runCatching { d.iconBitmap }.getOrNull()?.takeIf { !it.isRecycled }
+            val url = d.iconUri?.toString()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            if (bitmap == null && url == null) null else item.queueId to QueueArt(bitmap, url)
+        }.toMap()
 
         fun MediaMetadata.text(vararg keys: String): String =
             keys.firstNotNullOfOrNull { key -> getString(key)?.trim()?.takeIf { it.isNotEmpty() } }.orEmpty()
@@ -562,3 +581,6 @@ internal class MediaSessionMonitor(
             }
     }
 }
+
+/** A queue entry's picture from the player: a bitmap, or a web address the browser can load itself. */
+internal data class QueueArt(val bitmap: Bitmap?, val url: String?)

@@ -37,6 +37,14 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   the github.io site with `#link=…&port=…`, which pairs with http://127.0.0.1 by itself (falls back to
   the app's own copy if the browser blocks it) and reconnects on later visits; Other Devices on This
   Wi-Fi (was "Computers on This Wi-Fi") is off by default (`webPlayerLan = false`, loopback only); no address box on the page.
+  **Phone only (Dec 31, the user: no placeholder songs, no adding files, "just the current one playing
+  on the apple music and up next"):** web/index.html was rewritten: no demo songs, synth, files or
+  phone toggle; the connect card until paired; Up Next = the phone's queue (`/api/queue`, `/api/qcover`,
+  cmd `queue` → skipToQueueItem; pictures from `MediaSessionMonitor.queueArt` when the player gives
+  them); lyrics in the display's style (state `colors` from coverColorsOf, line `m` feelings, sung word
+  pop, beat pulse with the tempo looked up while a browser watches, staggered line motion, drag to look
+  around); every control is a phone command (seek no longer gated on canSeek), logged in the app as
+  "From the browser: …". The claude.ai artifact is still the old demo copy.
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 - `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
   Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.

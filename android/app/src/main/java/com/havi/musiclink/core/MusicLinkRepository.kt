@@ -113,8 +113,11 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
 
     /** ...and while the phone's 3D cover is on screen (its beat pulse): set by the Now Playing screen. */
     private val liveCoverOnScreen = MutableStateFlow(false)
-    private val tempoWanted = combine(eyesConnected, liveCoverOnScreen, settingsStore.settings) { eyes, shown, s ->
-        eyes || (shown && s.liveCovers && LiveCoverService.SUPPORTED)
+
+    /** ...and while a browser watches the Web Player (the lyrics pulse with the beat): set by WebBridge. */
+    private val webPlayerWatched = MutableStateFlow(false)
+    private val tempoWanted = combine(eyesConnected, liveCoverOnScreen, webPlayerWatched, settingsStore.settings) { eyes, shown, web, s ->
+        eyes || web || (shown && s.liveCovers && LiveCoverService.SUPPORTED)
     }.stateIn(mainScope, SharingStarted.Eagerly, false)
     private val tempoService = TempoService(app, mainScope, log, media.nowPlaying, tempoWanted)
     private val liveCovers = LiveCoverService(
@@ -300,10 +303,14 @@ class MusicLinkRepository(private val app: Application) : MusicLinkFacade {
         lyricsStatus = lyricsService.status,
         nudge = lyricsService.nudge,
         tempo = tempoService.current,
+        queue = media.queue,
+        queueArt = media.queueArt,
+        watching = webPlayerWatched,
         controls = object : WebBridge.Controls {
             override fun media(command: MediaCommand) = sendMediaCommand(command)
             override fun seekTo(positionMs: Long) = this@MusicLinkRepository.seekTo(positionMs)
             override fun nudgeLyrics(deltaMs: Int) = this@MusicLinkRepository.nudgeLyrics(deltaMs)
+            override fun playQueueItem(id: Long) = this@MusicLinkRepository.media.skipToQueueItem(id)
         },
     )
 

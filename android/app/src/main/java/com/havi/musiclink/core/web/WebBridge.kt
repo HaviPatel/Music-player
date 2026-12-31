@@ -7,7 +7,11 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import com.havi.musiclink.core.CoreLog
+import com.havi.musiclink.core.art.coverColorsOf
 import com.havi.musiclink.core.lyrics.WordTiming
+import com.havi.musiclink.core.media.PlayerQueue
+import com.havi.musiclink.core.media.QueueArt
+import com.havi.musiclink.core.media.UpNext
 import com.havi.musiclink.core.model.AppSettings
 import com.havi.musiclink.core.model.LyricsStatus
 import com.havi.musiclink.core.model.MediaCommand
@@ -62,12 +66,17 @@ internal class WebBridge(
     private val lyricsStatus: StateFlow<LyricsStatus>,
     private val nudge: StateFlow<Int?>,
     private val tempo: StateFlow<TrackTempo?>,
+    private val queue: StateFlow<PlayerQueue>,
+    private val queueArt: StateFlow<Map<Long, QueueArt>>,
+    /** Set while a browser is watching (the repository looks up the song's tempo then, for the beat). */
+    private val watching: MutableStateFlow<Boolean>,
     private val controls: Controls,
 ) {
     interface Controls {
         fun media(command: MediaCommand)
         fun seekTo(positionMs: Long)
         fun nudgeLyrics(deltaMs: Int)
+        fun playQueueItem(id: Long)
     }
 
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -91,11 +100,16 @@ internal class WebBridge(
     @Volatile private var coverId: String = ""
     @Volatile private var coverBytes: ByteArray? = null
     @Volatile private var bpm: Double = 0.0
+    @Volatile private var colors: IntArray? = null
+    @Volatile private var queueJson: String = WebPlayerJson.queue("", emptyList())
+    @Volatile private var queueId: String = ""
+    @Volatile private var queueCovers: Map<Long, ByteArray> = emptyMap()
 
     private var wifi: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     fun start() {
+        server.onWatchers = { n -> watching.value = n > 0 }
         scope.launch {
             settings.map { it.webPlayer to it.webPlayerLan }.distinctUntilChanged().collectLatest { (on, lan) -> apply(on, lan) }
         }
@@ -110,11 +124,14 @@ internal class WebBridge(
                 if (art == null) {
                     coverId = ""
                     coverBytes = null
+                    colors = null
                 } else {
                     val id = Integer.toHexString("$key|${System.identityHashCode(art)}|${art.generationId}".hashCode())
                     if (id != coverId) {
-                        coverBytes = withContext(Dispatchers.Default) { jpeg(art) }
-                        coverId = if (coverBytes != null) id else ""
+                        val (bytes, cc) = withContext(Dispatchers.Default) { jpeg(art, COVER_PX) to coverColorsOf(art) }
+                        coverBytes = bytes
+                        coverId = if (bytes != null) id else ""
+                        colors = cc?.takeIf { it.hasColors }?.let { intArrayOf(it.main, it.second) }
                     }
                 }
                 server.changed()
@@ -132,6 +149,24 @@ internal class WebBridge(
                 }
         }
         scope.launch { combine(lyricsStatus, nudge) { s, n -> s to n }.collect { server.changed() } }
+        scope.launch {
+            combine(queue, queueArt, nowPlaying.map { (it?.title ?: "") to (it?.artist ?: "") }.distinctUntilChanged()) { q, art, ta -> Triple(q, art, ta) }
+                .collectLatest { (q, art, ta) ->
+                    val upcoming = UpNext.upcoming(q.entries, q.activeId, ta.first, ta.second, QUEUE_MAX)
+                    val covers = withContext(Dispatchers.Default) {
+                        upcoming.mapNotNull { e -> art[e.id]?.bitmap?.let { bmp -> jpeg(bmp, QUEUE_COVER_PX)?.let { e.id to it } } }.toMap()
+                    }
+                    val items = upcoming.map { e ->
+                        val a = art[e.id]
+                        WebQueueItem(e.id, e.track.title, e.track.artist, e.track.durationMs, if (covers.containsKey(e.id)) "q" else a?.url.orEmpty())
+                    }
+                    val id = Integer.toHexString(items.hashCode())
+                    queueCovers = covers
+                    queueJson = WebPlayerJson.queue(id, items)
+                    queueId = id
+                    server.changed()
+                }
+        }
     }
 
     /**
@@ -218,15 +253,20 @@ internal class WebBridge(
                     canSeek = it.actions.seek, canPrevious = it.actions.previous, canNext = it.actions.next,
                 )
             }
-            return WebPlayerJson.state(track, lyricsId, statusName(lyricsStatus.value), nudge.value, bpm)
+            return WebPlayerJson.state(track, lyricsId, statusName(lyricsStatus.value), nudge.value, bpm, queueId, colors)
         }
 
         override fun lyrics(): String = lyricsJson
+
+        override fun queue(): String = queueJson
+
+        override fun queueCover(id: Long): ByteArray? = queueCovers[id]
 
         override fun cover(id: String): ByteArray? = coverBytes?.takeIf { id.isNotEmpty() && id == coverId }
 
         override fun command(name: String, value: Long): Boolean {
             if (np == null) return false
+            log.i(TAG, "From the browser: $name${if (name == "seek" || name == "nudge") " $value" else ""}")
             scope.launch(Dispatchers.Main) {
                 when (name) {
                     "play" -> controls.media(MediaCommand.PLAY)
@@ -236,6 +276,7 @@ internal class WebBridge(
                     "previous" -> controls.media(MediaCommand.PREVIOUS)
                     "seek" -> controls.seekTo(value.coerceAtLeast(0))
                     "nudge" -> controls.nudgeLyrics(value.coerceIn(-5_000L, 5_000L).toInt())
+                    "queue" -> controls.playQueueItem(value)
                 }
             }
             return true
@@ -264,14 +305,14 @@ internal class WebBridge(
             } else {
                 null
             }
-            WebLine(if (ly.synced) line.startMs else 0, words, ms)
+            WebLine(if (ly.synced) line.startMs else 0, words, ms, line.mood)
         }
         val id = Integer.toHexString("${ly.trackId}|${ly.synced}|${lines.hashCode()}|$bpm".hashCode())
         return id to WebPlayerJson.lyrics(id, ly.synced, web)
     }
 
-    private fun jpeg(art: Bitmap): ByteArray? = try {
-        val scale = COVER_PX.toFloat() / maxOf(art.width, art.height)
+    private fun jpeg(art: Bitmap, px: Int): ByteArray? = if (art.isRecycled) null else try {
+        val scale = px.toFloat() / maxOf(art.width, art.height)
         val small = if (scale < 1f) {
             Bitmap.createScaledBitmap(art, (art.width * scale).roundToInt().coerceAtLeast(1), (art.height * scale).roundToInt().coerceAtLeast(1), true)
         } else {
@@ -304,6 +345,8 @@ internal class WebBridge(
         private const val KEY_KEYS = "keys"
         private const val COVER_PX = 640
         private const val COVER_QUALITY = 88
+        private const val QUEUE_MAX = 25
+        private const val QUEUE_COVER_PX = 160
         private const val MISSING_PAGE =
             "<!doctype html><meta charset=utf-8><title>Music Link</title><p style=\"font:18px system-ui;padding:24px\">" +
                 "This build of the app has no web player page. Open https://havipatel.github.io/Music-player/ instead.</p>"

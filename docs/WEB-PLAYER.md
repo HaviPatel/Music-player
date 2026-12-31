@@ -1,11 +1,13 @@
 # Web Player
 
-The website in `web/` (published at https://havipatel.github.io/Music-player/) is the app's Now
-Playing screen without an ESP32. On its own it plays three original demo songs and your own files.
-With the app's **Web Player** switched on it shows **what the phone is playing**: the song, the
-cover, the progress and the lyrics as they're sung, and its buttons play, pause, skip, seek and
-nudge the lyrics timing on the phone. The sound stays on the phone; a browser can't get Apple
-Music's audio.
+The website in `web/` (published at https://havipatel.github.io/Music-player/) shows **what the
+phone is playing** through the app's **Web Player**, and nothing else (the user's choice, Dec 31: no
+demo songs, no adding files): the song, the cover, the progress, the phone's real **Up Next** and
+the lyrics as they're sung, in the display's style (cover-colour background, sung words near-white,
+unsung tinted with the cover, a line with a feeling tinted with it, the sung word popping, a pulse on
+the beat). Play, pause, next, previous, the scrubber, tapping a lyric line, tapping an Up Next song
+and the lyrics timing all control the phone. The sound stays on the phone; a browser can't get
+Apple Music's audio.
 
 ## Using it
 
@@ -37,7 +39,12 @@ All Browsers** makes every browser pair again.
   flows the watch uses: now playing, `LyricsService.current` (already nudged and romanized, so the
   page shows what the display shows), the tempo, and a 640 px cover JPEG.
 - Word times are worked out the way the display and the watch do it (`WordTiming`), so the page's
-  word-by-word fill matches.
+  word-by-word fill matches. The cover colours (`coverColorsOf`), each line's feeling and the tempo
+  (TempoService runs while a browser watches: `webPlayerWatched`) give the page the display's look and
+  the beat. Up Next is `UpNext.upcoming` over the player's queue; pictures come from the queue items
+  (`MediaSessionMonitor.queueArt`: a bitmap, or a web address) when the player gives them.
+- Every command from a browser is written to the app's log (Settings ▸ Diagnostics) as
+  "From the browser: …", to check that a button reached the phone.
 - Page: `web/index.html` `PH` / `PhonePlayer`. It finds out it was served by the app from
   `/api/hello`; elsewhere (github.io) it talks to `http://127.0.0.1:8765`.
 
@@ -49,11 +56,13 @@ All but the page, `/api/hello` and `/api/pair` need `?k=<key>`.
 |---|---|
 | `GET /api/hello` | `{"app":"Music Link","api":1,"paired":bool}` |
 | `POST /api/pair` `{"code":"123456"}` or `{"link":"…"}` | `{"key":"…"}`; 403 wrong code; 429 locked (`retryMs`) |
-| `GET /api/state` | `{"api":1,"track":{title,artist,album,app,dur,pos,playing,speed,cover,canSeek,canPrev,canNext}\|null,"lyrics":id,"lyricsStatus":"loading\|synced\|unsynced\|none\|off\|unknown","nudge":ms\|null,"bpm":n}` |
+| `GET /api/state` | `{"api":1,"track":{title,artist,album,app,dur,pos,playing,speed,cover,canSeek,canPrev,canNext}\|null,"lyrics":id,"lyricsStatus":"loading\|synced\|unsynced\|none\|off\|unknown","nudge":ms\|null,"bpm":n,"queue":id,"colors":["#main","#second"]\|null}` |
 | `GET /api/events` | Server-Sent Events: the state at once, on every change and every 5 s |
-| `GET /api/lyrics` | `{"id","synced","lines":[{"t":ms,"w":[words],"a":[ms after t]}]}` |
+| `GET /api/lyrics` | `{"id","synced","lines":[{"t":ms,"w":[words],"a":[ms after t],"m":feeling}]}` (`m` only when not 0: LyricMoods 1 love … 8 sleepy) |
+| `GET /api/queue` | `{"id","items":[{"id":queueId,"t":title,"a":artist,"d":ms,"art":""\|"q"\|"https://…"}]}`: the songs after the current one (up to 25) |
+| `GET /api/qcover?id=` | JPEG (160 px) of an Up Next song whose `art` is `"q"` |
 | `GET /api/cover?id=` | JPEG (the state's `cover` id) |
-| `POST /api/cmd` `{"cmd":"play\|pause\|toggle\|next\|previous\|seek\|nudge","ms":n}` | 204 |
+| `POST /api/cmd` `{"cmd":"play\|pause\|toggle\|next\|previous\|seek\|nudge\|queue","ms":n}` | 204 (`queue`: `ms` = the Up Next id); 409 when nothing plays |
 
 `pos` is the live position when the state was written; the page carries it on while `playing`.
 

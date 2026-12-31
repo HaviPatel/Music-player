@@ -79,8 +79,25 @@ class WebPlayerTest {
         assertTrue(json.contains("\"speed\":1,"))
         assertTrue(json.contains("\"canNext\":false"))
         assertTrue(json.contains("\"nudge\":-500"))
-        assertTrue(json.contains("\"bpm\":92}"))
+        assertTrue(json.contains("\"bpm\":92,"))
         assertTrue(WebPlayerJson.state(null, "", "none", null, Double.NaN).contains("\"track\":null"))
+    }
+
+    @Test
+    fun stateCarriesTheQueueAndTheCoverColours() {
+        val json = WebPlayerJson.state(null, "", "none", null, 0.0, "q9", intArrayOf(0xFF2D55, 0x00110A))
+        assertTrue(json, json.contains("\"queue\":\"q9\""))
+        assertTrue(json.contains("\"colors\":[\"#ff2d55\",\"#00110a\"]"))
+        assertTrue(WebPlayerJson.state(null, "", "none", null, 0.0).contains("\"colors\":null"))
+        val q = WebPlayerJson.queue("x", listOf(WebQueueItem(42, "A \"B\"", "C", 1000, "https://e.x/1.jpg")))
+        assertTrue(q, q.contains("{\"id\":42,\"t\":\"A \\\"B\\\"\",\"a\":\"C\",\"d\":1000,\"art\":\"https://e.x/1.jpg\"}"))
+    }
+
+    @Test
+    fun lyricsJsonCarriesFeelings() {
+        val json = WebPlayerJson.lyrics("x", true, listOf(WebLine(0, listOf("hi"), intArrayOf(0), mood = 1), WebLine(900, listOf("yo"), intArrayOf(0))))
+        assertTrue(json, json.contains("{\"t\":0,\"w\":[\"hi\"],\"a\":[0],\"m\":1}"))
+        assertTrue(json.contains("{\"t\":900,\"w\":[\"yo\"],\"a\":[0]}"))
     }
 
     @Test
@@ -103,6 +120,8 @@ class WebPlayerTest {
             override fun state() = WebPlayerJson.state(null, "", "none", null, 0.0)
             override fun lyrics() = WebPlayerJson.lyrics("", false, emptyList())
             override fun cover(id: String) = if (id == "c1") byteArrayOf(1, 2, 3) else null
+            override fun queue() = WebPlayerJson.queue("q1", listOf(WebQueueItem(7, "Next One", "Someone", 180_000, "q")))
+            override fun queueCover(id: Long) = if (id == 7L) byteArrayOf(9) else null
             override fun command(name: String, value: Long): Boolean { commands += "$name $value"; return true }
         },
         files = { name -> if (name == "index.html") "<!doctype html>hi".toByteArray() else null },
@@ -178,12 +197,19 @@ class WebPlayerTest {
         val key = (auth.pair(auth.code, null) as WebPlayerAuth.Pairing.Ok).key
         assertEquals(204, http("POST", "/api/cmd?k=$key", "{\"cmd\":\"seek\",\"ms\":61500}").status)
         assertEquals(204, http("POST", "/api/cmd?k=$key", "{\"cmd\":\"toggle\"}").status)
+        assertEquals(204, http("POST", "/api/cmd?k=$key", "{\"cmd\":\"queue\",\"ms\":7}").status)
         assertEquals(400, http("POST", "/api/cmd?k=$key", "{\"cmd\":\"format\"}").status)
-        assertEquals(listOf("seek 61500", "toggle 0"), commands.toList())
+        assertEquals(listOf("seek 61500", "toggle 0", "queue 7"), commands.toList())
+        assertTrue(http("GET", "/api/queue?k=$key").body.contains("\"Next One\""))
+        assertEquals(200, http("GET", "/api/qcover?k=$key&id=7").status)
+        assertEquals(404, http("GET", "/api/qcover?k=$key&id=8").status)
+        assertEquals(401, http("GET", "/api/queue").status)
     }
 
     @Test
     fun liveEventsComeAtOnceAndOnChanges() {
+        val watchers = CopyOnWriteArrayList<Int>()
+        server.onWatchers = { watchers += it }
         start()
         val key = (auth.pair(auth.code, null) as WebPlayerAuth.Pairing.Ok).key
         Socket("127.0.0.1", port).use { s ->
@@ -202,7 +228,11 @@ class WebPlayerTest {
             }
             assertEquals(2, data)
             assertTrue("the change came at once, not on the 5 s tick", System.currentTimeMillis() - t0 < 2000)
+            assertEquals(1, watchers.last())
         }
+        val t1 = System.currentTimeMillis()
+        while (watchers.last() != 0 && System.currentTimeMillis() - t1 < 7000) { server.changed(); Thread.sleep(50) }
+        assertEquals("the stream closing is noticed", 0, watchers.last())
     }
 
     @Test

@@ -47,7 +47,16 @@ class WebPlayerServer(
         /** The cover JPEG with this id, or null once it has changed. */
         fun cover(id: String): ByteArray?
 
-        /** "play", "pause", "toggle", "next", "previous", "seek" (value = ms), "nudge" (value = ms). */
+        /** [WebPlayerJson.queue]: the songs after the current one. */
+        fun queue(): String
+
+        /** The small JPEG of Up Next entry [id] (its art was "q"), or null. */
+        fun queueCover(id: Long): ByteArray?
+
+        /**
+         * "play", "pause", "toggle", "next", "previous", "seek" (value = ms), "nudge" (value = ms),
+         * "queue" (value = the Up Next entry's id).
+         */
         fun command(name: String, value: Long): Boolean
     }
 
@@ -58,6 +67,9 @@ class WebPlayerServer(
     private val lock = ReentrantLock()
     private val wake = lock.newCondition()
     @Volatile private var version = 0L
+
+    /** Called with the number of open live streams whenever it changes (a browser is watching while > 0). */
+    @Volatile var onWatchers: (Int) -> Unit = {}
 
     val port: Int get() = socket?.localPort ?: 0
     val running: Boolean get() = socket?.isClosed == false
@@ -97,6 +109,7 @@ class WebPlayerServer(
         socket = null
         try { s.close() } catch (_: IOException) {}
         synchronized(streams) { streams.forEach { try { it.close() } catch (_: IOException) {} }; streams.clear() }
+        onWatchers(0)
         pool?.shutdownNow()
         pool = null
         changed()
@@ -186,6 +199,11 @@ class WebPlayerServer(
                 val bytes = source.cover(req.query["id"].orEmpty()) ?: return reply(out, 404, cors, JSON, WebPlayerJson.error("cover"))
                 reply(out, 200, cors + ("Cache-Control" to "private, max-age=86400"), "image/jpeg", bytes)
             }
+            req.method == "GET" && req.path == "/api/queue" -> reply(out, 200, cors, JSON, source.queue())
+            req.method == "GET" && req.path == "/api/qcover" -> {
+                val bytes = req.query["id"]?.toLongOrNull()?.let(source::queueCover) ?: return reply(out, 404, cors, JSON, WebPlayerJson.error("cover"))
+                reply(out, 200, cors + ("Cache-Control" to "private, max-age=3600"), "image/jpeg", bytes)
+            }
             req.method == "GET" && req.path == "/api/events" -> events(out, cors, client)
             req.method == "POST" && req.path == "/api/cmd" -> {
                 val cmd = field(req.body, "cmd")
@@ -227,6 +245,7 @@ class WebPlayerServer(
         if (streams.size >= MAX_STREAMS) return reply(out, 503, cors, JSON, WebPlayerJson.error("busy"))
         client.soTimeout = 0
         streams += client
+        onWatchers(streams.size)
         try {
             val head = StringBuilder("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n")
             cors.forEach { (k, v) -> head.append(k).append(": ").append(v).append("\r\n") }
@@ -241,6 +260,7 @@ class WebPlayerServer(
         } catch (_: InterruptedException) {
         } finally {
             streams -= client
+            onWatchers(streams.size)
         }
     }
 
@@ -275,7 +295,7 @@ class WebPlayerServer(
         private const val MAX_HEAD = 8192
         private const val MAX_BODY = 2048
         private const val JSON = "application/json; charset=utf-8"
-        private val COMMANDS = setOf("play", "pause", "toggle", "next", "previous", "seek", "nudge")
+        private val COMMANDS = setOf("play", "pause", "toggle", "next", "previous", "seek", "nudge", "queue")
         private val FILE_NAME = Regex("[a-z0-9][a-z0-9-]*\\.(html|svg|png|webmanifest)")
         private val REASONS = mapOf(
             200 to "OK", 204 to "No Content", 400 to "Bad Request", 401 to "Unauthorized", 403 to "Forbidden",
