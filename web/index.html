@@ -660,9 +660,13 @@ document.addEventListener('keydown', e => {
    Turned on and off with the top bar button (or K); remembered in this browser. Drawn on a canvas in
    "virtual" pixels: 1080 across in portrait, 1080 tall in landscape. draw(t) depends only on the song
    position, so seeking, pausing and joining mid-song just work. */
-const kin = $('#kin'), kcv = $('#kinC'), kg = kcv.getContext('2d');
+const kin = $('#kin'), kcv = $('#kinC'), KG = kcv.getContext('2d');
+// the light pass draws into kL (a quarter of the size), kA collects the blurred light (the bloom)
+const kL = document.createElement('canvas'), kA = document.createElement('canvas'), LG = kL.getContext('2d'), AG = kA.getContext('2d');
+const BLUR_OK = typeof AG.filter === 'string';
+let kg = KG;
 const KFONT = 'Inter, "Noto Sans Devanagari", system-ui, sans-serif';
-const K = { on: false, VW: 1080, VH: 1920, S: 1, port: true, ver: 0, ents: undefined, lines: [], gaps: [], lay: new Map(), drawn: '', card: '', cardAt: 0, uiT: 0, lock: null, was: false, said: '' };
+const K = { on: false, VW: 1080, VH: 1920, S: 1, port: true, ver: 0, ents: undefined, lines: [], gaps: [], lay: new Map(), drawn: '', card: '', cardAt: 0, uiT: 0, lock: null, was: false, said: '', light: false, beatE: 1, pyr: [] };
 const eOut = t => 1 - (1 - t) ** 3, eIn = t => t * t * t;
 const eBack = t => { const c = 1.9; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
 const ramp = (t, a, d) => clamp((t - a) / d, 0, 1);
@@ -778,23 +782,34 @@ function kLayout(l) {
 function seeded(n) { let a = (n * 2654435761) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 // ---- drawing ----
-// one word: unsung grey, the light sweeping through it as it's sung (soft edge), a glow while sung (the line's feeling colour if it has one)
-function kWord(it, t, alpha, glowRgb) {
+// one word: unsung grey, the light sweeping through it as it's sung, with a soft edge
+function kWord(it, t, alpha, light) {
   if (alpha <= .004) return;
   const w = it.word, p = ramp(t, w.a, Math.max(.06, w.b - w.a));
-  const glow = p > 0 && p < 1 ? 1 : p >= 1 ? 1 - ramp(t, w.b, .35) : 0;
-  kFont(it.px, it.wt); kg.globalAlpha = alpha;
-  if (p < 1) { kg.fillStyle = 'rgba(255,255,255,.22)'; kg.fillText(it.text, it.x, it.y); }
-  if (p > 0) {
-    const soft = Math.max(30, it.px * .32), edge = it.x + p * (it.w + soft);
-    if (p >= 1) kg.fillStyle = '#fff';
-    else { const gr = kg.createLinearGradient(edge - soft, 0, edge, 0); gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)'); kg.fillStyle = gr; }
-    if (glow > 0 && MV) { kg.shadowColor = css(glowRgb, (.55 * glow).toFixed(3)); kg.shadowBlur = it.px * .3 * K.S; }
-    kg.fillText(it.text, it.x, it.y);
-    kg.shadowBlur = 0;
+  kFont(it.px, it.wt);
+  if (K.light) {
+    // the light it gives off: full while the sweep passes through it, then cooling to an ember
+    if (p <= 0) return;
+    const heat = p < 1 ? 1 : Math.exp(-(t - w.b) / .5);
+    kg.globalAlpha = Math.min(1, alpha * alpha * (.12 + .88 * heat) * K.beatE);   // alpha²: the light goes before the words do
+    kLit(it, p, light);
+  } else {
+    kg.globalAlpha = alpha;
+    if (p < 1) { kg.fillStyle = 'rgba(255,255,255,.22)'; kg.fillText(it.text, it.x, it.y); }
+    if (p > 0) kLit(it, p, WHITE);
   }
   kg.globalAlpha = 1;
 }
+function kLit(it, p, col) {
+  if (p >= 1) kg.fillStyle = css(col);
+  else {
+    const soft = Math.max(30, it.px * .32), edge = it.x + p * (it.w + soft), gr = kg.createLinearGradient(edge - soft, 0, edge, 0);
+    gr.addColorStop(0, css(col)); gr.addColorStop(1, css(col, 0)); kg.fillStyle = gr;
+  }
+  kg.fillText(it.text, it.x, it.y);
+}
+// the colour of the light: white with a hint of the line's feeling or the cover, kept at full brightness
+function kTint(c, k) { const m = mix(WHITE, c, k), top = Math.max(...m, 1); return m.map(v => Math.round(v * 255 / top)); }
 function kX(cx, cy, s, rot, dx, dy, fn) { kg.save(); kg.translate(cx + dx, cy + dy); if (rot) kg.rotate(rot); if (s !== 1) kg.scale(s, s); kg.translate(-cx, -cy); fn(); kg.restore(); }
 const kC = it => [it.x + it.w / 2, it.y - it.px * .36];
 const kick = (t, w) => MV && t >= w.a ? 1 + .07 * Math.exp(-(t - w.a) * 9) : 1;   // the sung word kicks as it starts
@@ -804,7 +819,7 @@ function kLine(l, t) {
   if (t < tin - .5 || t >= tout + .36) return;
   const lay = kLayout(l), p = lay.p, ws = l.words, { VW, VH } = K, u = VW / 1080;
   const qx = ramp(t, tout, .36), out = eOut(qx) * MV, fade = 1 - eOut(qx);
-  const glow = l.m && MOODS[l.m] ? rgb(MOODS[l.m][0]) : WHITE;
+  const glow = l.m && MOODS[l.m] ? kTint(rgb(MOODS[l.m][0]), .5) : palette.main ? kTint(palette.main, .3) : WHITE;
   if (p === 'posterL' || p === 'posterC' || p === 'alt' || p === 'tilt') {
     const rot = p === 'tilt' ? (l.i % 2 ? .1 : -.12) : 0;
     kg.save(); kg.translate(VW / 2, lay.cy); if (rot) kg.rotate(rot); kg.scale(1 - .2 * out, 1 - .2 * out); kg.translate(-VW / 2, -lay.cy - 300 * out);
@@ -854,10 +869,12 @@ function kLine(l, t) {
     kg.save();
     if (p === 'vertical') { kg.translate(VW / 2, VH / 2); kg.rotate(-Math.PI / 2); kg.translate(-VH / 2, -VW / 2); }
     const len = p === 'vertical' ? VH : VW, across = p === 'vertical' ? VW : VH;
-    // echoes: the line again, outlined, drifting the other way
+    // echoes: the line again, outlined, drifting the other way (they give off no light)
+    if (!K.light) {
     kFont(lay.px * .5); kg.lineWidth = 3; kg.strokeStyle = `rgba(255,255,255,${(.16 * alpha).toFixed(3)})`;
     kg.strokeText(lay.text, len / 2 - c * .5 + 200, across * .26);
     kg.strokeStyle = `rgba(255,255,255,${(.1 * alpha).toFixed(3)})`; kg.strokeText(lay.text, len / 2 - c * 1.4 + 900, across * .76);
+    }
     kg.translate(len / 2 - c, across / 2 + lay.px * .34);
     its.forEach(it => { const [cx, cy] = kC(it); kX(cx, cy, kick(t, it.word), 0, 0, 0, () => kWord(it, t, alpha, glow)); });
     kg.restore();
@@ -891,11 +908,11 @@ function kTitle(t, t0, t1, head, sub, note) {
   kFont(c.px);
   c.bits.forEach(b => {
     const qq = ramp(t, t0 + .15 + b.n * .07, .5); if (qq <= 0) return;
-    kg.globalAlpha = qq * (1 - x);
+    kg.globalAlpha = qq * (1 - x) * (K.light ? .28 : 1);   // the title glows softly
     kX(b.x + b.w / 2, b.y - c.px * .35, MV ? (1 + .25 * eIn(x)) * (.8 + .2 * eBack(qq)) : 1, 0, 0, ((1 - eOut(qq)) * 120 - 60 * eOut(x)) * MV, () => kg.fillText(b.ch, b.x, b.y));
   });
   const line = (text, px, wt, y, a, d) => {
-    if (!text) return; kg.font = `${wt} ${px}px ${KFONT}`; kg.letterSpacing = '0px';
+    if (!text || K.light) return; kg.font = `${wt} ${px}px ${KFONT}`; kg.letterSpacing = '0px';
     const w = kg.measureText(text).width; kg.globalAlpha = ramp(t, t0 + d, .6) * (1 - x) * a; kg.fillText(text, (VW - w) / 2, y);
   };
   line(sub, c.spx, 600, c.yb + c.px * .62 + c.spx * 1.1, .62, 1.1);
@@ -909,17 +926,53 @@ function kDots(t, t0, t1, b) {
   const bb = PH.bpm && playing() ? b : .5 + .5 * Math.sin(t * 2.4);
   kg.fillStyle = '#fff';
   for (let k = 0; k < 3; k++) {
-    kg.globalAlpha = (.25 + .75 * clamp(q * 3 - k, 0, 1)) * end * inq;
+    kg.globalAlpha = (.25 + .75 * clamp(q * 3 - k, 0, 1)) * end * inq * (K.light ? .5 : 1);
     kg.beginPath(); kg.arc(VW / 2 + (k - 1) * 78, VH * .46, 24 * (1 + .18 * bb * MV) * (.6 + .4 * end), 0, 7); kg.fill();
   }
   kg.globalAlpha = 1;
 }
+// a frame: the words, crisp, on black; then the light they give off, drawn again small, blurred at three
+// sizes and added on top, so it spreads from the lit letters the way real light does (bloom)
 function kDraw(t) {
-  const { VW, VH } = K;
-  kg.setTransform(1, 0, 0, 1, 0, 0); kg.globalAlpha = 1; kg.fillStyle = '#000'; kg.fillRect(0, 0, kcv.width, kcv.height);
-  kg.setTransform(K.S, 0, 0, K.S, 0, 0); kg.textBaseline = 'alphabetic';
-  const tr = T(), live = PH.on && PH.st, ls = live && tr ? K.lines : [];
   const b = MV && playing() && PH.bpm ? Math.exp(-((t * PH.bpm / 60) % 1) * 6) : 0;
+  kg = KG; K.light = false;
+  KG.setTransform(1, 0, 0, 1, 0, 0); KG.globalCompositeOperation = 'source-over'; KG.globalAlpha = 1; KG.fillStyle = '#000'; KG.fillRect(0, 0, kcv.width, kcv.height);
+  KG.setTransform(K.S, 0, 0, K.S, 0, 0); KG.textBaseline = 'alphabetic';
+  const cur = kScene(t, b);
+  K.beatE = 1 + (cur && cur.e > 2 ? .16 : .08) * b;   // a little brighter on the beat
+  kg = LG; K.light = true;
+  LG.setTransform(1, 0, 0, 1, 0, 0); LG.globalAlpha = 1; LG.clearRect(0, 0, kL.width, kL.height);
+  const q = kL.width / kcv.width; LG.setTransform(K.S * q, 0, 0, K.S * q, 0, 0); LG.textBaseline = 'alphabetic';
+  kScene(t, b);
+  kg = KG; K.light = false;
+  kBloom();
+}
+// each layer: radius (virtual px), strength, colour. Near the letters the light is almost white; the colour
+// (the cover's, or the line's feeling) shows further out, the way a coloured light looks
+const BLOOM = [[16, .34, .3], [42, .32, 1], [110, .28, 1.5]];
+function kBloom() {
+  const w = kA.width, h = kA.height, u = K.S * kL.width / kcv.width;
+  AG.setTransform(1, 0, 0, 1, 0, 0); AG.globalCompositeOperation = 'source-over'; AG.globalAlpha = 1; AG.clearRect(0, 0, w, h);
+  AG.globalCompositeOperation = 'lighter'; AG.imageSmoothingEnabled = true; AG.imageSmoothingQuality = 'high';
+  if (BLUR_OK) {
+    BLOOM.forEach(([r, a, sat]) => { AG.filter = `blur(${(r * u).toFixed(2)}px) saturate(${sat})`; AG.globalAlpha = a; AG.drawImage(kL, 0, 0); });
+    AG.filter = 'none';
+  } else {
+    // no canvas blur (older Safari): halve the light a few times and stretch each back, a cheap soft blur
+    let src = kL;
+    K.pyr.forEach((c, i) => {
+      const g2 = c.getContext('2d'); g2.clearRect(0, 0, c.width, c.height); g2.imageSmoothingEnabled = true; g2.imageSmoothingQuality = 'high';
+      g2.drawImage(src, 0, 0, c.width, c.height); AG.globalAlpha = [.34, .32, .28][i]; AG.drawImage(c, 0, 0, w, h); src = c;
+    });
+  }
+  KG.setTransform(1, 0, 0, 1, 0, 0); KG.globalCompositeOperation = 'lighter'; KG.globalAlpha = 1; KG.imageSmoothingEnabled = true; KG.imageSmoothingQuality = 'high';
+  KG.drawImage(kA, 0, 0, kcv.width, kcv.height);
+  KG.globalCompositeOperation = 'source-over';
+}
+// everything on screen at song position t, drawn with kg (the frame, or the light pass)
+function kScene(t, b) {
+  const { VW, VH } = K;
+  const tr = T(), live = PH.on && PH.st, ls = live && tr ? K.lines : [];
   const cur = ls.find(l => t >= l.t0 - .3 && t < l.t1) || null;
   const amp = cur ? (cur.e > 2 ? .03 : .012) : .006;
   if (MV) { kg.translate(VW / 2, VH / 2); kg.rotate(.006 * Math.sin(t * .45)); kg.scale(1 + amp * b, 1 + amp * b); kg.translate(-VW / 2, -VH / 2); }
@@ -933,7 +986,7 @@ function kDraw(t) {
       : [PH.title, PH.artist, PH.plain ? 'These lyrics aren’t timed for this song' : PH.note || ''];
     const key = card.join('|'); if (key !== K.card) { K.card = key; K.cardAt = performance.now(); }
     kTitle((performance.now() - K.cardAt) / 1000, .1, Infinity, ...card);
-    return;
+    return null;
   }
   K.card = '';
   const first = ls[0], last = ls[ls.length - 1];
@@ -944,8 +997,9 @@ function kDraw(t) {
   ls.forEach(l => kLine(l, t));
   kTitle(t, last.t1 + .6, Infinity, PH.title, PH.artist, '');
   // a flash as a part that repeats (the chorus, most likely) starts, in the cover's colour
-  const ch = MV && ls.find(l => l.e > 2 && (l.i === 0 || ls[l.i - 1].e < 3) && t >= l.t0 && t < l.t0 + .4);
+  const ch = MV && !K.light && ls.find(l => l.e > 2 && (l.i === 0 || ls[l.i - 1].e < 3) && t >= l.t0 && t < l.t0 + .4);
   if (ch) { kg.setTransform(1, 0, 0, 1, 0, 0); kg.fillStyle = css(palette.main ? mix(WHITE, palette.main, .45) : WHITE, (.13 * (1 - (t - ch.t0) / .4)).toFixed(3)); kg.fillRect(0, 0, kcv.width, kcv.height); }
+  return cur;
 }
 function kFrame(t) {
   kLines();
@@ -964,6 +1018,11 @@ function kSize() {
   const cw = Math.max(1, Math.round(w * dpr)), ch = Math.max(1, Math.round(h * dpr));
   K.port = h >= w; K.VW = K.port ? 1080 : 1080 * w / h; K.VH = K.port ? 1080 * h / w : 1080;
   if (kcv.width !== cw || kcv.height !== ch) { kcv.width = cw; kcv.height = ch; }
+  const lw = Math.max(1, Math.round(cw / 4)), lh = Math.max(1, Math.round(ch / 4));
+  if (kL.width !== lw || kL.height !== lh) {
+    kL.width = kA.width = lw; kL.height = kA.height = lh;
+    K.pyr = BLUR_OK ? [] : [2, 4, 8].map(d => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(lw / d)); c.height = Math.max(1, Math.round(lh / d)); return c; });
+  }
   K.S = cw / K.VW; K.lay.clear(); kPatterns(); K.ver++;
 }
 function kUi(show) { kin.classList.toggle('ui', show); K.uiT = performance.now(); }

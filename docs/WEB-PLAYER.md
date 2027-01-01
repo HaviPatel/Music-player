@@ -49,8 +49,14 @@ the kinetic-lyrics preview video, following the phone's song position, beat and 
   a vertical one. Short lines get the big-word kinds, long lines the posters or the slide. A line
   sung more than once (the chorus, most likely) counts as high energy: bigger beat pulse, the
   punchier patterns, a flash in the cover's colour when it starts.
-- Each word: grey until sung, then the light sweeps through it with a soft edge and a glow (in the
-  line's feeling colour when it has one). The song's title card opens and closes the song, three
+- Each word: grey until sung, then the light sweeps through it with a soft edge.
+- The glow is real bloom (Jan 1, the user: the old glow felt "forced and unreal"): a second pass draws
+  only what's lit, at a quarter of the size, as bright as each word is hot (full while sung, cooling
+  to a faint ember over about a second, light fading before the words when a line leaves, a touch
+  brighter on the beat), then blurs it at three sizes (tight and nearly white, middle, wide and
+  coloured by the cover or the line's feeling) and adds it onto the frame (`kBloom`). It replaced a
+  per-word canvas shadow that switched on at full strength and read as an outline. Browsers without
+  canvas blur (older Safari) get a halved-and-stretched version. The song's title card opens and closes the song, three
   dots fill in the gaps, and without timed lyrics the card stays with the reason.
 - Canvas in virtual pixels (1080 across in portrait, 1080 tall in landscape), at most 2x the screen's
   pixels (and about 2.4 million), redrawn only when the position moves. Reduced motion: fades only.

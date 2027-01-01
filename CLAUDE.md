@@ -49,6 +49,8 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   top bar button (T with speed lines) / K, off by default, remembered (`mlp.kin`): black screen, the
   kinetic-lyrics preview's patterns on a canvas (`kin`/`K` code in index.html, docs/WEB-PLAYER.md),
   driven by `PH.ents`, `time()` and the bpm; Back/Esc/✕ close it, full screen + Wake Lock while on.
+  The glow is bloom (`kBloom`: lit-only light pass at 1/4 size, heat per word, blurred at 3 sizes,
+  added with 'lighter'), not canvas shadows: the user found the shadow glow "forced and unreal".
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 - `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
   Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.
