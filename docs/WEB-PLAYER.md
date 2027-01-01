@@ -19,9 +19,8 @@ It's made for the phone (the user's choice: "has to be on phone").
    no code. The browser may ask to let the site reach apps on this phone (Chrome's local network
    access): allow it. If the browser won't let the website reach the app at all, the page opens the
    app's own copy of the player (`http://127.0.0.1:8765/#link=…`) with the same link instead.
-3. After that, opening the website again reconnects by itself while Web Player is on. The phone
-   button at the top switches between the phone and the demo songs; the code the app shows is for
-   pairing by typing it in instead.
+3. After that, opening the website again reconnects by itself while Web Player is on. The code the
+   app shows is for pairing by typing it in instead.
 
 **Other Devices on This Wi-Fi** (off by default): a tablet, computer or another phone on the same Wi-Fi types the address the app
 shows (e.g. `192.168.1.23:8765`) into its browser, then the code. (A website can't reach devices on
@@ -30,6 +29,32 @@ the app serves.) Off = the server listens on 127.0.0.1 only.
 
 A browser pairs once and keeps its key (in its own storage). **New Code** changes the code; **Forget
 All Browsers** makes every browser pair again.
+
+## Full-screen lyrics (on/off)
+
+A side feature, off until you turn it on (the user's ask, Jan 1: "put it as a side feature so that I
+could turn on or off"): the **T with speed lines** button in the top bar (or **K** on a keyboard).
+The whole screen goes black and the phone's lyrics play big and bold in moving patterns, the look of
+the kinetic-lyrics preview video, following the phone's song position, beat and pauses.
+
+- **Off:** the ✕ (tap the screen to see it), the same top bar button, Esc, K, or the phone's Back.
+  Leaving the browser's full screen keeps the lyrics up. The browser remembers on/off (`mlp.kin`).
+- Tapping the screen shows the song, previous / play-pause / next and the ✕; they hide after 3.5 s
+  while playing and stay while paused. A mouse shows them by moving.
+- Turning it on asks for the browser's full screen (hides the phone's bars) and keeps the screen
+  awake (Wake Lock, where the browser has it).
+- Patterns per line (`kPatterns`, never the same as the two before): posters (left, centred, tilted,
+  rows from alternate sides), one big word with the rest small (`key`, `finale` for the last line),
+  words punching in one by one, scattered tilted words, a sliding row (`marquee`) and, in portrait,
+  a vertical one. Short lines get the big-word kinds, long lines the posters or the slide. A line
+  sung more than once (the chorus, most likely) counts as high energy: bigger beat pulse, the
+  punchier patterns, a flash in the cover's colour when it starts.
+- Each word: grey until sung, then the light sweeps through it with a soft edge and a glow (in the
+  line's feeling colour when it has one). The song's title card opens and closes the song, three
+  dots fill in the gaps, and without timed lyrics the card stays with the reason.
+- Canvas in virtual pixels (1080 across in portrait, 1080 tall in landscape), at most 2x the screen's
+  pixels (and about 2.4 million), redrawn only when the position moves. Reduced motion: fades only.
+  Code: the `kin`/`K` part of `web/index.html`.
 
 ## How it works
 
@@ -82,5 +107,9 @@ All but the page, `/api/hello` and `/api/pair` need `?k=<key>`.
   (page, locked API, host/origin refusals, CORS preflight, commands, live events).
 - Locally: the real server with a pretend song plus the real page in Chromium (paired by link and by
   code, wrong code, live lyrics, pause / Earlier / next reaching the phone, reconnect on reload).
+- Full-screen lyrics: the same pretend phone with a 12-line song (short and long lines, repeated
+  chorus lines, a feeling), frames captured over the song in portrait, landscape and wide; on/off by
+  the button, K, Esc, the ✕ and Back, remembered after a reload, pause from the overlay reaching the
+  phone, 60 fps at 780×1688 in headless Chromium.
 - Not tried on the phone yet. If Android stops the app in the background, the page says it lost the
   phone and keeps trying; opening the app brings it back.

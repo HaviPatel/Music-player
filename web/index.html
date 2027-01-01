@@ -17,7 +17,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;800;900&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--ink:#fff;--dim:rgba(255,255,255,.64);--faint:rgba(255,255,255,.34);--glass:rgba(255,255,255,.12);--glass2:rgba(255,255,255,.22);--bg:#141018;--red:#fa2d48;
   --sung:#fff;--unsung:rgba(255,255,255,.42);--dot:#fff;--tint1:rgba(0,0,0,0);--tint2:rgba(0,0,0,0)}
@@ -152,6 +152,27 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);background:rgba(34,28,40,.97);padding:12px 18px;border-radius:14px;font-size:15px;opacity:0;transition:opacity .3s,transform .3s;z-index:10;pointer-events:none;max-width:calc(100% - 32px);box-shadow:0 10px 30px rgba(0,0,0,.4)}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* full-screen lyrics: black, the words big and bold and moving (on/off in the top bar, K) */
+#kin{position:fixed;inset:0;z-index:6;background:#000;outline:none;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+#kinC{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer}
+#kinUi{position:absolute;inset:0;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .35s,visibility 0s linear .35s}
+#kin.ui #kinUi{opacity:1;visibility:visible;transition:opacity .25s}
+#kinUi button{pointer-events:auto}
+#kinX{position:absolute;top:calc(10px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px));background:rgba(255,255,255,.14)}
+#kinX:hover{background:rgba(255,255,255,.24)}
+.kbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:12px;padding:56px max(12px,env(safe-area-inset-right,0px)) calc(14px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));background:linear-gradient(transparent,rgba(0,0,0,.82))}
+.kmeta{flex:1;min-width:0}
+.kmeta b,.kmeta span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kmeta b{font-size:16px;font-weight:700}
+.kmeta span{font-size:14px;color:var(--dim)}
+.kctl{display:flex;align-items:center;gap:2px;flex:none}
+.kctl .cb{width:50px;height:50px}
+.kctl .cb svg{width:28px;height:28px}
+.kctl #kinPlay{width:60px;height:60px}
+.kctl #kinPlay svg{width:38px;height:38px}
+body.kin #app,body.kin #amb{visibility:hidden}
+body.kin #amb canvas{animation-play-state:paused}
+
 @media (max-width:860px){
   #stage{grid-template-columns:minmax(0,1fr);grid-template-areas:"np";justify-content:stretch}
   body.nolyr #stage{grid-template-columns:minmax(0,460px)}
@@ -172,7 +193,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
 }
 @media (prefers-reduced-motion:reduce){
   #amb canvas,.eq i{animation:none!important}
-  .ln,.gap,.ln .in,.w,#queue,#toast,#amb{transition-duration:.01s!important}
+  .ln,.gap,.ln .in,.w,#queue,#toast,#amb,#kinUi{transition-duration:.01s!important}
 }
 </style>
 </head>
@@ -185,6 +206,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
     <nav>
       <button id="live" type="button" aria-live="polite"><i></i><span id="liveText">Connect</span></button>
       <button class="ib" id="bLy" aria-label="Lyrics" title="Lyrics (L)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7.5a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.8v-3.8A2.5 2.5 0 0 1 4 14z"/><path d="M9 8.6v2.6M9 8.6h1.6M13.4 8.6v2.6M13.4 8.6H15" stroke-linecap="round"/></svg></button>
+      <button class="ib" id="bKin" aria-label="Full-screen lyrics" title="Full-screen lyrics (K)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6h11M15 6v12.5" stroke-width="2.7"/><path d="M2.5 10h4.5M1.8 13.8h5.2M3.6 17.6h3.4"/></svg></button>
       <button class="ib" id="bQ" aria-label="Up next" title="Up next (Q)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.6" cy="6.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="17.5" r="1.1" fill="currentColor" stroke="none"/></svg></button>
     </nav>
   </header>
@@ -219,6 +241,20 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
   <div class="qh"><h2>Up Next</h2><button class="ib" id="qClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <ul id="qList"></ul>
 </aside>
+<div id="kin" hidden tabindex="-1" role="dialog" aria-modal="true" aria-label="Full-screen lyrics">
+  <canvas id="kinC" role="img" aria-label="Lyrics"></canvas>
+  <div id="kinUi">
+    <button class="ib" id="kinX" aria-label="Turn off full-screen lyrics" title="Turn off full-screen lyrics (K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="kbar">
+      <div class="kmeta"><b id="kinT">Not connected</b><span id="kinA">Open Music Link on your phone</span></div>
+      <div class="kctl">
+        <button class="cb" id="kinPrev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.3v11.4a.8.8 0 0 1-1.2.7L11 14v3.7a.8.8 0 0 1-1.2.7l-7.6-5.7a.8.8 0 0 1 0-1.3l7.6-5.7a.8.8 0 0 1 1.2.7V10l6.8-4.4a.8.8 0 0 1 1.2.7z"/></svg></button>
+        <button class="cb" id="kinPlay" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor" id="kinPlayIcon"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6z"/></svg></button>
+        <button class="cb" id="kinNext" aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 6.3v11.4a.8.8 0 0 0 1.2.7L13 14v3.7a.8.8 0 0 0 1.2.7l7.6-5.7a.8.8 0 0 0 0-1.3l-7.6-5.7a.8.8 0 0 0-1.2.7V10L6.2 5.6a.8.8 0 0 0-1.2.7z"/></svg></button>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="connect" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="cTitle">
   <div class="card">
     <h2 id="cTitle">Connect to your phone</h2>
@@ -416,6 +452,7 @@ function showTrack() {
   $('#who').textContent = live ? (PH.album ? `${PH.artist} — ${PH.album}` : PH.artist) : 'Open Music Link on your phone';
   $('#badge').textContent = live ? `On your phone${PH.app ? ' · ' + PH.app : ''}` : 'Waiting for your phone';
   document.title = live && T() ? `${PH.title} · Music Link` : 'Music Link player';
+  $('#kinT').textContent = $('#ttl').textContent; $('#kinA').textContent = live ? PH.artist : 'Open Music Link on your phone';
   if (!live) { PH.ents = null; PH.plain = null; PH.note = ''; applyColors(null); setAmbient(PHONE_ART); }
   renderLyrics();
 }
@@ -425,6 +462,7 @@ function sync() {
   const on = playing();
   $('#playIcon').innerHTML = on ? ICON_PAUSE : ICON_PLAY;
   $('#play').setAttribute('aria-label', on ? 'Pause' : 'Play');
+  $('#kinPlayIcon').innerHTML = on ? ICON_PAUSE : ICON_PLAY; $('#kinPlay').setAttribute('aria-label', on ? 'Pause' : 'Play');
   $('#qList').classList.toggle('paused', !on);
 }
 
@@ -606,14 +644,369 @@ $('#bLy').onclick = () => setLyr(document.body.classList.contains('nolyr'));
 $('#live').onclick = () => { if (!PH.on) phoneStart(); else toast(PH.es ? `Connected to your phone${PH.app ? ' · ' + PH.app : ''}` : 'Trying to reach your phone…'); };
 document.addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range])')) { if (e.key === 'Escape') closeConnect(); return; }
-  if (e.key === 'Escape') { setQueue(false); closeConnect(); return; }
+  if (K.on) kUi(true);
+  if (e.key === 'Escape') { if (K.on && cEl.hidden) { setKin(false, 'user'); return; } setQueue(false); closeConnect(); return; }
+  if ((e.key === 'k' || e.key === 'K') && !e.ctrlKey && !e.metaKey && !e.altKey) { setKin(!K.on, 'user'); return; }
   if (e.target.matches('input[type=range]') && e.key.startsWith('Arrow')) return;
   if (e.key === ' ' && !e.target.matches('button,li,.ln')) { e.preventDefault(); $('#play').click(); }
   else if (e.key === 'ArrowRight' && T()) { if (e.shiftKey) $('#bNext').click(); else seekTo(time() + 5); }
   else if (e.key === 'ArrowLeft' && T()) { if (e.shiftKey) $('#bPrev').click(); else seekTo(time() - 5); }
+  else if (K.on) return;
   else if (e.key === 'l' || e.key === 'L') setLyr(document.body.classList.contains('nolyr'));
   else if (e.key === 'q' || e.key === 'Q') setQueue(!qEl.classList.contains('open'));
 });
+
+/* ---------- full-screen lyrics: a black screen, the phone's lyrics big and bold, moving in patterns ----------
+   Turned on and off with the top bar button (or K); remembered in this browser. Drawn on a canvas in
+   "virtual" pixels: 1080 across in portrait, 1080 tall in landscape. draw(t) depends only on the song
+   position, so seeking, pausing and joining mid-song just work. */
+const kin = $('#kin'), kcv = $('#kinC'), kg = kcv.getContext('2d');
+const KFONT = 'Inter, "Noto Sans Devanagari", system-ui, sans-serif';
+const K = { on: false, VW: 1080, VH: 1920, S: 1, port: true, ver: 0, ents: undefined, lines: [], gaps: [], lay: new Map(), drawn: '', card: '', cardAt: 0, uiT: 0, lock: null, was: false, said: '' };
+const eOut = t => 1 - (1 - t) ** 3, eIn = t => t * t * t;
+const eBack = t => { const c = 1.9; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
+const ramp = (t, a, d) => clamp((t - a) / d, 0, 1);
+const MV = RM ? 0 : 1;   // reduced motion: fades only
+function kFont(px, wt = 900) { kg.font = `${wt} ${px}px ${KFONT}`; kg.letterSpacing = `${(-0.03 * px).toFixed(1)}px`; }
+function kFit(text, maxW, maxPx, wt = 900) { kFont(100, wt); return clamp(Math.floor(100 * maxW / Math.max(1, kg.measureText(text).width)), 36, Math.max(36, Math.floor(maxPx))); }
+function kRows(ws, maxChars) {
+  const out = []; let cur = [], n = 0;
+  ws.forEach((w, i) => { const L = w.w.length; if (cur.length && (n + 1 + L > maxChars || cur.length >= 3)) { out.push(cur); cur = []; n = 0; } n += (cur.length ? 1 : 0) + L; cur.push(i); });
+  if (cur.length) out.push(cur); return out;
+}
+const bare = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+// the phone's timed lines → what the patterns need; a line sung more than once (the chorus, most likely) gets more energy
+function kLines() {
+  if (K.ents === PH.ents) return;
+  K.ents = PH.ents; K.lay.clear(); K.lines = []; K.gaps = []; K.drawn = '';
+  if (!PH.ents) return;
+  const src = PH.ents.filter(e => e.kind === 'line' && e.words.length), seen = new Map();
+  src.forEach(e => { const k = bare(e.words.map(w => w.w).join(' ')); seen.set(k, (seen.get(k) || 0) + 1); });
+  K.lines = src.map((e, i) => {
+    const text = e.words.map(w => w.w).join(' ');
+    return { i, t0: e.t0, t1: Math.min(e.t1, e.words[e.words.length - 1].b + 4), words: e.words, m: e.m || 0, text, e: seen.get(bare(text)) > 1 ? 3 : 2 };
+  });
+  const last = K.lines.length ? K.lines[K.lines.length - 1].t0 : 0;
+  K.gaps = PH.ents.filter(e => e.kind === 'gap' && e.t0 > 0 && e.t0 < last && e.t1 - e.t0 >= 1.5);
+  kPatterns();
+  // measure with the real font (Inter 900, Devanagari) once it has arrived
+  if (document.fonts && K.lines.length) document.fonts.load(`900 100px ${KFONT}`, K.lines.map(l => l.text).join(' ').slice(0, 300)).then(() => { K.lay.clear(); K.drawn = ''; }, () => {});
+}
+// a pattern per line: by its length, how long it stays and its energy, never the same as the two before
+function kPatterns() {
+  let prev = '', prev2 = '';
+  K.lines.forEach((l, i) => {
+    const n = l.words.length, life = l.t1 - l.t0, last = i === K.lines.length - 1, h = hash(l.text + '#' + i);
+    let c;
+    if (RM) c = ['posterC'];
+    else if (last && n <= 4) c = ['finale'];
+    else if (life < 1.3) c = ['posterC', 'posterL'];
+    else if (n <= 2) c = ['key', 'punch'];
+    else if (n <= 4) c = l.e > 2 ? ['key', 'punch', 'scatter'] : ['key', 'punch', 'posterC', 'tilt'];
+    else if (n <= 7 && l.text.length <= 44) c = l.e > 2 ? ['punch', 'scatter', 'tilt', 'alt', 'marquee'] : ['posterL', 'posterC', 'tilt', 'alt', 'scatter', 'marquee'];
+    else c = ['posterL', 'posterC', 'alt', 'marquee'];
+    if (!RM && K.port && n >= 2 && n <= 6 && life >= 1.8 && h % 7 === 0 && prev !== 'vertical') c = ['vertical'];
+    let p = c[h % c.length];
+    for (let k = 1; k < c.length && (p === prev || p === prev2); k++) p = c[(h + k) % c.length];
+    l.p = p; prev2 = prev; prev = p;
+  });
+}
+
+// ---- layouts (cached per line until the size or the font changes) ----
+function kPoster(l, align, maxW, cy) {
+  const { VW, VH } = K, M = VW * .074;
+  let maxPx = Math.min(380, VH * .25), out;
+  for (let pass = 0; pass < 3; pass++) {
+    const items = []; let y = 0;
+    kRows(l.words, K.port ? 9 : 14).forEach((r, ri) => {
+      const text = r.map(i => l.words[i].w).join(' '), px = kFit(text, maxW, maxPx); kFont(px);
+      const rowW = kg.measureText(text).width, sp = kg.measureText(' ').width;
+      let x = align === 'center' ? (VW - rowW) / 2 : align === 'alt' ? (ri % 2 ? VW - M - rowW : M) : M;
+      r.forEach(i => { const tw = kg.measureText(l.words[i].w).width; items.push({ word: l.words[i], k: i, text: l.words[i].w, x, y: y + px * .8, px, w: tw, row: ri }); x += tw + sp; });
+      y += px * .9;
+    });
+    out = { items, h: y };
+    if (y <= VH * .74) break;
+    maxPx *= VH * .74 / y;   // many rows: smaller until the block fits the screen
+  }
+  const top = cy - out.h / 2; out.items.forEach(it => it.y += top);
+  return { items: out.items, cy };
+}
+function kKey(l, fin) {
+  const { VW, VH } = K, ws = l.words, len = w => w.w.replace(/[^\p{L}\p{N}]/gu, '').length;
+  let key = 0; ws.forEach((w, i) => { if (len(w) >= len(ws[key])) key = i; });
+  const items = [], kpx = kFit(ws[key].w, VW - 110, Math.min(fin ? 470 : 440, VH * .3)), y = VH * .47 - kpx * .45;
+  // the small rows above and below the big word, clear of its capitals and of its descenders (g, y, p)
+  const put = (idxs, at) => {
+    if (!idxs.length) return 0;
+    const text = idxs.map(i => ws[i].w).join(' '), px = kFit(text, VW - 140, 118, 800), yy = at(px); kFont(px, 800);
+    const rowW = kg.measureText(text).width, sp = kg.measureText(' ').width; let x = (VW - rowW) / 2;
+    idxs.forEach(i => { const tw = kg.measureText(ws[i].w).width; items.push({ word: ws[i], k: i, text: ws[i].w, x, y: yy, px, w: tw, wt: 800 }); x += tw + sp; });
+    return px;
+  };
+  put(ws.map((_, i) => i).filter(i => i < key), px => y - kpx * .4 - px * .3);
+  kFont(kpx); const kw = kg.measureText(ws[key].w).width;
+  items.push({ word: ws[key], k: key, text: ws[key].w, x: (VW - kw) / 2, y: y + kpx * .45, px: kpx, w: kw, key: true });
+  put(ws.map((_, i) => i).filter(i => i > key), px => y + kpx * .45 + kpx * .28 + px * .95);
+  return { items };
+}
+function kLayout(l) {
+  let lay = K.lay.get(l.i); if (lay) return lay;
+  const { VW, VH } = K, p = l.p || 'posterC', ws = l.words;
+  if (p === 'posterL') lay = kPoster(l, 'left', VW * .852, VH * .47);
+  else if (p === 'posterC' || p === 'tilt') lay = kPoster(l, 'center', VW * .796, VH * .47);
+  else if (p === 'alt') lay = kPoster(l, 'alt', VW * .76, VH * .47);
+  else if (p === 'key' || p === 'finale') lay = kKey(l, p === 'finale');
+  else if (p === 'punch') lay = { items: ws.map((w, k) => { const px = kFit(w.w, VW - 160, Math.min(400, VH * .3)); kFont(px); const tw = kg.measureText(w.w).width; return { word: w, k, text: w.w, x: (VW - tw) / 2, y: VH * .53 + px * .36, px, w: tw }; }) };
+  else if (p === 'scatter') {
+    const r = seeded(l.i + 7), n = ws.length;
+    lay = { items: ws.map((w, k) => {
+      const px = kFit(w.w, VW * .6, Math.min(250, VH * .2, VH * .8 / n)); kFont(px); const tw = kg.measureText(w.w).width;
+      const x = k % 2 === 0 ? VW * .065 + r() * VW * .083 : VW - VW * .065 - tw - r() * VW * .083;
+      const y = VH * .2 + VH * .62 * (n > 1 ? k / (n - 1) : .5) + px * .3;
+      return { word: w, k, text: w.w, x, y, px, w: tw, rot: (r() - .5) * .34 };
+    }) };
+  } else {   // marquee / vertical: one long row sliding from word to word
+    const px = p === 'vertical' ? Math.min(260, VW * .24) : Math.min(320, VH * .22), text = ws.map(w => w.w).join(' ');
+    kFont(px); const sp = kg.measureText(' ').width; let x = 0;
+    const items = ws.map((w, k) => { const tw = kg.measureText(w.w).width; const it = { word: w, k, text: w.w, x, y: 0, px, w: tw }; x += tw + sp; return it; });
+    lay = { items, text, px };
+  }
+  lay.p = p; K.lay.set(l.i, lay); return lay;
+}
+function seeded(n) { let a = (n * 2654435761) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// ---- drawing ----
+// one word: unsung grey, the light sweeping through it as it's sung (soft edge), a glow while sung (the line's feeling colour if it has one)
+function kWord(it, t, alpha, glowRgb) {
+  if (alpha <= .004) return;
+  const w = it.word, p = ramp(t, w.a, Math.max(.06, w.b - w.a));
+  const glow = p > 0 && p < 1 ? 1 : p >= 1 ? 1 - ramp(t, w.b, .35) : 0;
+  kFont(it.px, it.wt); kg.globalAlpha = alpha;
+  if (p < 1) { kg.fillStyle = 'rgba(255,255,255,.22)'; kg.fillText(it.text, it.x, it.y); }
+  if (p > 0) {
+    const soft = Math.max(30, it.px * .32), edge = it.x + p * (it.w + soft);
+    if (p >= 1) kg.fillStyle = '#fff';
+    else { const gr = kg.createLinearGradient(edge - soft, 0, edge, 0); gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)'); kg.fillStyle = gr; }
+    if (glow > 0 && MV) { kg.shadowColor = css(glowRgb, (.55 * glow).toFixed(3)); kg.shadowBlur = it.px * .3 * K.S; }
+    kg.fillText(it.text, it.x, it.y);
+    kg.shadowBlur = 0;
+  }
+  kg.globalAlpha = 1;
+}
+function kX(cx, cy, s, rot, dx, dy, fn) { kg.save(); kg.translate(cx + dx, cy + dy); if (rot) kg.rotate(rot); if (s !== 1) kg.scale(s, s); kg.translate(-cx, -cy); fn(); kg.restore(); }
+const kC = it => [it.x + it.w / 2, it.y - it.px * .36];
+const kick = (t, w) => MV && t >= w.a ? 1 + .07 * Math.exp(-(t - w.a) * 9) : 1;   // the sung word kicks as it starts
+
+function kLine(l, t) {
+  const tin = l.t0 - .2, tout = l.t1 - .14;
+  if (t < tin - .5 || t >= tout + .36) return;
+  const lay = kLayout(l), p = lay.p, ws = l.words, { VW, VH } = K, u = VW / 1080;
+  const qx = ramp(t, tout, .36), out = eOut(qx) * MV, fade = 1 - eOut(qx);
+  const glow = l.m && MOODS[l.m] ? rgb(MOODS[l.m][0]) : WHITE;
+  if (p === 'posterL' || p === 'posterC' || p === 'alt' || p === 'tilt') {
+    const rot = p === 'tilt' ? (l.i % 2 ? .1 : -.12) : 0;
+    kg.save(); kg.translate(VW / 2, lay.cy); if (rot) kg.rotate(rot); kg.scale(1 - .2 * out, 1 - .2 * out); kg.translate(-VW / 2, -lay.cy - 300 * out);
+    lay.items.forEach(it => {
+      const q = ramp(t, p === 'alt' ? tin + it.row * .1 : tin + it.k * .055, .5);
+      let dx = 0, dy = 0;
+      if (p === 'alt') dx = (1 - eOut(q)) * (it.row % 2 ? 620 : -620) * u;
+      else if (p === 'tilt') dx = (1 - eOut(q)) * 760 * u - 900 * u * eIn(qx);
+      else dy = (1 - eOut(q)) * 110;
+      if (p !== 'tilt') dx += Math.sin((t - l.t0) * .9) * 14 * (it.row % 2 ? 1 : -1);
+      const s = (p === 'alt' || p === 'tilt' || !MV ? 1 : .9 + .1 * eBack(q)) * kick(t, it.word), [cx, cy] = kC(it);
+      kX(cx, cy, s, 0, dx * MV, dy * MV, () => kWord(it, t, q * fade, glow));
+    });
+    kg.restore();
+  } else if (p === 'key' || p === 'finale') {
+    lay.items.forEach(it => {
+      const q = ramp(t, tin + it.k * .05, .45), [cx, cy] = kC(it);
+      if (it.key) {
+        const hit = ramp(t, it.word.a - .04, .4), s = MV ? (.55 + .45 * eBack(q)) * (1 + .22 * (1 - eBack(hit)) * (hit > 0 ? 1 : 0)) * (1 + .35 * out) : 1;
+        kX(cx, cy, s, 0, 0, 0, () => kWord(it, t, q * fade, glow));
+      } else kX(cx, cy, 1, 0, 0, ((1 - eOut(q)) * 60 - 80 * out) * MV, () => kWord(it, t, q * fade * .95, glow));
+    });
+  } else if (p === 'punch') {
+    lay.items.forEach((it, k) => {
+      const te = it.word.a - .08; if (t < te) return;
+      const q = ramp(t, te, .32); let d = 0;
+      for (let j = k + 1; j < ws.length; j++) d += eOut(ramp(t, ws[j].a - .08, .3));
+      const alpha = clamp(1 - .38 * d, 0, 1) * q * fade; if (alpha <= 0) return;
+      const s = (1.9 - .9 * eBack(q)) / (1 + .85 * d), [cx, cy] = kC(it);
+      kX(cx, cy, s, 0, 0, -VH * .13 * d - 320 * eIn(qx), () => kWord(it, t, alpha, glow));
+    });
+  } else if (p === 'scatter') {
+    const life = ramp(t, l.t0, Math.max(.5, l.t1 - l.t0));
+    kg.save(); kg.translate(VW / 2, VH / 2); kg.rotate(-.04 * life); kg.scale(1 + .07 * life, 1 + .07 * life); kg.translate(-VW / 2, -VH / 2);
+    lay.items.forEach(it => {
+      const te = it.word.a - .12; if (t < te) return;
+      const q = ramp(t, te, .38), [cx, cy] = kC(it), dirx = cx - VW / 2, diry = cy - VH / 2, dn = Math.hypot(dirx, diry) || 1;
+      kX(cx, cy, eBack(q), it.rot + .6 * (1 - eOut(q)), dirx / dn * 700 * u * eIn(qx), diry / dn * 700 * u * eIn(qx), () => kWord(it, t, Math.min(1, q * 1.6) * fade, glow));
+    });
+    kg.restore();
+  } else {   // marquee / vertical
+    const its = lay.items, cxs = its.map(it => it.x + it.w / 2), speed = 900;
+    let c;
+    if (t < ws[0].a) c = cxs[0] - (ws[0].a - t) * speed;
+    else { let k = 0; while (k + 1 < ws.length && t >= ws[k + 1].a) k++; c = k + 1 < ws.length ? cxs[k] + (cxs[k + 1] - cxs[k]) * eOut(ramp(t, ws[k].a, ws[k + 1].a - ws[k].a)) : cxs[k] + (t - ws[k].a) * speed * .35; }
+    const alpha = ramp(t, tin, .4) * fade;
+    kg.save();
+    if (p === 'vertical') { kg.translate(VW / 2, VH / 2); kg.rotate(-Math.PI / 2); kg.translate(-VH / 2, -VW / 2); }
+    const len = p === 'vertical' ? VH : VW, across = p === 'vertical' ? VW : VH;
+    // echoes: the line again, outlined, drifting the other way
+    kFont(lay.px * .5); kg.lineWidth = 3; kg.strokeStyle = `rgba(255,255,255,${(.16 * alpha).toFixed(3)})`;
+    kg.strokeText(lay.text, len / 2 - c * .5 + 200, across * .26);
+    kg.strokeStyle = `rgba(255,255,255,${(.1 * alpha).toFixed(3)})`; kg.strokeText(lay.text, len / 2 - c * 1.4 + 900, across * .76);
+    kg.translate(len / 2 - c, across / 2 + lay.px * .34);
+    its.forEach(it => { const [cx, cy] = kC(it); kX(cx, cy, kick(t, it.word), 0, 0, 0, () => kWord(it, t, alpha, glow)); });
+    kg.restore();
+  }
+}
+// the song's title, letter by letter (word by word for scripts that join their letters), the artist under it
+function kTitle(t, t0, t1, head, sub, note) {
+  const q0 = ramp(t, t0, .9), x = ramp(t, t1 - .6, .6);
+  if (q0 <= 0 || x >= 1) return;
+  const { VW, VH } = K, key = `title|${head}|${sub}|${note}`;
+  let c = K.lay.get(key);
+  if (!c) {
+    const short = head.replace(/\s*[([][^)\]]*[)\]]/g, '').trim() || head;
+    const upper = /[a-z]/.test(short) ? short.toLocaleUpperCase() : short;
+    let rows = kRows(upper.split(/\s+/).filter(Boolean).map(w => ({ w })), K.port ? 10 : 18).map(r => r.map(i => upper.split(/\s+/).filter(Boolean)[i]).join(' '));
+    if (rows.length > 3) rows = [rows[0], rows[1], rows.slice(2).join(' ')];
+    const px = Math.min(...rows.map(r => kFit(r, VW - 220 * VW / 1080, Math.min(330, VH * .2))));
+    const latin = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]*$/u.test(upper);
+    kFont(px);
+    const y0 = VH * .42 - (rows.length - 1) * px * .45;
+    const bits = []; let n = 0;
+    rows.forEach((r, ri) => {
+      const rowW = kg.measureText(r).width, x0 = (VW - rowW) / 2, parts = latin ? [...r] : r.split(/(\s+)/);
+      let pre = '';
+      parts.forEach(ch => { const x = x0 + kg.measureText(pre).width; pre += ch; if (ch.trim()) bits.push({ ch, x, w: kg.measureText(ch).width, y: y0 + ri * px * .9, n: n++ }); });
+    });
+    const spx = kFit(sub || ' ', VW - 160, 60, 600), npx = kFit(note || ' ', VW - 160, 44, 500);
+    c = { bits, px, spx, npx, yb: y0 + (rows.length - 1) * px * .9 }; K.lay.set(key, c);
+  }
+  kg.fillStyle = '#fff';
+  kFont(c.px);
+  c.bits.forEach(b => {
+    const qq = ramp(t, t0 + .15 + b.n * .07, .5); if (qq <= 0) return;
+    kg.globalAlpha = qq * (1 - x);
+    kX(b.x + b.w / 2, b.y - c.px * .35, MV ? (1 + .25 * eIn(x)) * (.8 + .2 * eBack(qq)) : 1, 0, 0, ((1 - eOut(qq)) * 120 - 60 * eOut(x)) * MV, () => kg.fillText(b.ch, b.x, b.y));
+  });
+  const line = (text, px, wt, y, a, d) => {
+    if (!text) return; kg.font = `${wt} ${px}px ${KFONT}`; kg.letterSpacing = '0px';
+    const w = kg.measureText(text).width; kg.globalAlpha = ramp(t, t0 + d, .6) * (1 - x) * a; kg.fillText(text, (VW - w) / 2, y);
+  };
+  line(sub, c.spx, 600, c.yb + c.px * .62 + c.spx * 1.1, .62, 1.1);
+  line(note, c.npx, 500, c.yb + c.px * .62 + c.spx * 1.1 + c.npx * 1.9, .42, 1.5);
+  kg.globalAlpha = 1;
+}
+// three dots between lines, filling up towards the next line, bouncing on the beat
+function kDots(t, t0, t1, b) {
+  if (t < t0 || t > t1 + .3) return;
+  const { VW, VH } = K, q = ramp(t, t0, t1 - t0), end = 1 - ramp(t, t1 - .1, .35), inq = ramp(t, t0, .4);
+  const bb = PH.bpm && playing() ? b : .5 + .5 * Math.sin(t * 2.4);
+  kg.fillStyle = '#fff';
+  for (let k = 0; k < 3; k++) {
+    kg.globalAlpha = (.25 + .75 * clamp(q * 3 - k, 0, 1)) * end * inq;
+    kg.beginPath(); kg.arc(VW / 2 + (k - 1) * 78, VH * .46, 24 * (1 + .18 * bb * MV) * (.6 + .4 * end), 0, 7); kg.fill();
+  }
+  kg.globalAlpha = 1;
+}
+function kDraw(t) {
+  const { VW, VH } = K;
+  kg.setTransform(1, 0, 0, 1, 0, 0); kg.globalAlpha = 1; kg.fillStyle = '#000'; kg.fillRect(0, 0, kcv.width, kcv.height);
+  kg.setTransform(K.S, 0, 0, K.S, 0, 0); kg.textBaseline = 'alphabetic';
+  const tr = T(), live = PH.on && PH.st, ls = live && tr ? K.lines : [];
+  const b = MV && playing() && PH.bpm ? Math.exp(-((t * PH.bpm / 60) % 1) * 6) : 0;
+  const cur = ls.find(l => t >= l.t0 - .3 && t < l.t1) || null;
+  const amp = cur ? (cur.e > 2 ? .03 : .012) : .006;
+  if (MV) { kg.translate(VW / 2, VH / 2); kg.rotate(.006 * Math.sin(t * .45)); kg.scale(1 + amp * b, 1 + amp * b); kg.translate(-VW / 2, -VH / 2); }
+  const said = cur ? cur.text : tr ? `${PH.title}, ${PH.artist}` : 'Not connected';
+  if (said !== K.said) { K.said = said; kcv.setAttribute('aria-label', said); }
+  if (!ls.length) {
+    // no timed lyrics: the title card, with why
+    const card = !PH.on ? ['Music Link', 'Tap to connect to your phone', '']
+      : !PH.st ? ['Music Link', 'Connecting to your phone…', '']
+      : !tr ? ['Nothing playing', 'Play a song in Apple Music on your phone', '']
+      : [PH.title, PH.artist, PH.plain ? 'These lyrics aren’t timed for this song' : PH.note || ''];
+    const key = card.join('|'); if (key !== K.card) { K.card = key; K.cardAt = performance.now(); }
+    kTitle((performance.now() - K.cardAt) / 1000, .1, Infinity, ...card);
+    return;
+  }
+  K.card = '';
+  const first = ls[0], last = ls[ls.length - 1];
+  let introEnd = 0;
+  if (first.t0 > 3.5) { introEnd = first.t0 - 2.2 >= 7.5 ? 7.5 : first.t0 - .45; kTitle(t, .25, introEnd, PH.title, PH.artist, ''); }
+  if (first.t0 - .3 - introEnd >= 1.2) kDots(t, introEnd + .15, first.t0 - .3, b);
+  K.gaps.forEach(gp => kDots(t, gp.t0, gp.t1 - .3, b));
+  ls.forEach(l => kLine(l, t));
+  kTitle(t, last.t1 + .6, Infinity, PH.title, PH.artist, '');
+  // a flash as a part that repeats (the chorus, most likely) starts, in the cover's colour
+  const ch = MV && ls.find(l => l.e > 2 && (l.i === 0 || ls[l.i - 1].e < 3) && t >= l.t0 && t < l.t0 + .4);
+  if (ch) { kg.setTransform(1, 0, 0, 1, 0, 0); kg.fillStyle = css(palette.main ? mix(WHITE, palette.main, .45) : WHITE, (.13 * (1 - (t - ch.t0) / .4)).toFixed(3)); kg.fillRect(0, 0, kcv.width, kcv.height); }
+}
+function kFrame(t) {
+  kLines();
+  const on = playing();
+  if (on !== K.was) { K.was = on; if (!on) kUi(true); }   // paused: the buttons come back
+  if (on && kin.classList.contains('ui') && performance.now() - K.uiT > 3500 && !kKeyFocus()) kin.classList.remove('ui');
+  const key = `${t.toFixed(3)}|${K.ver}|${PH.on}|${!!PH.st}|${PH.title}|${PH.artist}|${PH.note}|${!!PH.plain}`;
+  if (key === K.drawn && (!K.card || performance.now() - K.cardAt > 4000)) return;   // nothing moved (paused)
+  K.drawn = key; kDraw(t);
+}
+// a button in the overlay focused from the keyboard keeps the buttons up (older browsers don't know :focus-visible)
+function kKeyFocus() { const el = document.activeElement; if (!el || !el.closest || !el.closest('#kinUi')) return false; try { return el.matches(':focus-visible'); } catch (e) { return true; } }
+function kSize() {
+  const w = kin.clientWidth || innerWidth, h = kin.clientHeight || innerHeight;
+  let dpr = Math.min(devicePixelRatio || 1, 2); if (w * h * dpr * dpr > 2.4e6) dpr = Math.sqrt(2.4e6 / (w * h));
+  const cw = Math.max(1, Math.round(w * dpr)), ch = Math.max(1, Math.round(h * dpr));
+  K.port = h >= w; K.VW = K.port ? 1080 : 1080 * w / h; K.VH = K.port ? 1080 * h / w : 1080;
+  if (kcv.width !== cw || kcv.height !== ch) { kcv.width = cw; kcv.height = ch; }
+  K.S = cw / K.VW; K.lay.clear(); kPatterns(); K.ver++;
+}
+function kUi(show) { kin.classList.toggle('ui', show); K.uiT = performance.now(); }
+// keep the screen awake while the lyrics are up
+async function kWake(on) {
+  if (!on) { const l = K.lock; K.lock = null; if (l && l.release) l.release().catch(() => {}); return; }
+  if (K.lock || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  K.lock = 1;
+  try { const l = await navigator.wakeLock.request('screen'); if (!K.on || K.lock !== 1) { l.release(); return; } K.lock = l; l.addEventListener('release', () => { if (K.lock === l) K.lock = null; }); }
+  catch (e) { if (K.lock === 1) K.lock = null; }
+}
+function setKin(on, how) {
+  if (K.on === on) return;
+  K.on = on; store.set('kin', on);
+  document.body.classList.toggle('kin', on); kin.hidden = !on; $('#bKin').setAttribute('aria-pressed', on);
+  if (on) {
+    setQueue(false); kSize(); K.drawn = ''; K.was = playing(); kUi(true); kin.focus({ preventScroll: true });
+    // a tap or key: the whole screen (the phone's bars go away); Back closes the lyrics first
+    const de = document.documentElement;
+    if (how === 'user' && de.requestFullscreen && !document.fullscreenElement) de.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    if (!(history.state && history.state.kin)) history.pushState({ kin: 1 }, '');
+    kWake(true);
+  } else {
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    if (how !== 'pop' && history.state && history.state.kin) history.back();
+    kWake(false); renderLyrics();
+    if (how === 'user') $('#bKin').focus({ preventScroll: true });
+  }
+}
+$('#bKin').onclick = () => setKin(!K.on, 'user');
+$('#kinX').onclick = () => setKin(false, 'user');
+$('#kinPlay').onclick = () => { kUi(true); $('#play').click(); };
+$('#kinNext').onclick = () => { kUi(true); $('#bNext').click(); };
+$('#kinPrev').onclick = () => { kUi(true); $('#bPrev').click(); };
+// a finger: tap shows or hides the buttons; a mouse: moving or clicking shows them (they hide by themselves)
+let kPtr = 'mouse';
+kin.addEventListener('pointerdown', e => { kPtr = e.pointerType; });
+kcv.addEventListener('click', () => { if (!PH.on) { openConnect(); return; } kUi(kPtr === 'mouse' || !kin.classList.contains('ui')); });
+kin.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') kUi(true); });
+window.addEventListener('popstate', () => { if (K.on && !(history.state && history.state.kin)) setKin(false, 'pop'); });
+window.addEventListener('resize', () => { if (K.on) kSize(); });
+document.addEventListener('visibilitychange', () => { if (K.on && document.visibilityState === 'visible') kWake(true); });
+if (document.fonts && document.fonts.load) document.fonts.load(`900 100px ${KFONT}`).then(() => { K.lay.clear(); K.drawn = ''; }, () => {});
 
 /* ---------- connecting ---------- */
 const cEl = $('#connect');
@@ -681,7 +1074,8 @@ function frame(now) {
     seek.value = Math.round(p * 1000); seek.style.setProperty('--p', (p * 100).toFixed(2) + '%');
     $('#tEl').textContent = fmt(t); $('#tRe').textContent = '-' + fmt(Math.max(0, d - t));
   }
-  if (!document.body.classList.contains('nolyr')) lyricsTick(t);
+  if (K.on) kFrame(t);
+  else if (!document.body.classList.contains('nolyr')) lyricsTick(t);
   const big = artBox.clientWidth > 120, on = playing();
   coverS += ((on || !big ? 1 : .84) - coverS) * Math.min(1, dt * (RM ? 60 : 7));
   let pulse = 0;
@@ -694,6 +1088,7 @@ setLyr(store.get('lyr', true));
 showTrack(); renderQueue(); setLive();
 requestAnimationFrame(frame);
 boot();
+if (store.get('kin', false)) setKin(true, 'restore');
 // the app's Open on This Phone while this page is already open in that tab: only the #link changes
 window.addEventListener('hashchange', () => { if (/(^#|&)link=/.test(location.hash)) boot(); });
 }

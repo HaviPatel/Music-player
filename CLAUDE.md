@@ -45,6 +45,10 @@ See `README.md` for the overview and `docs/PROTOCOL.md` for the wire protocol (a
   pop, beat pulse with the tempo looked up while a browser watches, staggered line motion, drag to look
   around); every control is a phone command (seek no longer gated on canSeek), logged in the app as
   "From the browser: …". The claude.ai artifact is still the old demo copy.
+  **Full-screen lyrics (Jan 1, the user: "put it as a side feature so that I could turn on or off"):**
+  top bar button (T with speed lines) / K, off by default, remembered (`mlp.kin`): black screen, the
+  kinetic-lyrics preview's patterns on a canvas (`kin`/`K` code in index.html, docs/WEB-PLAYER.md),
+  driven by `PH.ents`, `time()` and the bpm; Back/Esc/✕ close it, full screen + Wake Lock while on.
 - `tools/interop/` — real Kotlin link engine vs real C++ firmware parser.
 - `hardware/shell/`, `hardware/laptop/` — 3D-printed cases (manifold3d generators + print-ready STLs).
   Laptop: 40 mm lid (display, C3 under it) on a 61 mm base, so the keys stay usable when closed.
